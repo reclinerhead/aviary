@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Sometype_Mono } from "next/font/google";
+import { WinterSnow } from "@/components/Winter";
+import { isWinterSeason } from "@/lib/season";
 import "./globals.css";
 
 // Ranger-station type pairing: Fraunces (a soft, slightly wonky naturalist
@@ -27,12 +29,21 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // The winter layer (#723). Read per request: every /aviary page is
+  // force-dynamic, so the layout renders with it and the season turns on and
+  // off by the box's own calendar with no deploy. The attribute is what
+  // shows the masthead's tree line (globals.css).
+  const winter = isWinterSeason(new Date());
   return (
     <html
       lang="en"
+      data-season={winter ? "winter" : undefined}
       className={`${fraunces.variable} ${sometypeMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {children}
+        {winter && <WinterSnow />}
+      </body>
     </html>
   );
 }
