@@ -145,6 +145,7 @@ import {
   type QuizAnswerResult,
 } from "@/lib/quiz";
 import { VisitsChart } from "@/components/VisitsChart";
+import { WinterScene } from "@/components/Winter";
 
 // Ticker sizing: hydrate the newest 50, let live arrivals grow it to 80
 // before the oldest fall off -- the JOURNAL_LIMIT idea, one namespace over.
@@ -1759,7 +1760,11 @@ function AviaryMasthead({
 }) {
   const heading = aviaryTitle(title);
   return (
-    <header className="mb-4">
+    <header className="relative isolate mb-4">
+      {/* The winter tree line (#723), below lg: the masthead's top-right
+          corner, above the lamp. `isolate` is for both sizes: their -z-10
+          then means "behind the masthead's own text" and no further. */}
+      <WinterScene size="small" />
       {/* Title + station sub are one left stack; the lamp is a pure right
           column. Previously the sub sat *below* the whole flex row, and
           items-baseline + a two-line lamp made that row taller on the
@@ -1828,7 +1833,10 @@ function AviaryMasthead({
           />
         )}
       </div>
-      <nav className="mt-3 flex flex-wrap items-baseline">
+      <nav className="relative mt-3 flex flex-wrap items-baseline">
+        {/* From lg up the firs stand on the tab rule, in the row's empty
+            right side: absolute, so the rule and the tabs keep their box. */}
+        <WinterScene size="wide" />
         {/* The tabs own a full-width row, and the rule rides with them
             (#359). The longer labels no longer leave phone-width room for
             the jump chips beside them -- they overflowed the viewport
