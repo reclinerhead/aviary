@@ -14,10 +14,16 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   BEAK_MAX_RAD,
+  CAGE_SIZE,
+  CAGE_THICK,
+  SUET_HOLDS,
+  SUET_PERCH,
   beakAt,
   focusFrame,
   nextPhase,
+  nextSuetHold,
   peckPose,
+  perchAt,
   perchLayout,
   seedScatter,
   sceneFrame,
@@ -74,6 +80,22 @@ const SHELF_DEPTH = 0.62;
 const SHELF_Z = 0.14;
 const SEEDS_PER_PERCH = 16;
 const SEED_COLORS = ["#2b2622", "#d9c08a", "#efe6d2"];
+// The suet cage (#762) hangs just behind the plane the birds perch on. A
+// bird on it holds a pose of its own: body stood nearly on end against the
+// wire, head brought back level, tail pressed in as a prop, feet reaching
+// forward. A peck there is a jab forward, not a dip down.
+const CAGE_Z = -0.08;
+const CLING_BODY = -1.12;
+const CLING_HEAD = 0.95;
+const CLING_TAIL = 0.42;
+const CLING_LEGS = -0.85;
+const CLING_YAW = 1.32;
+const CLING_PECK_BODY = 0.3;
+const CLING_PECK_HEAD = 0.5;
+// A bird put off the cage by a woodpecker waits this long (the woodpecker
+// is on its way in), then takes this long to flutter down to the shelf.
+const SHIFT_WAIT_S = 1.5;
+const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
 // tail, stood on edge against the flank, and shortened and narrowed, since
 // rigid plates cannot tuck the way feathers do.
@@ -149,6 +171,16 @@ type Actor = {
   peckT: number;
   pecks: number;
   dip: number;
+  /** On the suet cage: how far into the clinging pose (0 to 1), which hold,
+   * seconds until the next, and where the feet and the roll are now. */
+  cling: number;
+  hold: number;
+  holdIn: number;
+  roll: number;
+  /** A short flight from the cage down to a shelf perch, and seconds into
+   * it (negative while waiting to go). */
+  shift: Flight | null;
+  shiftT: number;
   beak: number;
   song: Song | null;
   seed: number;
@@ -452,6 +484,7 @@ export class FeederStage {
     for (const a of this.actors.values()) {
       const p = this.perchPoint(a.bird.perch, new THREE.Vector3());
       if (a.phase === "arriving" && a.flight) a.flight.to.copy(p);
+      else if (a.shift) a.shift.to.copy(p);
       else if (a.phase !== "leaving") {
         a.root.position.copy(p);
         a.yaw = this.perchYaw(a.bird.perch);
@@ -555,12 +588,35 @@ export class FeederStage {
       peckT: -1,
       pecks: 0,
       dip: 0,
+      cling: 0,
+      hold: 0,
+      holdIn: 5 + rnd() * 5,
+      roll: 0,
+      shift: null,
+      shiftT: 0,
       beak: 0,
       song: null,
       seed,
       label,
       materials,
     });
+  }
+
+  /** A bird gives up the suet cage to a woodpecker and goes down to the
+   * shelf perch it has been given (#762). Its song, if it is in one, goes on. */
+  move(bird: FeederBird): void {
+    const a = this.actors.get(bird.species_sci);
+    if (!a || a.phase === "leaving") return;
+    a.bird = bird;
+    const to = this.perchPoint(bird.perch, new THREE.Vector3());
+    if (a.phase === "arriving" && a.flight) {
+      a.flight.to.copy(to);
+      return;
+    }
+    const from = a.root.position.clone();
+    const ctrl = new THREE.Vector3((from.x + to.x) / 2 + 0.5, Math.max(from.y, to.y) + 0.35, 0.7);
+    a.shift = { from, ctrl, to, durationS: SHIFT_S };
+    a.shiftT = -SHIFT_WAIT_S;
   }
 
   /** The bird heard again keeps its perch; only its record moves on. */
@@ -613,11 +669,15 @@ export class FeederStage {
     for (const [sci, a] of this.actors) {
       if (a.phase === "arriving" || a.phase === "leaving") continue;
       const p = a.root.position;
-      const tall = 0.42 * a.size;
-      this.tmp.set(p.x, p.y + tall, p.z).project(this.camera);
+      // A bird on the cage may be on its back or head down: its middle is
+      // off its feet in whatever direction its own "up" points.
+      const tall = 0.42 * a.size * (1 - 0.5 * a.cling);
+      const ux = -Math.sin(a.roll) * tall;
+      const uy = Math.cos(a.roll) * tall;
+      this.tmp.set(p.x + ux, p.y + uy, p.z).project(this.camera);
       const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
       const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      this.tmp.set(p.x, p.y + tall + 0.5 * a.size, p.z).project(this.camera);
+      this.tmp.set(p.x + ux, p.y + uy + 0.5 * a.size, p.z).project(this.camera);
       const top = (-this.tmp.y * 0.5 + 0.5) * this.height;
       targets.push({ id: sci, x: cx, y: cy, r: Math.abs(cy - top) });
     }
@@ -757,7 +817,7 @@ export class FeederStage {
         bodyPitch = lerp(-climb * 0.6 - 0.1, -0.85, flare);
         headPitch = lerp(0.1, 0.6, flare);
         tailPitch = lerp(0, -0.5, flare);
-        legSwing = lerp(1.25, -0.35, flare);
+        legSwing = lerp(1.25, a.bird.perch === SUET_PERCH ? CLING_LEGS : -0.35, flare);
         flapAmp = lerp(0.95, 1.2, flare);
         flapHz = lerp(7, 11, flare);
         // Mid-approach the bird sets its wings and glides.
@@ -789,10 +849,63 @@ export class FeederStage {
     } else {
       // On the perch: folded, breathing, looking about.
       foldTo = 1;
-      a.yaw = this.perchYaw(a.bird.perch);
-      bodyPitch = -0.5 + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
-      headPitch = 0.42;
-      tailPitch = 0.22;
+      // On the suet cage, or still on it for a moment after being put off.
+      const waiting = a.shift !== null && a.shiftT < 0;
+      const onCage = waiting || (a.bird.perch === SUET_PERCH && !a.shift);
+      let scramble = 0;
+      if (a.shift) {
+        a.shiftT += dt;
+        if (a.shiftT >= 0) {
+          // Off the cage and down to the shelf: a flutter, not a flight.
+          const u = clamp01(a.shiftT / a.shift.durationS);
+          bezier(a.shift, smooth(u), a.root.position);
+          scramble = Math.sin(u * Math.PI);
+          a.yaw = lerpAngle(a.yaw, this.perchYaw(a.bird.perch), clamp01(dt * 7));
+          if (u >= 1) {
+            a.shift = null;
+            a.hop = 0;
+          }
+        }
+      } else if (!onCage) {
+        a.yaw = this.perchYaw(a.bird.perch);
+      }
+      if (onCage) {
+        // Work round the cake: upright, underneath on its back, head down.
+        a.holdIn -= dt;
+        if (a.holdIn <= 0 && a.peckT < 0 && a.phase === "perched" && !waiting) {
+          const rnd = rand01(a.seed + Math.floor(this.clock * 613));
+          a.hold = nextSuetHold(a.hold, rnd(), a.bird.species_sci.startsWith("Sitta "));
+          a.holdIn = 6 + rnd() * 8;
+        }
+        const hold = SUET_HOLDS[a.hold] ?? SUET_HOLDS[0];
+        const cage = this.layout.cage;
+        // A bigger bird's feet are the same place; its body is further out.
+        const tx = cage.x + hold.dx;
+        const ty = cage.y + hold.dy;
+        const pos = a.root.position;
+        const far = Math.hypot(tx - pos.x, ty - pos.y) + Math.abs(hold.roll - a.roll) * 0.2;
+        scramble = Math.max(scramble, clamp01(far / 0.12));
+        pos.x = approach(pos.x, tx, 4.5, dt);
+        pos.y = approach(pos.y, ty, 4.5, dt);
+        pos.z = approach(pos.z, CAGE_Z + CAGE_THICK / 2 + 0.03, 7, dt);
+        a.roll = approach(a.roll, hold.roll, 4.5, dt);
+        a.yaw = lerpAngle(a.yaw, hold.facing * CLING_YAW, clamp01(dt * 6));
+      } else {
+        a.roll = approach(a.roll, 0, 9, dt);
+      }
+      a.cling = approach(a.cling, onCage ? 1 : 0, 9, dt);
+      if (scramble > 0.05) {
+        // Wings out for balance while it changes its grip.
+        foldTo = 1 - 0.75 * scramble;
+        flapAmp = 0.9;
+        flapHz = 13;
+        a.peckIn = Math.max(a.peckIn, 0.8);
+      }
+      const c = a.cling;
+      bodyPitch = lerp(-0.5, CLING_BODY, c) + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
+      headPitch = lerp(0.42, CLING_HEAD, c);
+      tailPitch = lerp(0.22, CLING_TAIL, c);
+      legSwing = CLING_LEGS * c;
       a.lookIn -= dt;
       if (a.lookIn <= 0) {
         // Birds do not pan their heads; they snap between looks.
@@ -832,12 +945,12 @@ export class FeederStage {
         a.peckT = -1;
       }
       a.dip = approach(a.dip, dipTo, 30, dt);
-      bodyPitch += a.dip * PECK_BODY;
-      headPitch += a.dip * PECK_HEAD;
-      tailPitch += a.dip * PECK_TAIL;
-      lift -= a.dip * 0.05;
+      bodyPitch += a.dip * lerp(PECK_BODY, CLING_PECK_BODY, c);
+      headPitch += a.dip * lerp(PECK_HEAD, CLING_PECK_HEAD, c);
+      tailPitch += a.dip * PECK_TAIL * (1 - c);
+      lift -= a.dip * 0.05 * (1 - c);
       a.hopIn -= dt;
-      if (a.hopIn <= 0 && a.phase === "perched" && a.peckT < 0) {
+      if (a.hopIn <= 0 && a.phase === "perched" && a.peckT < 0 && !onCage && !a.shift) {
         a.hop = 0;
         a.hopIn = 5 + (a.seed % 7) + Math.sin(this.clock) * 2;
       }
@@ -872,7 +985,8 @@ export class FeederStage {
     const open = 1 - k;
     const beat = Math.sin(a.flap);
     const lag = Math.sin(a.flap - 1.0);
-    a.root.rotation.y = a.yaw;
+    // Yaw first, then the roll as the viewer sees it (a bird on the suet).
+    a.root.rotation.set(0, a.yaw, a.roll, "ZYX");
     p.body.rotation.x = bodyPitch;
     p.body.position.y = a.bodyRestY + lift;
     p.body.scale.setScalar(1 + a.beak * 0.035);
@@ -1034,8 +1148,15 @@ export class FeederStage {
   private placeLabels(): void {
     for (const a of this.actors.values()) {
       if (a.phase === "arriving" || a.phase === "leaving") continue;
-      const perch = this.layout.perches[a.bird.perch];
-      this.tmp.set(perch.x, perch.y - 0.2, PERCH_Z + 0.1).project(this.camera);
+      // Under its feet on a shelf; over the cage for the bird on the suet,
+      // which may be anywhere round it.
+      if (a.bird.perch === SUET_PERCH) {
+        this.tmp.set(this.layout.cage.x, this.layout.cage.y + CAGE_SIZE / 2 + 0.3, CAGE_Z);
+      } else {
+        const perch = perchAt(this.layout, a.bird.perch);
+        this.tmp.set(perch.x, perch.y - 0.2, PERCH_Z + 0.1);
+      }
+      this.tmp.project(this.camera);
       const x = (this.tmp.x * 0.5 + 0.5) * this.width;
       const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
       a.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,0)`;
@@ -1045,14 +1166,14 @@ export class FeederStage {
   // --- The set --------------------------------------------------------------
 
   private perchPoint(index: number, out: THREE.Vector3): THREE.Vector3 {
-    const p = this.layout.perches[index] ?? this.layout.perches[0];
-    return out.set(p.x, p.y, PERCH_Z);
+    const p = perchAt(this.layout, index);
+    return out.set(p.x, p.y, index === SUET_PERCH ? CAGE_Z + CAGE_THICK / 2 + 0.03 : PERCH_Z);
   }
 
   /** Three-quarters toward the viewer, turned the way the perch faces. */
   private perchYaw(index: number): number {
-    const p = this.layout.perches[index] ?? this.layout.perches[0];
-    return p.facing * 0.95;
+    const p = perchAt(this.layout, index);
+    return p.facing * (index === SUET_PERCH ? CLING_YAW : 0.95);
   }
 
   private flat(color: string): THREE.MeshLambertMaterial {
@@ -1119,6 +1240,58 @@ export class FeederStage {
     roof.rotation.y = Math.PI / 4;
     const cap = add(new THREE.ConeGeometry(0.62, 0.33, 4), snow, 0, top + 0.93, -0.22);
     cap.rotation.y = Math.PI / 4;
+    this.buildCage(add, top - 0.055);
+  }
+
+  /** The suet cage (#762): a cake of suet in a green wire cage, on a chain
+   * from the roof board. Part of the feeder, so it is rebuilt with it. */
+  private buildCage(
+    add: (geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => THREE.Mesh,
+    boardY: number,
+  ): void {
+    const { x, y } = this.layout.cage;
+    const half = CAGE_SIZE / 2;
+    const wire = "#2f5d46";
+    // The cake, with seed pressed into its face.
+    add(new THREE.BoxGeometry(CAGE_SIZE - 0.05, CAGE_SIZE - 0.05, CAGE_THICK - 0.04), "#e9dcc0", x, y, CAGE_Z);
+    const specks = seedScatter(4177, 22, half - 0.05, CAGE_SIZE - 0.14);
+    const bits = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.02, 0),
+      new THREE.MeshLambertMaterial({ flatShading: true }),
+      specks.length,
+    );
+    const at = new THREE.Object3D();
+    const tint = new THREE.Color();
+    specks.forEach((s, i) => {
+      at.position.set(x + s.x, y - half + 0.03 + s.z, CAGE_Z + CAGE_THICK / 2 - 0.02);
+      at.rotation.set(0, 0, s.turn);
+      at.scale.set(1.5, 1, 0.5);
+      at.updateMatrix();
+      bits.setMatrixAt(i, at.matrix);
+      bits.setColorAt(i, tint.set(["#3a2f27", "#b88a4a", "#8a5a34"][s.kind]));
+    });
+    bits.instanceMatrix.needsUpdate = true;
+    if (bits.instanceColor) bits.instanceColor.needsUpdate = true;
+    this.feeder.add(bits);
+    // The wire: a grid on the front and the back, and a rim round the edge.
+    const bars = 5;
+    const t = 0.014;
+    for (const z of [CAGE_Z + CAGE_THICK / 2, CAGE_Z - CAGE_THICK / 2]) {
+      for (let i = 0; i < bars; i++) {
+        const o = -half + (CAGE_SIZE * i) / (bars - 1);
+        add(new THREE.BoxGeometry(t, CAGE_SIZE, t), wire, x + o, y, z);
+        add(new THREE.BoxGeometry(CAGE_SIZE, t, t), wire, x, y + o, z);
+      }
+    }
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        add(new THREE.BoxGeometry(t, t, CAGE_THICK), wire, x + sx * half, y + sy * half, CAGE_Z);
+      }
+    }
+    // The chain to the roof board, and the snow that has settled on top.
+    const up = boardY - (y + half);
+    add(new THREE.BoxGeometry(0.018, up, 0.018), "#3b3f44", x, y + half + up / 2, CAGE_Z);
+    add(new THREE.BoxGeometry(CAGE_SIZE * 0.8, 0.035, CAGE_THICK * 0.9), "#f4f7fb", x, y + half + 0.02, CAGE_Z);
   }
 
   /** Snow, a line of firs and a far ridge. Plain on purpose (the owner's

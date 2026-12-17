@@ -22,6 +22,11 @@ import {
   perchPan,
   expireBirds,
   hearBird,
+  CAGE_SIZE,
+  SUET_HOLDS,
+  SUET_PERCH,
+  nextSuetHold,
+  perchAt,
   nextPhase,
   perchLayout,
   sceneFrame,
@@ -47,6 +52,7 @@ import {
   DRESSED_SPECIES,
   LOOK_ENTRIES,
   wingEdgeColor,
+  suetAppeal,
 } from "./feederSpecies";
 
 function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
@@ -689,5 +695,88 @@ describe("tapping a bird (#752)", () => {
       expect(c.band, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/i);
       expect(c.trim, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/i);
     }
+  });
+});
+
+describe("the suet cage (#762)", () => {
+  const DOWNY = "Dryobates pubescens";
+  const HAIRY = "Dryobates villosus";
+  const CHICKADEE = "Poecile atricapillus";
+  const JAY = "Cyanocitta cristata";
+
+  it("knows who eats suet", () => {
+    expect(suetAppeal(DOWNY)).toBe(2);
+    expect(suetAppeal("Melanerpes carolinus")).toBe(2);
+    expect(suetAppeal("Sitta carolinensis")).toBe(1);
+    expect(suetAppeal(CHICKADEE)).toBe(1);
+    expect(suetAppeal(JAY)).toBe(0);
+    expect(suetAppeal("jay")).toBe(0);
+  });
+
+  it("sends a suet eater to the free cage and everyone else to the shelves", () => {
+    const birds = fold([heard(JAY, 1), heard(DOWNY, 2), heard("Junco hyemalis", 3)]);
+    expect(birds.map((b) => b.perch)).toEqual([0, SUET_PERCH, 1]);
+  });
+
+  it("gives a second woodpecker a shelf perch", () => {
+    const birds = fold([heard(DOWNY, 1), heard(HAIRY, 2)]);
+    expect(birds.map((b) => b.perch)).toEqual([SUET_PERCH, 0]);
+  });
+
+  it("lets a woodpecker put a smaller suet eater down on the shelf", () => {
+    const before = fold([heard(JAY, 1), heard(CHICKADEE, 2)]);
+    expect(before[1].perch).toBe(SUET_PERCH);
+    const step = hearBird(before, heard(DOWNY, 3));
+    expect(step.changes.map((c) => c.kind)).toEqual(["move", "arrive"]);
+    const at = Object.fromEntries(step.birds.map((b) => [b.species_sci, b.perch]));
+    expect(at).toEqual({ [JAY]: 0, [CHICKADEE]: 1, [DOWNY]: SUET_PERCH });
+  });
+
+  it("does not let a chickadee move a chickadee, and still holds six birds", () => {
+    const birds = fold([heard(CHICKADEE, 1), heard("Poecile carolinensis", 2)]);
+    expect(birds.map((b) => b.perch)).toEqual([SUET_PERCH, 0]);
+    const full = fold(["a", "b", "c", "d", "e", "f"].map((s, i) => heard(s, i + 1)));
+    const step = hearBird(full, heard(DOWNY, 10));
+    expect(step.birds).toHaveLength(PERCHES);
+    expect(step.changes.map((c) => c.kind)).toEqual(["leave", "arrive"]);
+    expect(step.birds.at(-1)?.perch).toBe(SUET_PERCH);
+  });
+
+  it("hangs the cage right of the post, above the top shelf, on any screen", () => {
+    for (const aspect of [16 / 9, 9 / 19.5]) {
+      const layout = perchLayout(aspect);
+      const top = Math.max(...layout.perches.map((p) => p.y));
+      expect(layout.cage.x).toBeGreaterThan(0.2);
+      expect(layout.cage.y - CAGE_SIZE / 2).toBeGreaterThan(top + 0.9);
+      expect(perchAt(layout, SUET_PERCH)).toBe(layout.suet);
+      expect(perchAt(layout, 2)).toBe(layout.perches[2]);
+      expect(perchPan(layout, SUET_PERCH)).toBeGreaterThan(0);
+    }
+  });
+
+  it("frames the cage when a bird is on it", () => {
+    const layout = perchLayout(16 / 9);
+    const frame = sceneFrame(layout, [SUET_PERCH], 16 / 9);
+    expect(frame.cy + frame.halfH).toBeGreaterThan(layout.cage.y + CAGE_SIZE / 2 + 0.3);
+    expect(frame.cy - frame.halfH).toBeLessThan(layout.cage.y - CAGE_SIZE / 2 - 0.3);
+    const both = sceneFrame(layout, [3, SUET_PERCH], 16 / 9);
+    expect(both.cy - both.halfH).toBeLessThan(layout.perches[3].y);
+    expect(both.cy + both.halfH).toBeGreaterThan(layout.cage.y);
+  });
+
+  it("works round the cake without repeating a hold", () => {
+    expect(SUET_HOLDS[0].roll).toBe(0);
+    expect(SUET_HOLDS.some((h) => Math.abs(Math.abs(h.roll) - Math.PI / 2) < 1e-9)).toBe(true);
+    for (let current = 0; current < SUET_HOLDS.length; current++) {
+      const seen = new Set<number>();
+      for (let r = 0; r < 1; r += 0.01) {
+        const next = nextSuetHold(current, r);
+        expect(next).not.toBe(current);
+        seen.add(next);
+        expect(nextSuetHold(current, r, true)).not.toBe(current);
+      }
+      expect(seen.size).toBe(SUET_HOLDS.length - 1);
+    }
+    expect(nextSuetHold(0, 0.999)).toBeLessThan(SUET_HOLDS.length);
   });
 });

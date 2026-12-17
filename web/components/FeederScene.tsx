@@ -373,6 +373,8 @@ export function FeederScene({
           if (cardRef.current === sci) setCardHere(true);
           const at = mode === "replay" ? replayedAt.get(sci) : undefined;
           stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
+        } else if (change.kind === "move") {
+          stage.move(change.bird);
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.

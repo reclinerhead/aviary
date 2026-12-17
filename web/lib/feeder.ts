@@ -4,6 +4,7 @@
 // the drawing lives in components/feederStage.ts.
 
 import type { BirdEvent } from "./bus";
+import { suetAppeal } from "./feederSpecies";
 
 // --- Who is at the feeder ---------------------------------------------------
 
@@ -14,9 +15,14 @@ export const PRESENT_S = 300;
 /** How many birds the feeder holds. One perch each; see perchLayout. */
 export const PERCHES = 6;
 
+/** The suet cage (#762), as a perch: one bird clings there. It is not one
+ * of the shelf perches and does not add to how many birds the feeder holds. */
+export const SUET_PERCH = -1;
+
 export type FeederBird = {
   species_sci: string;
   species_common: string;
+  /** A shelf perch's index, or `SUET_PERCH`. */
   perch: number;
   /** Epoch seconds, like every ts in the audio namespace. */
   arrived_ts: number;
@@ -27,6 +33,8 @@ export type FeederBird = {
 
 export type FeederChange =
   | { kind: "arrive"; bird: FeederBird }
+  /** A bird already here gives up the suet cage for a shelf perch. */
+  | { kind: "move"; bird: FeederBird }
   | { kind: "heard"; bird: FeederBird }
   | { kind: "leave"; species_sci: string };
 
@@ -35,6 +43,9 @@ export type FeederStep = { birds: FeederBird[]; changes: FeederChange[] };
 /** One detection lands on the scene. A species already here is heard again
  * (its clock restarts and it takes the newer clip); a new one takes the
  * lowest free perch. A full feeder gives up the bird heard longest ago.
+ * A bird that eats suet takes the cage instead when it is free, and a
+ * woodpecker takes it from any bird but another woodpecker, which hops
+ * down to the lowest free shelf perch (#762).
  * An event no newer than what the bird already has changes nothing, which
  * makes hydration and the live topic delivering the same moment a no-op. */
 export function hearBird(
@@ -60,9 +71,25 @@ export function hearBird(
     rest = rest.filter((b) => b !== oldest);
     changes.push({ kind: "leave", species_sci: oldest.species_sci });
   }
-  const taken = new Set(rest.map((b) => b.perch));
-  let perch = 0;
-  while (taken.has(perch)) perch++;
+  const lowestFree = (among: readonly FeederBird[]) => {
+    const taken = new Set(among.map((b) => b.perch));
+    let free = 0;
+    while (taken.has(free)) free++;
+    return free;
+  };
+  const appeal = suetAppeal(event.species_sci);
+  const holder = rest.find((b) => b.perch === SUET_PERCH);
+  let perch: number;
+  if (appeal > 0 && !holder) {
+    perch = SUET_PERCH;
+  } else if (appeal === 2 && holder && suetAppeal(holder.species_sci) < 2) {
+    const moved = { ...holder, perch: lowestFree(rest) };
+    rest = rest.map((b) => (b === holder ? moved : b));
+    changes.push({ kind: "move", bird: moved });
+    perch = SUET_PERCH;
+  } else {
+    perch = lowestFree(rest);
+  }
   const bird: FeederBird = {
     species_sci: event.species_sci,
     species_common: event.species_common,
@@ -244,7 +271,64 @@ export type Perch = {
   facing: 1 | -1;
 };
 
-export type PerchLayout = { perches: Perch[]; cols: number; rows: number };
+export type PerchLayout = {
+  perches: Perch[];
+  cols: number;
+  rows: number;
+  /** The suet cage's middle, and where the bird on it holds on. */
+  cage: { x: number; y: number };
+  suet: Perch;
+};
+
+// The suet cage (#762) hangs from the roof board, right of the post and
+// above the top shelf: how far right, how far its middle is above that
+// shelf, and its size (a cake of suet is a square about as tall as a small
+// bird, and thin).
+export const CAGE_X = 0.46;
+export const CAGE_UP = 1.27;
+export const CAGE_SIZE = 0.46;
+export const CAGE_THICK = 0.15;
+
+/** One way of holding on to the suet cage: where the feet are from the
+ * cage's middle, which way the bird is turned (as `Perch.facing`), and how
+ * far it is rolled over as the viewer sees it, radians (0 is upright,
+ * a quarter turn is hanging under the cage on its back, a half turn is
+ * head down). */
+export type SuetHold = { name: string; dx: number; dy: number; facing: 1 | -1; roll: number };
+
+const CAGE_HALF = CAGE_SIZE / 2;
+
+/** The holds a bird works through while it eats (#762). The first is the
+ * one it lands in. */
+export const SUET_HOLDS: readonly SuetHold[] = [
+  // Upright on the outer edge, tail propped: how a woodpecker lands.
+  { name: "upright", dx: CAGE_HALF + 0.03, dy: -0.17, facing: -1, roll: 0 },
+  // Hanging under the cage on its back, pecking up into the cake.
+  { name: "under", dx: -0.12, dy: -CAGE_HALF - 0.04, facing: -1, roll: -Math.PI / 2 },
+  // The same, turned round the other way.
+  { name: "under-turned", dx: 0.12, dy: -CAGE_HALF - 0.04, facing: 1, roll: Math.PI / 2 },
+  // Head down on the outer edge, the way a nuthatch comes down a trunk.
+  { name: "head-down", dx: CAGE_HALF + 0.03, dy: 0.17, facing: 1, roll: Math.PI },
+];
+
+/** The next hold for a bird in hold `current`, from a random number in
+ * [0, 1): never the same one twice running. Upright is the commonest,
+ * hanging underneath close behind; a nuthatch is head down as often as not. */
+export function nextSuetHold(current: number, r: number, nuthatch = false): number {
+  const weights = nuthatch ? [2, 2, 1, 5] : [5, 3, 2, 2];
+  const open = weights.map((w, i) => (i === current ? 0 : w));
+  let at = r * open.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < open.length; i++) {
+    at -= open[i];
+    if (at < 0) return i;
+  }
+  return current === 0 ? 1 : 0;
+}
+
+/** The perch for an index: a shelf perch, or the suet cage. */
+export function perchAt(layout: PerchLayout, index: number): Perch {
+  return index === SUET_PERCH ? layout.suet : (layout.perches[index] ?? layout.perches[0]);
+}
 
 // How far apart the perches are. Three across they sit closer than two
 // across, and their rows closer too (#749, closer again in #754): on a wide screen a full feeder
@@ -272,7 +356,11 @@ export function perchLayout(aspect: number, perches: number = PERCHES): PerchLay
       facing: x < 0 ? 1 : x > 0 ? -1 : row % 2 === 0 ? -1 : 1,
     });
   }
-  return { perches: out, cols, rows };
+  const cage = { x: CAGE_X, y: Math.max(...out.map((p) => p.y)) + CAGE_UP };
+  // The bird holds the cage's outer edge, a little under its middle, and
+  // faces in across it.
+  const suet: Perch = { x: cage.x + SUET_HOLDS[0].dx, y: cage.y + SUET_HOLDS[0].dy, facing: SUET_HOLDS[0].facing };
+  return { perches: out, cols, rows, cage, suet };
 }
 
 export type Frame = { cx: number; cy: number; halfW: number; halfH: number };
@@ -287,13 +375,20 @@ export function sceneFrame(
 ): Frame {
   const all = occupied.length === 0;
   const use = layout.perches.filter((_, i) => all || occupied.includes(i));
+  // A bird on the suet is framed as one standing a little under the cage's
+  // middle would be, so the cage, the name over it and a bird hanging
+  // beneath it are all in the picture.
+  if (occupied.includes(SUET_PERCH)) use.push({ ...layout.suet, x: layout.suet.x - 0.12, y: layout.cage.y - 0.3 });
   // A crowd is framed a little closer at the sides than one or two birds.
   const side = all ? 1.0 : use.length >= 3 ? 0.9 : 1.05;
   // Four or more have less sky over them, and a little more room under
   // them, where the names of the bottom row must clear the buttons.
   const crowd = use.length >= 4;
   const above = all ? 1.9 : crowd ? 1.2 : 1.45;
-  const below = all ? 1.2 : crowd ? 0.65 : 0.55;
+  // With the cage in a crowded frame the picture is taller, so the same
+  // room under the bottom row is fewer pixels: give it more.
+  const tall = crowd && occupied.includes(SUET_PERCH) ? 0.2 : 0;
+  const below = (all ? 1.2 : crowd ? 0.65 : 0.55) + tall;
   const x0 = Math.min(...use.map((p) => p.x)) - side;
   const x1 = Math.max(...use.map((p) => p.x)) + side;
   const y0 = Math.min(...use.map((p) => p.y)) - below;
@@ -661,7 +756,7 @@ export const SINGER_STAGGER_MS = 1400;
 export function perchPan(layout: PerchLayout, perch: number): number {
   const xs = layout.perches.map((p) => p.x);
   const reach = Math.max(...xs.map(Math.abs));
-  const x = layout.perches[perch]?.x ?? 0;
+  const x = perch === SUET_PERCH ? layout.suet.x : (layout.perches[perch]?.x ?? 0);
   return reach > 0 ? (x / reach) * 0.65 : 0;
 }
 

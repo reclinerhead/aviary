@@ -138,5 +138,21 @@ export function cardColors(look: SpeciesLook): CardColors {
   return { band, ink: luma(band) > 0.55 ? "#17212c" : "#ffffff", trim };
 }
 
+// Who goes to the suet cage (#762), by genus, since a genus feeds alike:
+// the woodpeckers, whose cage it is, and the other birds that cling to a
+// cake of suet as readily as they stand at seed.
+const SUET_FIRST = ["Dryobates", "Leuconotopicus", "Picoides", "Melanerpes", "Colaptes", "Dryocopus", "Sphyrapicus"];
+const SUET_ALSO = ["Sitta", "Certhia", "Poecile", "Baeolophus", "Thryothorus", "Sturnus"];
+
+/** How much a species wants the suet cage: 2 for a woodpecker (it takes
+ * the cage whenever no other woodpecker has it), 1 for the other birds
+ * known to eat suet (nuthatches, the creeper, chickadees, the titmouse,
+ * the Carolina wren, the starling: they take it when it is free), 0 for
+ * everything else, which keeps to the seed. */
+export function suetAppeal(species_sci: string): 0 | 1 | 2 {
+  const genus = species_sci.split(" ")[0];
+  return SUET_FIRST.includes(genus) ? 2 : SUET_ALSO.includes(genus) ? 1 : 0;
+}
+
 /** Every species with its own look, for the demo's cast. */
 export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.species_sci);
