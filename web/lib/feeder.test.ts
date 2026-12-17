@@ -27,7 +27,8 @@ import {
   sceneFrame,
   type FeederBird,
 } from "./feeder";
-import { REGIONS, speciesLook, PLAIN_LOOK, DRESSED_SPECIES } from "./feederSpecies";
+import { REGIONS, speciesLook, dressedName, PLAIN_LOOK, DRESSED_SPECIES } from "./feederSpecies";
+import looksTable from "../data/feeder-looks.json";
 
 function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
   return {
@@ -430,12 +431,27 @@ describe("demoSong", () => {
 describe("speciesLook", () => {
   it("dresses a known species and leaves a stranger plain", () => {
     expect(speciesLook("Cyanocitta cristata").crest).toBe(true);
+    expect(dressedName("Cyanocitta cristata")).toBe("Blue Jay");
     expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
+    expect(dressedName("Nobody nowhere")).toBe("Nobody nowhere");
   });
 
+  it("reads every entry of the data file", () => {
+    expect(DRESSED_SPECIES.length).toBe(looksTable.species.length);
+    expect(new Set(DRESSED_SPECIES).size).toBe(DRESSED_SPECIES.length);
+  });
+
+  // The data file is written by listener/feeder_looks.py and by hand
+  // corrections; this is the scene's own check on both.
   it("only names regions the model has, in colours three.js can read", () => {
-    for (const sci of DRESSED_SPECIES) {
-      for (const [region, color] of Object.entries(speciesLook(sci).colors)) {
+    for (const entry of looksTable.species) {
+      expect(entry.species_sci).toBeTruthy();
+      expect(entry.species_common).toBeTruthy();
+      expect(["prototype", "generated", "hand"]).toContain(entry.source);
+      expect(typeof entry.crest).toBe("boolean");
+      expect(entry.size).toBeGreaterThanOrEqual(0.8);
+      expect(entry.size).toBeLessThanOrEqual(1.45);
+      for (const [region, color] of Object.entries(entry.colors)) {
         expect(REGIONS).toContain(region);
         expect(color).toMatch(/^#[0-9a-f]{6}$/);
       }

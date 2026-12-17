@@ -12,6 +12,8 @@ import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 //   /aviary/feeder?demo=1      a made-up cast, no bus and no clips
 //   /aviary/feeder?demo=quiet  the same with an empty feeder, earlier visits
 //                              to replay, and one live arrival after 45 s
+//   /aviary/feeder?cast=<page> the species table six at a time, seated and
+//                              staying: the review sheet for new looks (#727)
 //   ?quiet=<seconds>           how long an empty feeder waits before it
 //                              replays the latest busy spell by itself
 //   ?present=<seconds>         how long a bird stays after it was last heard
@@ -52,13 +54,15 @@ export default async function FeederPage({
     return Array.isArray(v) ? v[0] : v;
   };
   const { title } = stationBrandingFromEnv();
-  const demo = one("demo") === "1" ? "busy" : one("demo") === "quiet" ? "quiet" : "off";
+  const cast = numberIn(one("cast"), 0, 0, 999);
+  const demo = cast ? "cast" : one("demo") === "1" ? "busy" : one("demo") === "quiet" ? "quiet" : "off";
   return (
     <FeederScene
       title={title}
       demo={demo}
+      cast={cast}
       // The demo turns its cast over quickly, so leaving is on show too.
-      presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : 45, 5, 3600)}
+      presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : demo === "cast" ? 3600 : 45, 5, 3600)}
       quietS={numberIn(one("quiet"), QUIET_BEFORE_REPLAY_S, 5, 86400)}
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}
       enhanced={one("enh") === "1"}
