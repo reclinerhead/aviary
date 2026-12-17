@@ -56,6 +56,16 @@ import {
   type SceneWeather,
   type ThermometerScale,
 } from "@/lib/feederWeather";
+import {
+  DRIFT_LEFT,
+  DRIFT_SLIDE_S,
+  driftShape,
+  driftStart,
+  driftStep,
+  shedLevel,
+  surfaceDrifts,
+  type Drift,
+} from "@/lib/feederSnow";
 import { REGIONS, speciesLook, wingEdgeColor, type Region } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
@@ -134,8 +144,14 @@ const FLUTTER_OUT = 0.3;
 // reach of the finger.
 const TAP_SEEDS = 3;
 const TAP_SEED_REACH = 0.24;
-// The clumps of snow that fall from the thermometer (#770).
+// The clumps of snow that fall from the thermometer (#770), and how many
+// can be in the air at once, counting those off the shelves (#786).
 const SNOW_CLUMPS = 9;
+const CLUMP_POOL = 28;
+// Snow on the shelves (#786): how far either side of a perch stays open,
+// and how far a full patch slides before it goes over the edge.
+const DRIFT_CLEAR = 0.34;
+const DRIFT_SLIDE = 0.17;
 const SHIFT_WAIT_S = 1.5;
 const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
@@ -388,6 +404,12 @@ export class FeederStage {
    * cloud over the light, and the thermometer's reading. */
   setWeather(weather: SceneWeather): void {
     this.weather = weather;
+    if (!this.driftsPrimed && weather !== FAIR) {
+      // The first real word on the weather: if it is snowing, it has been
+      // for a while, and some of it is already lying (#786).
+      this.driftsPrimed = true;
+      if (weather.falling === "snow") this.layDrifts();
+    }
     this.light();
     const t = this.thermo;
     if (t) {
@@ -805,6 +827,7 @@ export class FeederStage {
     this.swayCage(dt);
     for (const a of [...this.actors.values()]) this.animate(a, dt);
     this.dropSeeds(dt);
+    this.driftSnow(dt);
     this.settleThermometer(dt);
     this.aim(dt);
     this.fallAndBlow(dt);
@@ -1408,6 +1431,7 @@ export class FeederStage {
       seeds.getMatrixAt(i, m);
       this.seedHome.push(m);
     }
+    this.buildDrifts(ys, span, top);
     add(new THREE.BoxGeometry(1.0, 0.5, 0.6), wood, 0, top + 0.25, -0.22);
     add(new THREE.BoxGeometry(1.5, 0.07, 0.95), dark, 0, top - 0.02, -0.22);
     const roof = add(new THREE.ConeGeometry(1.05, 0.55, 4), "#8a3a2e", 0, top + 0.78, -0.22);
@@ -1530,37 +1554,48 @@ export class FeederStage {
   private snowOffAt: number | null = null;
   private clumps: { mesh: THREE.InstancedMesh; from: Vec3[]; vel: Vec3[]; t: number[] } | null = null;
 
-  /** The snow on the thermometer falls off in clumps, if there is any. */
-  private dropSnow(rnd: () => number): void {
-    const t = this.thermo;
-    if (!t || !t.root.visible || !t.snowcap.visible || this.capShown < 0.35) return;
+  /** A clump of snow leaves `from` at `vel` and falls out of sight. */
+  private throwClump(from: Vec3, vel: Vec3): void {
     if (!this.clumps) {
       const mesh = new THREE.InstancedMesh(
         new THREE.IcosahedronGeometry(0.035, 0),
         new THREE.MeshLambertMaterial({ color: "#f4f7fb", flatShading: true }),
-        SNOW_CLUMPS,
+        CLUMP_POOL,
       );
       mesh.frustumCulled = false;
       const none = new THREE.Matrix4().makeScale(0, 0, 0);
-      for (let i = 0; i < SNOW_CLUMPS; i++) mesh.setMatrixAt(i, none);
+      for (let i = 0; i < CLUMP_POOL; i++) mesh.setMatrixAt(i, none);
       this.scene.add(mesh);
       this.clumps = {
         mesh,
-        from: Array.from({ length: SNOW_CLUMPS }, () => ({ x: 0, y: 0, z: 0 })),
-        vel: Array.from({ length: SNOW_CLUMPS }, () => ({ x: 0, y: 0, z: 0 })),
-        t: new Array<number>(SNOW_CLUMPS).fill(-1),
+        from: Array.from({ length: CLUMP_POOL }, () => ({ x: 0, y: 0, z: 0 })),
+        vel: Array.from({ length: CLUMP_POOL }, () => ({ x: 0, y: 0, z: 0 })),
+        t: new Array<number>(CLUMP_POOL).fill(-1),
       };
     }
-    const box = this.tmpBox.setFromObject(t.snowcap);
     const c = this.clumps;
+    // A free place if there is one; otherwise the oldest clump gives way.
+    let slot = c.t.indexOf(-1);
+    if (slot < 0) slot = c.t.indexOf(Math.max(...c.t));
+    c.from[slot] = from;
+    c.vel[slot] = vel;
+    c.t[slot] = 0;
+  }
+
+  /** The snow on the thermometer falls off in clumps, if there is any. */
+  private dropSnow(rnd: () => number): void {
+    const t = this.thermo;
+    if (!t || !t.root.visible || !t.snowcap.visible || this.capShown < 0.35) return;
+    const box = this.tmpBox.setFromObject(t.snowcap);
     for (let i = 0; i < SNOW_CLUMPS; i++) {
-      c.from[i] = {
-        x: box.min.x + rnd() * (box.max.x - box.min.x),
-        y: box.min.y + rnd() * (box.max.y - box.min.y),
-        z: box.max.z + 0.05,
-      };
-      c.vel[i] = { x: (rnd() - 0.5) * 0.7, y: 0.15 + rnd() * 0.5, z: 0.1 + rnd() * 0.35 };
-      c.t[i] = 0;
+      this.throwClump(
+        {
+          x: box.min.x + rnd() * (box.max.x - box.min.x),
+          y: box.min.y + rnd() * (box.max.y - box.min.y),
+          z: box.max.z + 0.05,
+        },
+        { x: (rnd() - 0.5) * 0.7, y: 0.15 + rnd() * 0.5, z: 0.1 + rnd() * 0.35 },
+      );
     }
     this.snowOffAt = this.clock;
     this.capShown = 0;
@@ -1600,12 +1635,12 @@ export class FeederStage {
     if (!c) return;
     let moved = false;
     const o = this.tmpObject;
-    for (let i = 0; i < SNOW_CLUMPS; i++) {
+    for (let i = 0; i < CLUMP_POOL; i++) {
       if (c.t[i] < 0) continue;
       moved = true;
       c.t[i] += dt;
       const p = seedFlight(c.from[i], c.vel[i], c.t[i]);
-      if (p.y <= 0.02 || c.t[i] > 2.5) {
+      if (p.y <= 0.02 || c.t[i] > 4) {
         c.t[i] = -1;
         o.scale.set(0, 0, 0);
       } else {
@@ -1617,6 +1652,125 @@ export class FeederStage {
       c.mesh.setMatrixAt(i, o.matrix);
     }
     if (moved) c.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // --- Snow lying on the shelves and the roof board (#786) ------------------
+
+  private drifts: Drift[] = [];
+  private driftLevel: number[] = [];
+  /** Seconds into its slide to the edge, or -1: one per patch. */
+  private driftSlide: number[] = [];
+  private driftMesh: THREE.InstancedMesh | null = null;
+  private driftsPrimed = false;
+
+  /** The patches for this feeder: along each shelf, clear of where the
+   * birds stand, and a little blown in under the roof onto the board. */
+  private buildDrifts(ys: number[], span: number, top: number): void {
+    const z0 = PERCH_Z + SHELF_Z - SHELF_DEPTH / 2;
+    const drifts: Drift[] = [];
+    ys.forEach((y, row) => {
+      const keep = this.layout.perches.filter((p) => p.y === y).map((p) => p.x);
+      drifts.push(
+        ...surfaceDrifts(4409 + row * 977, {
+          x0: -span / 2,
+          x1: span / 2,
+          y,
+          z0,
+          z1: z0 + SHELF_DEPTH,
+          keep,
+          clear: DRIFT_CLEAR,
+        }),
+      );
+    });
+    for (const side of [-1, 1]) {
+      const ledge = surfaceDrifts(6121 + side, {
+        x0: side < 0 ? -0.75 : 0.5,
+        x1: side < 0 ? -0.5 : 0.75,
+        y: top + 0.015,
+        z0: -0.22 - 0.475,
+        z1: -0.22 + 0.475,
+        keep: [],
+        clear: 0,
+      });
+      // Off the board's own end, never in toward the seed box.
+      drifts.push(...ledge.map((d) => ({ ...d, tall: d.tall * 0.7, way: { x: side, z: 0 } })));
+    }
+    const had = this.driftLevel;
+    const mean = had.length ? had.reduce((a, b) => a + b, 0) / had.length : 0;
+    this.drifts = drifts;
+    if (had.length !== drifts.length) {
+      // A new shape of feeder: about as much snow as the old one had.
+      this.driftLevel = drifts.map(() => mean);
+      if (this.weather.falling === "snow" && this.driftsPrimed) this.layDrifts();
+    }
+    this.driftSlide = drifts.map(() => -1);
+    const dome = new THREE.SphereGeometry(1, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2);
+    const mesh = new THREE.InstancedMesh(dome, this.flat("#f4f7fb"), Math.max(1, drifts.length));
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    this.feeder.add(mesh);
+    this.driftMesh = mesh;
+    this.driftSnow(0);
+  }
+
+  /** Snow already down when the page opens on a snowy day. */
+  private layDrifts(): void {
+    const shed = shedLevel(this.weather);
+    this.driftLevel = this.drifts.map((_, i) => driftStart(4409, i) * shed);
+  }
+
+  /** Snow builds on the patches while it falls and goes when it stops. A
+   * full patch by an edge slides to it and drops off in clumps, then starts
+   * again. */
+  private driftSnow(dt: number): void {
+    const mesh = this.driftMesh;
+    if (!mesh) return;
+    const w = this.weather;
+    const snowing = w.falling === "snow";
+    const shed = shedLevel(w);
+    const o = this.tmpObject;
+    this.drifts.forEach((d, i) => {
+      let level = this.driftLevel[i] ?? 0;
+      let slid = 0;
+      if (this.driftSlide[i] >= 0 && d.way) {
+        this.driftSlide[i] += dt;
+        const u = Math.min(1, this.driftSlide[i] / DRIFT_SLIDE_S);
+        // It creeps, then goes.
+        slid = u * u * DRIFT_SLIDE;
+        if (u >= 1) {
+          const rnd = rand01(Math.floor(this.clock * 733) + i * 31);
+          const n = 2 + Math.floor(d.wide * 12);
+          for (let k = 0; k < n; k++) {
+            this.throwClump(
+              {
+                x: d.x + d.way.x * slid + (rnd() - 0.5) * d.wide,
+                y: d.y + 0.02 + rnd() * d.tall,
+                z: d.z + d.way.z * slid + (rnd() - 0.5) * d.deep,
+              },
+              {
+                x: d.way.x * (0.15 + rnd() * 0.25) + (rnd() - 0.5) * 0.15 + this.gust * 0.3,
+                y: rnd() * 0.15,
+                z: d.way.z * (0.15 + rnd() * 0.25) + rnd() * 0.08,
+              },
+            );
+          }
+          this.driftSlide[i] = -1;
+          level = DRIFT_LEFT;
+          slid = 0;
+        }
+      } else {
+        level = driftStep(level, dt, w, d.pace);
+        if (d.way && snowing && dt > 0 && level >= shed) this.driftSlide[i] = 0;
+      }
+      this.driftLevel[i] = level;
+      const shape = driftShape(d, level);
+      o.position.set(d.x + (d.way?.x ?? 0) * slid, d.y, d.z + (d.way?.z ?? 0) * slid);
+      o.rotation.set(0, (i % 3) * 0.3, 0);
+      o.scale.set(shape.wide, shape.tall, shape.deep);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** The cage swings on its chain and settles; wind leans it and its gusts
