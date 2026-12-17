@@ -42,7 +42,14 @@ import {
   FOCUS_WIDE_ASPECT,
   tappedBird,
   TAP_MIN_RADIUS,
+  SPECIAL_MAX,
+  SPECIAL_WINDOW_S,
+  specialLabel,
+  specialPeriod,
+  specialReason,
+  specialVisits,
 } from "./feeder";
+import type { RosterEntry } from "./aviary";
 import {
   cardColors,
   REGIONS,
@@ -778,5 +785,93 @@ describe("the suet cage (#762)", () => {
       expect(seen.size).toBe(SUET_HOLDS.length - 1);
     }
     expect(nextSuetHold(0, 0.999)).toBeLessThan(SUET_HOLDS.length);
+  });
+});
+
+describe("special visitors (#759)", () => {
+  const NOW = 1_800_000_000;
+  const DAY = 86400;
+  const entry = (sci: string, over: Partial<RosterEntry>): RosterEntry => ({
+    species_sci: sci,
+    species_common: sci,
+    first_ts: NOW - 200 * DAY,
+    first_source: "yard",
+    first_clip: `${sci}-first.wav`,
+    visits: 400,
+    today: 0,
+    week: 0,
+    last_ts: NOW - 3600,
+    ...over,
+  });
+  const heard = (sci: string, ts: number, clip: string): BirdEvent => ({
+    ts,
+    source: "yard",
+    kind: "detection",
+    species_sci: sci,
+    species_common: sci,
+    confidence: 0.8,
+    clip,
+    wind_suspect: false,
+    rms: null,
+  });
+  const regular = entry("Regular", {});
+
+  it("offers a species first heard this week as a new bird, on its first clip", () => {
+    const out = specialVisits([regular, entry("Lifer", { first_ts: NOW - 2 * DAY, visits: 1, last_ts: NOW - 2 * DAY })], [], NOW);
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe("new");
+    expect(out[0].event).toMatchObject({ ts: NOW - 2 * DAY, clip: "Lifer-first.wav", species_sci: "Lifer" });
+    expect(specialLabel(out[0].kind)).toBe("New bird");
+    expect(specialReason(out[0])).toBe("First time heard here");
+  });
+
+  it("offers a lone night visit by a seldom-heard bird as a rare visitor", () => {
+    const owl = entry("Owl", { first_ts: NOW - 90 * DAY, visits: 3, last_ts: NOW - 9 * 3600, best_clip: "Owl-best.wav" });
+    const out = specialVisits([regular, owl], [], NOW);
+    expect(out.map((v) => [v.kind, v.event.ts, v.event.clip])).toEqual([["rare", NOW - 9 * 3600, "Owl-best.wav"]]);
+    expect(specialReason(out[0])).toBe("Only its 3rd visit ever");
+    expect(specialLabel("rare")).toBe("Rare visitor");
+  });
+
+  it("takes a rare bird's latest visit from the record when it is there", () => {
+    const owl = entry("Owl", { first_ts: NOW - 90 * DAY, visits: 3, last_ts: NOW - 9 * 3600 });
+    const record = [heard("Owl", NOW - 9 * 3600, "old.wav"), heard("Owl", NOW - 8 * 3600, "night.wav"), heard("Regular", NOW - 600, "r.wav")];
+    expect(specialVisits([regular, owl], record, NOW)[0].event.clip).toBe("night.wav");
+  });
+
+  it("leaves out regulars, old visits, and rare birds on a young record", () => {
+    const stale = entry("Stale", { first_ts: NOW - 90 * DAY, visits: 2, last_ts: NOW - 8 * DAY });
+    const often = entry("Often", { first_ts: NOW - 90 * DAY, visits: 6, last_ts: NOW - 3600 });
+    expect(specialVisits([regular, stale, often], [], NOW)).toEqual([]);
+    // A record ten days old has every bird at a few visits: none is rare yet.
+    const young = [
+      entry("A", { first_ts: NOW - 10 * DAY, visits: 2, last_ts: NOW - 3600 }),
+      entry("B", { first_ts: NOW - 9 * DAY, visits: 40, last_ts: NOW - 3600 }),
+    ];
+    expect(specialVisits(young, [], NOW)).toEqual([]);
+  });
+
+  it("holds a bird back while it is still at the feeder", () => {
+    const lifer = entry("Lifer", { first_ts: NOW - 60, visits: 1, last_ts: NOW - 60 });
+    expect(specialVisits([regular, lifer], [], NOW)).toEqual([]);
+    expect(specialVisits([regular, lifer], [], NOW + 600)).toHaveLength(1);
+  });
+
+  it("offers the newest few, newest first, and none past the window", () => {
+    const many = Array.from({ length: 6 }, (_, i) =>
+      entry(`Lifer${i}`, { first_ts: NOW - (i + 1) * DAY, visits: 1, last_ts: NOW - (i + 1) * DAY }),
+    );
+    const out = specialVisits([regular, ...many], [], NOW);
+    expect(out.map((v) => v.event.species_sci)).toEqual(["Lifer0", "Lifer1", "Lifer2", "Lifer3"]);
+    expect(out).toHaveLength(SPECIAL_MAX);
+    const gone = entry("Gone", { first_ts: NOW - SPECIAL_WINDOW_S - 60, visits: 1, last_ts: NOW - SPECIAL_WINDOW_S - 60 });
+    expect(specialVisits([regular, gone], [], NOW)).toEqual([]);
+  });
+
+  it("replays as a period of one", () => {
+    const [v] = specialVisits([regular, entry("Lifer", { first_ts: NOW - DAY, visits: 1 })], [], NOW);
+    const period = specialPeriod(v);
+    expect(period.events).toEqual([v.event]);
+    expect(replayCues(period)).toHaveLength(1);
   });
 });

@@ -3,6 +3,12 @@
 // three.js, no Web Audio and no DOM in here, so all of it is under vitest;
 // the drawing lives in components/feederStage.ts.
 
+import {
+  RARE_RETURN_MATURITY_S,
+  RARE_RETURN_MAX_VISITS,
+  ordinal,
+  type RosterEntry,
+} from "./aviary";
 import type { BirdEvent } from "./bus";
 import { suetAppeal } from "./feederSpecies";
 
@@ -231,6 +237,127 @@ export function replayCues(period: BusyPeriod, options: Partial<ReplayOptions> =
     prev = event;
   }
   return cues;
+}
+
+// --- Special visitors (#759) -------------------------------------------------
+//
+// A rare bird or a brand-new species is often one detection (an owl heard
+// once at night), so it never makes a busy period and its model is never
+// seen. These get a replay tile each. The rules are the Aviary's own: New
+// Arrivals (#224) and the rare visitor notice (#549), read off the roster
+// the scene already fetches, on a week's window so a bird heard on Monday
+// night can still be watched on Thursday.
+
+export type SpecialKind = "new" | "rare";
+
+export type SpecialVisit = {
+  kind: SpecialKind;
+  /** The moment the tile replays: the first hearing of a new bird, the
+   * latest visit of a rare one. */
+  event: BirdEvent;
+  /** Visits in the whole record, this one included. */
+  visits: number;
+  first_ts: number;
+};
+
+/** A special visitor keeps its tile this long, seconds. */
+export const SPECIAL_WINDOW_S = 7 * 86400;
+/** How many tiles to offer. */
+export const SPECIAL_MAX = 4;
+/** A special visitor stays this long in its replay, seconds: longer than a
+ * busy spell's bird, because it is alone and it is the whole show. */
+export const SPECIAL_PRESENT_S = 75;
+
+export type SpecialOptions = {
+  windowS: number;
+  max: number;
+  /** A bird heard this recently is at the feeder, not an earlier visit. */
+  presentS: number;
+};
+
+/** The roster as special visitors, newest first. A new bird is a species
+ * first heard inside the window. A rare visitor is one with few visits in
+ * the whole record whose latest came inside the window, first heard before
+ * the window (so no bird is both) on a record old enough to be rare
+ * against. `record` is the scene's own last day of detections: a rare
+ * bird's latest visit is taken from it when it is there, since the roster
+ * knows when that visit was but not its clip. */
+export function specialVisits(
+  entries: readonly RosterEntry[],
+  record: readonly BirdEvent[],
+  now: number,
+  options: Partial<SpecialOptions> = {},
+): SpecialVisit[] {
+  const o = { windowS: SPECIAL_WINDOW_S, max: SPECIAL_MAX, presentS: PRESENT_S, ...options };
+  const windowStart = now - o.windowS;
+  const since = entries.reduce<number | null>(
+    (min, e) => (min === null || e.first_ts < min ? e.first_ts : min),
+    null,
+  );
+  const mature = since !== null && now - since >= RARE_RETURN_MATURITY_S;
+  const out: SpecialVisit[] = [];
+  for (const e of entries) {
+    const base = {
+      source: e.first_source,
+      kind: "detection" as const,
+      species_sci: e.species_sci,
+      species_common: e.species_common,
+      confidence: 1,
+      wind_suspect: false,
+      rms: null,
+    };
+    if (e.first_ts >= windowStart) {
+      out.push({
+        kind: "new",
+        event: { ...base, ts: e.first_ts, clip: e.first_clip },
+        visits: e.visits,
+        first_ts: e.first_ts,
+      });
+      continue;
+    }
+    const last = e.last_ts ?? null;
+    if (!mature || last === null || last < windowStart) continue;
+    if (e.visits < 1 || e.visits > RARE_RETURN_MAX_VISITS) continue;
+    const heard = record
+      .filter((r) => r.species_sci === e.species_sci)
+      .reduce<BirdEvent | null>((a, b) => (a === null || b.ts > a.ts ? b : a), null);
+    out.push({
+      kind: "rare",
+      event: heard ?? { ...base, ts: last, clip: e.best_clip ?? e.first_clip },
+      visits: e.visits,
+      first_ts: e.first_ts,
+    });
+  }
+  return out
+    .filter((v) => now - v.event.ts > o.presentS)
+    .sort(
+      (a, b) =>
+        b.event.ts - a.event.ts || a.event.species_common.localeCompare(b.event.species_common),
+    )
+    .slice(0, o.max);
+}
+
+/** The tile's label, in plain words. */
+export function specialLabel(kind: SpecialKind): string {
+  return kind === "new" ? "New bird" : "Rare visitor";
+}
+
+/** The one line that says why this bird is special. */
+export function specialReason(visit: SpecialVisit): string {
+  if (visit.kind === "new") return "First time heard here";
+  return `Only its ${ordinal(Math.max(1, visit.visits))} visit ever`;
+}
+
+/** A special visit as a replay: a period of one, so the same replay that
+ * runs a busy spell runs it. */
+export function specialPeriod(visit: SpecialVisit): BusyPeriod {
+  const { event } = visit;
+  return {
+    start: event.ts,
+    end: event.ts,
+    events: [event],
+    species: [{ species_sci: event.species_sci, species_common: event.species_common, visits: 1 }],
+  };
 }
 
 // --- What one bird is doing -------------------------------------------------

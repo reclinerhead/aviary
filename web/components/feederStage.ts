@@ -69,6 +69,8 @@ const FOV = 26;
 const PERCH_Z = 0;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
+/** A special visitor's entrance (#759): longer, so it can be watched. */
+const SWOOP_IN_S = 5.2;
 const FOLD_S = 0.4;
 // A full dip at the seed: how far the body tips forward, the head goes down
 // and the tail comes up, radians.
@@ -156,6 +158,8 @@ type Actor = {
   /** Seconds in the current phase; negative while waiting to take off. */
   t: number;
   flight: Flight | null;
+  /** It came in on the long swoop: wings set for most of the approach. */
+  swoop: boolean;
   fold: number;
   flap: number;
   yaw: number;
@@ -496,8 +500,10 @@ export class FeederStage {
   // --- Who is on stage ------------------------------------------------------
 
   /** A bird flies in to its perch, after `delayS` (so a full feeder at page
-   * load arrives as a flock, not as one frame of birds appearing). */
-  arrive(bird: FeederBird, delayS = 0, caption = ""): void {
+   * load arrives as a flock, not as one frame of birds appearing). With
+   * `swoop` it is a special visitor's entrance (#759): from high and wide,
+   * down across the whole scene on set wings, and up onto its perch. */
+  arrive(bird: FeederBird, delayS = 0, caption = "", swoop = false): void {
     if (!this.model) return;
     this.remove(bird.species_sci);
     const look = speciesLook(bird.species_sci);
@@ -532,7 +538,7 @@ export class FeederStage {
     for (const w of [parts.wingL1, parts.wingR1]) w.rotation.order = "YXZ";
 
     const to = this.perchPoint(bird.perch, new THREE.Vector3());
-    const { away: from, near: ctrl } = this.flightEnds(to, rnd);
+    const { away: from, near: ctrl } = swoop ? this.swoopEnds(to, rnd) : this.flightEnds(to, rnd);
     root.position.copy(from);
     // It hung on a post now, not stood in the ground: no drift at its foot.
     const drift = root.getObjectByName("drift");
@@ -573,7 +579,8 @@ export class FeederStage {
       size,
       phase: "arriving",
       t: -delayS,
-      flight: { from, ctrl, to, durationS: FLY_IN_S + rnd() * 0.5 },
+      flight: { from, ctrl, to, durationS: (swoop ? SWOOP_IN_S : FLY_IN_S) + rnd() * 0.5 },
+      swoop,
       fold: 0,
       flap: rnd() * 6,
       yaw: 0,
@@ -781,6 +788,21 @@ export class FeederStage {
     return { away, near };
   }
 
+  /** A swoop's far end and bend: high out of the distance on one side, down
+   * to the perch's own height out in front of the feeder on the other, so
+   * the bird crosses the whole scene and comes in level and low. The path
+   * never drops below the perch, where the shelf and the post are. */
+  private swoopEnds(
+    perch: THREE.Vector3,
+    rnd: () => number,
+  ): { away: THREE.Vector3; near: THREE.Vector3 } {
+    const side = rnd() < 0.5 ? -1 : 1;
+    return {
+      away: new THREE.Vector3(side * (9 + rnd() * 3), perch.y + 6.5 + rnd() * 1.5, -20 - rnd() * 6),
+      near: new THREE.Vector3(perch.x - side * (3.2 + rnd()), perch.y + 0.2, 2.8),
+    };
+  }
+
   // --- One bird, one frame --------------------------------------------------
 
   private animate(a: Actor, dt: number): void {
@@ -812,7 +834,9 @@ export class FeederStage {
       const heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
       const climb = (ahead.y - behind.y) / Math.max(0.001, ahead.distanceTo(behind));
       if (arriving) {
-        const flare = smooth(clamp01((raw - 0.5) / 0.5));
+        // A swooping bird holds its line longer before it flares to land.
+        const flareFrom = a.swoop ? 0.72 : 0.5;
+        const flare = smooth(clamp01((raw - flareFrom) / (1 - flareFrom)));
         a.yaw = lerpAngle(heading, this.perchYaw(a.bird.perch), flare);
         bodyPitch = lerp(-climb * 0.6 - 0.1, -0.85, flare);
         headPitch = lerp(0.1, 0.6, flare);
@@ -821,7 +845,9 @@ export class FeederStage {
         flapAmp = lerp(0.95, 1.2, flare);
         flapHz = lerp(7, 11, flare);
         // Mid-approach the bird sets its wings and glides.
-        glide = smooth(clamp01((raw - 0.22) / 0.12)) * (1 - smooth(clamp01((raw - 0.52) / 0.14)));
+        glide = a.swoop
+          ? smooth(clamp01((raw - 0.1) / 0.1)) * (1 - smooth(clamp01((raw - 0.7) / 0.12)))
+          : smooth(clamp01((raw - 0.22) / 0.12)) * (1 - smooth(clamp01((raw - 0.52) / 0.14)));
         if (raw >= 1) {
           a.phase = nextPhase(a.phase, "landed");
           a.t = 0;
