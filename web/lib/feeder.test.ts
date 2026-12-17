@@ -23,7 +23,7 @@ import {
   sceneFrame,
   type FeederBird,
 } from "./feeder";
-import { REGIONS, speciesLook, PLAIN_LOOK, DRESSED_SPECIES } from "./feederSpecies";
+import { REGIONS, speciesLook, lookFrom, PLAIN_LOOK, DRESSED_SPECIES, LOOK_ENTRIES } from "./feederSpecies";
 
 function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
   return {
@@ -346,14 +346,48 @@ describe("speciesLook", () => {
   it("dresses a known species and leaves a stranger plain", () => {
     expect(speciesLook("Cyanocitta cristata").crest).toBe(true);
     expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
+    expect(DRESSED_SPECIES).toContain("Cyanocitta cristata");
   });
 
-  it("only names regions the model has, in colours three.js can read", () => {
-    for (const sci of DRESSED_SPECIES) {
-      for (const [region, color] of Object.entries(speciesLook(sci).colors)) {
-        expect(REGIONS).toContain(region);
-        expect(color).toMatch(/^#[0-9a-f]{6}$/);
-      }
+  it("drops what the model cannot draw instead of failing the bird", () => {
+    const look = lookFrom({
+      species_sci: "A a",
+      species_common: "Aa",
+      source: "hand",
+      model: null,
+      generated: null,
+      basis: null,
+      plumage: null,
+      crest: false,
+      size: Number.NaN,
+      colors: { back: "#112233", wingbar: "#ffffff", breast: "blue" },
+    });
+    expect(look).toEqual({ colors: { back: "#112233" }, crest: false, size: 1 });
+  });
+});
+
+// The table is data/feeder-looks.json (#727), written by
+// tools/feeder_looks.py. Its own validator is in test_feeder_looks.py; this
+// is the same promise from the side that draws it.
+describe("the looks table", () => {
+  it("names every region the model has, and only those, in colours three.js can read", () => {
+    expect(LOOK_ENTRIES.length).toBeGreaterThan(0);
+    for (const entry of LOOK_ENTRIES) {
+      expect(Object.keys(entry.colors).sort(), entry.species_sci).toEqual([...REGIONS].sort());
+      for (const color of Object.values(entry.colors)) expect(color, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/);
     }
+  });
+
+  it("keeps sizes gentle and says where each look came from", () => {
+    for (const entry of LOOK_ENTRIES) {
+      expect(entry.size, entry.species_sci).toBeGreaterThanOrEqual(0.8);
+      expect(entry.size, entry.species_sci).toBeLessThanOrEqual(1.5);
+      expect(typeof entry.crest, entry.species_sci).toBe("boolean");
+      expect(["generated", "hand"], entry.species_sci).toContain(entry.source);
+    }
+  });
+
+  it("lists each species once", () => {
+    expect(new Set(DRESSED_SPECIES).size).toBe(DRESSED_SPECIES.length);
   });
 });

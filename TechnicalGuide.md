@@ -88,7 +88,7 @@ Because any merge restarts the Earl units, and a restarted listener is deaf for 
 | `frontdoor/` | The station front door (Next.js on Vercel). Its own lockfile and Vitest suite |
 | `porch/` | The launcher: a static page Caddy serves at `/` on a station and at `aviary.lan/` at the house, with a tile each for the Aviary, the Quarry and the Conservatory. No build ([web.md](docs/guide/web.md)) |
 | `Servers/` | What a box runs or copies from the checkout: `autodeploy.sh`, `deploy-web.sh`, `Caddyfile.station`, the station Mosquitto config, the netwatch units |
-| `tools/`, `fixtures/` | A one-off probe and a test fixture |
+| `tools/`, `fixtures/` | The feeder-looks desk tool (`feeder_looks.py`), the songbird model script (`blender/`), a one-off probe and a test fixture |
 | repo root | `bus.py`, `feeds.py` and the registries (`feeds.yml` for the house, `feeds.station.yml`, `feeds.kestrel.yml`), the model clients (`ollama_client.py`, `gateway_client.py`), `station.env.example`, `requirements.txt`, and every `test_*.py` |
 
 **Packages are named for their role, not their contents** (`weatherpost/`, not `weather/`): a package `X/` containing `X.py` makes `import X` resolve to the package. Every `__init__.py` is empty on purpose.
