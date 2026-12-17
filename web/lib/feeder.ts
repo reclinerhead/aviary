@@ -106,6 +106,106 @@ export function birdsFromRecent(
   return birds;
 }
 
+// --- Earlier visits: busy periods and their replay ---------------------------
+
+/** A run of visits close together: what an "earlier visits" tile replays. */
+export type BusyPeriod = {
+  start: number;
+  end: number;
+  /** Oldest first. */
+  events: BirdEvent[];
+  /** Who came, most visits first. */
+  species: { species_sci: string; species_common: string; visits: number }[];
+};
+
+export type BusyOptions = {
+  /** A quiet stretch this long ends a period, seconds. */
+  gapS: number;
+  /** A period never runs longer than this; a busy morning becomes several. */
+  maxSpanS: number;
+  /** Fewer visits than this is not "busy". */
+  minVisits: number;
+  /** How many periods to offer. */
+  max: number;
+};
+
+export const BUSY_DEFAULTS: BusyOptions = { gapS: 15 * 60, maxSpanS: 45 * 60, minVisits: 3, max: 6 };
+
+/** The record (any order) as busy periods, newest first. On a day too slow
+ * to have any, the smaller gatherings are offered instead: something to
+ * watch beats a strict definition of busy. */
+export function busyPeriods(
+  events: readonly BirdEvent[],
+  options: Partial<BusyOptions> = {},
+): BusyPeriod[] {
+  const o = { ...BUSY_DEFAULTS, ...options };
+  const sorted = [...events].sort((a, b) => a.ts - b.ts);
+  const runs: BirdEvent[][] = [];
+  for (const e of sorted) {
+    const run = runs[runs.length - 1];
+    if (run && e.ts - run[run.length - 1].ts <= o.gapS && e.ts - run[0].ts <= o.maxSpanS) run.push(e);
+    else runs.push([e]);
+  }
+  const busy = runs.filter((r) => r.length >= o.minVisits);
+  return (busy.length ? busy : runs)
+    .slice(-o.max)
+    .reverse()
+    .map((run) => {
+      const tally = new Map<string, { species_sci: string; species_common: string; visits: number }>();
+      for (const e of run) {
+        const t = tally.get(e.species_sci);
+        if (t) t.visits++;
+        else tally.set(e.species_sci, { species_sci: e.species_sci, species_common: e.species_common, visits: 1 });
+      }
+      return {
+        start: run[0].ts,
+        end: run[run.length - 1].ts,
+        events: run,
+        species: [...tally.values()].sort(
+          (a, b) => b.visits - a.visits || a.species_common.localeCompare(b.species_common),
+        ),
+      };
+    });
+}
+
+/** One visit of a replay, and when it enters, ms from the replay's start. */
+export type ReplayCue = { atMs: number; event: BirdEvent };
+
+export type ReplayOptions = {
+  /** Real time is shortened by this factor... */
+  speed: number;
+  /** ...but two arrivals are never closer or further apart than these, ms. */
+  minGapMs: number;
+  maxGapMs: number;
+  /** A longer period is cut to its first this-many visits. */
+  maxCues: number;
+};
+
+export const REPLAY_DEFAULTS: ReplayOptions = { speed: 30, minGapMs: 2500, maxGapMs: 7000, maxCues: 30 };
+
+/** A bird in a replay stays this long after its cue, seconds. */
+export const REPLAY_PRESENT_S = 45;
+
+/** A live feeder this quiet for this long starts a replay by itself, seconds. */
+export const QUIET_BEFORE_REPLAY_S = 600;
+
+/** A period as a replay: the visits in their real order, the waits between
+ * them shortened so forty minutes of feeder plays in a couple. */
+export function replayCues(period: BusyPeriod, options: Partial<ReplayOptions> = {}): ReplayCue[] {
+  const o = { ...REPLAY_DEFAULTS, ...options };
+  const cues: ReplayCue[] = [];
+  let at = 600;
+  let prev: BirdEvent | null = null;
+  for (const event of period.events.slice(0, o.maxCues)) {
+    if (prev) {
+      at += Math.min(o.maxGapMs, Math.max(o.minGapMs, ((event.ts - prev.ts) * 1000) / o.speed));
+    }
+    cues.push({ atMs: Math.round(at), event });
+    prev = event;
+  }
+  return cues;
+}
+
 // --- What one bird is doing -------------------------------------------------
 
 export type BirdPhase = "arriving" | "perched" | "singing" | "leaving" | "gone";

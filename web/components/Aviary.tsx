@@ -1150,9 +1150,12 @@ function EarlLamp({
  * *reader's* words, deliberately not the pages' own titles: the panels still
  * read "The Life List" and "The Full Record", while the bar says what each
  * tab gets you. Weather is the fourth (#652): the station view used to be
- * the porch's other tile, and the porch is retiring. */
+ * the porch's other tile, and the porch is retiring. The feeder (#728) is
+ * the one tab that leaves the masthead behind: its page is the full-screen
+ * scene, with its own way back. */
 const MASTHEAD_TABS = [
   { key: "aviary", label: "dashboard", href: "/aviary" },
+  { key: "feeder", label: "feeder", href: "/aviary/feeder" },
   { key: "record", label: "all detections", href: "/aviary/events" },
   { key: "mask", label: "species mask", href: "/aviary/mask" },
   { key: "weather", label: "weather", href: "/aviary/weather" },
