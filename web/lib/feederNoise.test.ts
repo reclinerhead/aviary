@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BEEP_MIN_PULSES, chooseClip, clipFault, findBeeper } from "./feederNoise";
+import { BEEP_MIN_PULSES, bestOrder, chooseClip, clipFault, findBeeper } from "./feederNoise";
 
 const RATE = 48000;
 const SECONDS = 9;
@@ -126,5 +126,20 @@ describe("chooseClip", () => {
   it("keeps the bird quiet rather than play an alarm", () => {
     expect(chooseClip("beeper", [])).toBe("silent");
     expect(chooseClip("beeper", ["beeper", "faint"])).toBe("silent");
+  });
+});
+
+describe("bestOrder (#772)", () => {
+  it("plays the clean best clips in their own order", () => {
+    expect(bestOrder([null, null, null])).toEqual([0, 1, 2]);
+    expect(bestOrder([null, "beeper", null])).toEqual([0, 2]);
+    expect(bestOrder(["missing", null])).toEqual([1]);
+  });
+
+  it("plays a faint one only when nothing is clean, and never an alarm", () => {
+    expect(bestOrder(["faint", null])).toEqual([1]);
+    expect(bestOrder(["beeper", "faint", "missing"])).toEqual([1]);
+    expect(bestOrder(["beeper", "missing"])).toEqual([]);
+    expect(bestOrder([])).toEqual([]);
   });
 });

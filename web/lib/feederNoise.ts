@@ -189,3 +189,13 @@ export function chooseClip(own: ClipFault, best: ClipFault[]): number | "own" | 
   if (i >= 0) return i;
   return own === "beeper" ? "silent" : "own";
 }
+
+/** The order a species' saved best clips play in from its card (#772):
+ * their own order, first to third, leaving out any with a backup alarm in
+ * it and any that could not be fetched ("missing"). A faint one is played
+ * only when none of them is clean. Returns indexes into `best`. */
+export function bestOrder(best: (ClipFault | "missing")[]): number[] {
+  const of = (want: ClipFault) => best.map((f, i) => (f === want ? i : -1)).filter((i) => i >= 0);
+  const clean = of(null);
+  return clean.length ? clean : of("faint");
+}

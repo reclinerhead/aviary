@@ -57,10 +57,11 @@ import {
   type FeederStep,
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
-import { chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
+import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import {
   bedForWind,
   sampleWeather,
+  readingText,
   sceneWeather,
   type WeatherSample,
 } from "@/lib/feederWeather";
@@ -295,11 +296,21 @@ export function FeederScene({
     pick: (x: number, y: number) => { sci: string; common: string } | null;
     focus: (sci: string | null) => void;
     singNow: (sci: string) => void;
+    /** The species' saved best recordings from its card: press 0 plays the
+     * best, press 1 the second best, and so on round. */
+    singBest: (sci: string, press: number) => void;
+    /** Scenery that answers a tap: is there any here, and tap it. */
+    touching: (x: number, y: number) => boolean;
+    poke: (x: number, y: number) => void;
   } | null>(null);
   /** The bird whose card is up (#752), and whether it is still here. */
   const [card, setCard] = useState<{ sci: string; common: string } | null>(null);
   const [cardHere, setCardHere] = useState(true);
   const cardRef = useRef<string | null>(null);
+  /** How many times "Best song" has been pressed on this card. */
+  const bestPressRef = useRef<{ sci: string; n: number }>({ sci: "", n: 0 });
+  /** The temperature outside, for the Live badge (#773), or null. */
+  const [tempF, setTempF] = useState<number | null>(null);
   const [roster, setRoster] = useState<Record<string, RosterEntry>>({});
   const [listening, setListening] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -552,6 +563,9 @@ export function FeederScene({
         return bird ? { sci: bird.species_sci, common: bird.species_common } : null;
       },
       focus: (sci) => stage.setFocus(sci),
+      singBest: (sci, press) => void singBest(sci, press),
+      touching: (x, y) => stage.touching(x, y) !== null,
+      poke: (x, y) => void stage.poke(x, y),
       // Asked for from its card: the bird sings as soon as it is free.
       singNow: (sci) => {
         if (due.get(sci) === Infinity || !onStage().some((b) => b.species_sci === sci)) return;
@@ -701,6 +715,11 @@ export function FeederScene({
     /** Songs being sung with the sound off, and when each began. */
     const muted = new Set<{ voice: Voice; pan: number; t0: number }>();
 
+    /** The clip `playVoice` started last, and the one a card's button
+     * started, which the next press cuts short. */
+    let lastSource: AudioBufferSourceNode | null = null;
+    let cardSource: AudioBufferSourceNode | null = null;
+
     /** Play a clip from `fromS` seconds in, up for the notes and down
      * between them, from where its bird sits. Returns the audio clock's
      * time at which the clip's own zero falls. */
@@ -722,6 +741,7 @@ export function FeederScene({
       panner.pan.value = pan;
       source.connect(gain).connect(panner).connect(sound.master);
       source.start(start, fromS);
+      lastSource = source;
       playing.add(source);
       source.onended = () => playing.delete(source);
       return start - fromS;
@@ -737,6 +757,62 @@ export function FeederScene({
         if (fromS < mute.voice.durationS - 0.5) playVoice(sound, mute.voice, mute.pan, fromS);
       }
       muted.clear();
+    }
+
+    /** The card's "Best song" (#772): the species' saved best recordings,
+     * best first, one per press and round again. Clips the noise check
+     * faults are left out. The bird, if it is here and free, sings along;
+     * if it has flown the recording is simply heard. A species with no
+     * saved recording fit to play sings its own clip, as the card's button
+     * always did. */
+    async function singBest(sci: string, press: number) {
+      const rels = showcase.get(sci) ?? [];
+      const saved = await Promise.all(
+        rels.map((rel) => {
+          let voice = voices.get(rel);
+          if (!voice) {
+            voice = fetchVoice(rel, true);
+            voices.set(rel, voice);
+          }
+          return voice;
+        }),
+      );
+      if (dead) return;
+      const order = bestOrder(saved.map((v) => (v ? v.fault : "missing")));
+      const bird = onStage().find((b) => b.species_sci === sci);
+      const voice = order.length ? saved[order[press % order.length]] : null;
+      if (!voice) {
+        if (bird && due.get(sci) !== Infinity) due.set(sci, Date.now());
+        return;
+      }
+      if (debug) console.info("[feeder] best", rels[order[press % order.length]], `${(press % order.length) + 1} of ${order.length}`);
+      // One recording at a time from the card.
+      try {
+        cardSource?.stop();
+      } catch {
+        // Already ended.
+      }
+      cardSource = null;
+      // The bird's own next song waits until this one is over.
+      if (bird && due.get(sci) !== Infinity) due.set(sci, Date.now() + voice.durationS * 1000 + 1500);
+      const pan = bird
+        ? perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch)
+        : 0;
+      const sound = soundRef.current;
+      let song: Song;
+      if (sound && sound.ctx.state === "running") {
+        const t0 = playVoice(sound, voice, pan, 0);
+        cardSource = lastSource;
+        song = { track: voice.track, durationS: voice.durationS, clock: () => sound.ctx.currentTime - t0 };
+      } else {
+        // The sound is still coming on: it is heard as soon as it does.
+        const t0 = performance.now();
+        const mute = { voice, pan, t0 };
+        muted.add(mute);
+        setTimeout(() => muted.delete(mute), voice.durationS * 1000);
+        song = { track: voice.track, durationS: voice.durationS, clock: () => (performance.now() - t0) / 1000 };
+      }
+      if (bird) stage.sing(sci, song);
     }
 
     async function sing(bird: FeederBird) {
@@ -802,6 +878,7 @@ export function FeederScene({
       let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather("snow") : sceneWeather(current, nowS);
       if (temp !== null) w = { ...w, tempF: temp };
       stage.setWeather(w);
+      setTempF(w.tempF);
       windRef.current = w.wind;
       const sound = soundRef.current;
       if (sound?.bed) {
@@ -1047,6 +1124,7 @@ export function FeederScene({
   );
 
   function openCard(bird: { sci: string; common: string }) {
+    if (cardRef.current !== bird.sci) bestPressRef.current = { sci: bird.sci, n: 0 };
     cardRef.current = bird.sci;
     setCard(bird);
     setCardHere(true);
@@ -1063,24 +1141,34 @@ export function FeederScene({
   /** A tap on the scene: a bird opens its card, the scenery closes it. */
   function tapScene(e: MouseEvent<HTMLCanvasElement>) {
     const box = e.currentTarget.getBoundingClientRect();
-    const bird = controlsRef.current?.pick(e.clientX - box.left, e.clientY - box.top);
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    const bird = controlsRef.current?.pick(x, y);
     if (bird) openCard(bird);
     else if (card) closeCard();
+    // Not a bird, and no card to put away: the cage swings, the thermometer
+    // drops its snow, seed goes over the edge (#769, #770, #771).
+    else controlsRef.current?.poke(x, y);
   }
 
   /** The hand cursor over a bird says it can be tapped. */
   function overScene(e: PointerEvent<HTMLCanvasElement>) {
     if (e.pointerType !== "mouse") return;
     const box = e.currentTarget.getBoundingClientRect();
-    const bird = controlsRef.current?.pick(e.clientX - box.left, e.clientY - box.top);
-    e.currentTarget.style.cursor = bird ? "pointer" : "";
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    const hot = controlsRef.current?.pick(x, y) || controlsRef.current?.touching(x, y);
+    e.currentTarget.style.cursor = hot ? "pointer" : "";
   }
 
   function singFromCard() {
     if (!card) return;
     // The tap that asks for the song is leave enough to turn the sound on.
     if (!listening) toggleListening();
-    controlsRef.current?.singNow(card.sci);
+    // The best recording first; each press after it, the next best (#772).
+    const press = bestPressRef.current.sci === card.sci ? bestPressRef.current.n : 0;
+    bestPressRef.current = { sci: card.sci, n: press + 1 };
+    controlsRef.current?.singBest(card.sci, press);
   }
 
   function watchLive() {
@@ -1141,11 +1229,11 @@ export function FeederScene({
       {loaded && (
         <div className={`pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 ${featured ? "lg:top-3" : "sm:top-3"}`}>
           <p
-            className={`rounded-md px-4 py-2 text-center font-mono text-base tracking-wide shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)] text-white" : featured ? `${gold} font-semibold` : "bg-[rgba(150,92,20,.94)] text-white"}`}
+            className={`rounded-md px-3 py-2 text-center font-mono text-base tracking-normal shadow-lg sm:px-4 sm:text-lg sm:tracking-wide ${live ? "bg-[rgba(34,110,78,.92)] text-white" : featured ? `${gold} font-semibold` : "bg-[rgba(150,92,20,.94)] text-white"}`}
             role="status"
           >
             {live
-              ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}`
+              ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}${tempF === null ? "" : `, ${readingText(tempF)}`}`
               : featured
                 ? `★ ${specialLabel(featured.kind)}: ${featured.event.species_common}, ${specialWhen(featured.event.ts, now)}`
                 : `Replay: ${periodTitle(replaying, now)}`}
