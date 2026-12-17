@@ -86,12 +86,17 @@ const RAIN_MAX = 900;
 const FALL_BOX = { w: 28, h: 16, back: -14 };
 const SNOW_FALL = 1.25;
 const RAIN_FALL = 15;
-// The thermometer (#737) stands behind the plane the birds perch on.
-const THERMO_Z = -1.1;
-/** The model's height from the snow line to the top of its arch. */
-const THERMO_TALL = 2.69;
+// The thermometer (#737) hangs beside the post, above the top shelf, which
+// is the one birds take first and so the one the camera is most often on
+// (#743): where, its foot's height over that shelf, its size against the
+// model's, and how it is turned. Behind the plane the birds perch on, and
+// clear of the post's own width.
+const THERMO_AT = { x: -0.43, up: 0.12, z: -0.14 };
+const THERMO_SIZE = 0.52;
+const THERMO_YAW = 0.3;
+const THERMO_ROLL = -0.07;
 // Its parts in the order they are painted, back to front (see placeThermometer).
-const THERMO_PARTS = ["board", "print", "tube", "bulb", "column", "glint", "snowcap", "drift"] as const;
+const THERMO_PARTS = ["board", "print", "tube", "bulb", "column", "glint", "snowcap"] as const;
 const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 
 type Parts = {
@@ -214,6 +219,8 @@ export class FeederStage {
   private gust = 0;
   private thermo: {
     root: THREE.Object3D;
+    /** The two arms that hold it to the post. */
+    mount: THREE.Group;
     column: THREE.Object3D;
     snowcap: THREE.Object3D;
     scale: ThermometerScale;
@@ -383,18 +390,35 @@ export class FeederStage {
         mesh.renderOrder = -0.8 + i * 0.05;
       });
     });
+    // It hung on a post now, not stood in the ground: no drift at its foot.
+    const drift = root.getObjectByName("drift");
+    if (drift) drift.visible = false;
+    root.scale.setScalar(THERMO_SIZE);
+    // Turned a little toward the middle and hung a little crooked.
+    root.rotation.set(0, THERMO_YAW, THERMO_ROLL);
     root.visible = false;
-    this.scene.add(root);
+    // Two short arms from the post to the board's near edge. They are drawn
+    // with the feeder, so they stop at the edge and never cross the face.
+    const mount = new THREE.Group();
+    for (const up of [0.3, 1.05]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), this.flat("#5c432c"));
+      arm.position.set(-0.2, up, THERMO_AT.z - 0.06);
+      arm.castShadow = true;
+      mount.add(arm);
+    }
+    mount.visible = false;
+    this.scene.add(root, mount);
     const label = document.createElement("div");
     label.setAttribute("role", "img");
     // Large and plain: the scale itself is too fine to read across a room.
     label.style.cssText =
-      "position:absolute;left:0;top:0;opacity:0;transition:opacity .8s;" +
+      "position:absolute;left:16px;bottom:20px;opacity:0;transition:opacity .8s;" +
       "font-family:var(--font-mono),monospace;font-weight:600;" +
       "font-size:clamp(24px,4.4vmin,40px);line-height:1;color:#fff;padding:.28em .5em;" +
-      "background:rgba(24,34,48,.72);border-radius:4px;pointer-events:none;will-change:transform";
+      "background:rgba(24,34,48,.72);border-radius:4px;pointer-events:none";
     this.labels.appendChild(label);
-    this.thermo = { root, column, snowcap, scale: scale as ThermometerScale, shown: NaN, label };
+    this.thermo = { root, mount, column, snowcap, scale: scale as ThermometerScale, shown: NaN, label };
+    this.hangThermometer();
     this.setWeather(this.weather);
   }
 
@@ -420,6 +444,7 @@ export class FeederStage {
     const cols = this.layout.cols;
     this.layout = perchLayout(this.aspect);
     this.buildFeeder();
+    this.hangThermometer();
     // A turned phone re-seats everyone: perches keep their index, not their place.
     for (const a of this.actors.values()) {
       const p = this.perchPoint(a.bird.perch, new THREE.Vector3());
@@ -473,8 +498,24 @@ export class FeederStage {
     const to = this.perchPoint(bird.perch, new THREE.Vector3());
     const { away: from, near: ctrl } = this.flightEnds(to, rnd);
     root.position.copy(from);
+    // It hung on a post now, not stood in the ground: no drift at its foot.
+    const drift = root.getObjectByName("drift");
+    if (drift) drift.visible = false;
+    root.scale.setScalar(THERMO_SIZE);
+    // Turned a little toward the middle and hung a little crooked.
+    root.rotation.set(0, THERMO_YAW, THERMO_ROLL);
     root.visible = false;
-    this.scene.add(root);
+    // Two short arms from the post to the board's near edge. They are drawn
+    // with the feeder, so they stop at the edge and never cross the face.
+    const mount = new THREE.Group();
+    for (const up of [0.3, 1.05]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), this.flat("#5c432c"));
+      arm.position.set(-0.2, up, THERMO_AT.z - 0.06);
+      arm.castShadow = true;
+      mount.add(arm);
+    }
+    mount.visible = false;
+    this.scene.add(root, mount);
 
     const label = document.createElement("div");
     // A replayed bird's label carries the time it was really heard.
@@ -884,42 +925,33 @@ export class FeederStage {
     }
   }
 
-  /** Stand the thermometer in the snow at the bottom of the view, to the
-   * viewer's left, and set its column. It keeps its place on the screen as
-   * the camera moves, so the reading is always in the same spot. */
+  /** Hang the thermometer over the top shelf, wherever this screen's
+   * shape has put it. */
+  private hangThermometer(): void {
+    const t = this.thermo;
+    if (!t) return;
+    const y = Math.max(...this.layout.perches.map((p) => p.y)) + THERMO_AT.up;
+    t.root.position.set(THERMO_AT.x, y, THERMO_AT.z);
+    t.mount.position.y = y;
+  }
+
+  /** Set the thermometer's column, and keep the plain reading in the
+   * corner of the screen. The thermometer itself never moves: it hangs on
+   * the post (#743), so it comes and goes with the feeder as the camera does. */
   private placeThermometer(dt: number): void {
     const t = this.thermo;
     if (!t) return;
     const tempF = this.weather.tempF;
     const on = tempF !== null;
     t.root.visible = on;
+    t.mount.visible = on;
     t.label.style.opacity = on ? "1" : "0";
     if (!on) return;
     const want = columnHeight(tempF, t.scale);
     t.shown = Number.isNaN(t.shown) ? want : approach(t.shown, want, 1.2, dt);
     t.column.scale.y = t.shown;
-
-    const cam = this.camera.position;
-    const halfH = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * (cam.z - THERMO_Z);
-    const perPx = (2 * halfH) / this.height;
-    const narrow = this.width < 640;
-    // On a narrow screen it stands above the two buttons, not behind them.
-    const footPx = narrow ? 92 : Math.max(36, this.height * 0.055);
-    const tallPx = Math.min(narrow ? 200 : 300, this.height * (narrow ? 0.26 : 0.33));
-    const leftPx = narrow ? 44 : Math.max(70, this.width * 0.075);
-    const size = (tallPx * perPx) / THERMO_TALL;
-    t.root.scale.setScalar(size);
-    t.root.position.set(
-      cam.x - halfH * this.aspect + leftPx * perPx,
-      cam.y - halfH + footPx * perPx,
-      THERMO_Z,
-    );
-    // Turned a little toward the middle, the way the eye expects of
-    // something standing at the edge of the picture.
-    t.root.rotation.y = 0.22;
-    const x = leftPx + tallPx * 0.13 + 10;
-    const y = this.height - footPx - tallPx * 0.36;
-    t.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    // On a narrow screen the reading sits above the two buttons.
+    t.label.style.bottom = this.width < 640 ? "76px" : "20px";
   }
 
   // --- The camera -----------------------------------------------------------
