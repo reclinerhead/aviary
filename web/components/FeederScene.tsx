@@ -45,6 +45,7 @@ import {
   type FeederStep,
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
+import { chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { LOOK_ENTRIES } from "@/lib/feederSpecies";
 import { FeederStage, type Song } from "./feederStage";
 
@@ -82,7 +83,12 @@ type Voice = {
   gain: number;
   /** This is the clip's enhanced sibling (or there is none to look for). */
   best: boolean;
+  /** Why this clip should not be played as it is (#735), or null. */
+  fault: ClipFault;
 };
+
+/** How often the species' saved best clips are asked for again, ms. */
+const SHOWCASE_REFRESH_MS = 30 * 60 * 1000;
 
 type Sound = { ctx: AudioContext; master: GainNode };
 
@@ -170,7 +176,12 @@ function seedOf(text: string): number {
   return h >>> 0;
 }
 
-function voiceFrom(samples: Float32Array, sampleRate: number, best: boolean): Voice {
+function voiceFrom(
+  samples: Float32Array,
+  sampleRate: number,
+  best: boolean,
+  scored = true,
+): Voice {
   let peak = 0;
   for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
   const track = beakTrack(bandEnvelope(samples, sampleRate));
@@ -180,6 +191,8 @@ function voiceFrom(samples: Float32Array, sampleRate: number, best: boolean): Vo
     track,
     curve: clipGainCurve(track),
     best,
+    // A yard recording is listened to once, here, for what would spoil it.
+    fault: scored ? clipFault(samples, sampleRate, track.some((v) => v > 0.05)) : null,
     durationS: samples.length / sampleRate,
     // Yard clips are quiet; bring the loudest moment up to a common level.
     gain: peak > 0 ? Math.min(8, Math.max(1, 0.6 / peak)) : 1,
@@ -277,6 +290,9 @@ export function FeederScene({
     /** When each clip's event reached this page, ms: the retry's zero. */
     const received = new Map<string, number>();
     const voices = new Map<string, Promise<Voice | null>>();
+    /** Each species' saved best clips (#551), best first: what a bird sings
+     * when its own clip has a backup alarm in it (#735). */
+    const showcase = new Map<string, string[]>();
     const playing = new Set<AudioBufferSourceNode>();
     let lastSongAt = 0;
     const encore = () => (isDemo ? 9000 + Math.random() * 9000 : 40000 + Math.random() * 50000);
@@ -314,6 +330,8 @@ export function FeederScene({
           const sci = change.bird.species_sci;
           due.delete(sci);
           unsung.add(sci);
+          // Fetch and listen to the clip while the bird flies in.
+          void songOf(change.bird);
           const at = mode === "replay" ? replayedAt.get(sci) : undefined;
           stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
         } else if (change.kind === "heard") {
@@ -323,6 +341,7 @@ export function FeederScene({
           // often hear one arrival, a moment apart).
           unsung.add(change.bird.species_sci);
           due.set(change.bird.species_sci, Date.now());
+          void songOf(change.bird);
         } else {
           stage.leave(change.species_sci);
         }
@@ -465,11 +484,63 @@ export function FeederScene({
       let voice = voices.get(key);
       if (!voice) {
         voice = isDemo
-          ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050, true))
+          ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050, true, false))
           : fetchVoice(key, enhanced || mode === "replay");
         voices.set(key, voice);
       }
       return voice;
+    }
+
+    /** What the bird sings (#735): its own clip, unless that has a backup
+     * alarm in it or no song that can be found, and one of the species'
+     * saved best clips is clean. Then the bird sings that one instead, and
+     * nothing on the page says so. Null: nothing fit to play, and the bird
+     * sits quietly. Called when the bird is first seen, so the listening is
+     * done by the time it lands; every clip is fetched and judged once. */
+    async function songOf(bird: FeederBird): Promise<Voice | null> {
+      const own = await voiceOf(bird);
+      if (!own || own.fault === null) return own;
+      const rels = (showcase.get(bird.species_sci) ?? []).filter((rel) => rel !== bird.clip);
+      const saved = await Promise.all(
+        rels.map((rel) => {
+          let voice = voices.get(rel);
+          if (!voice) {
+            voice = fetchVoice(rel, true);
+            voices.set(rel, voice);
+          }
+          return voice;
+        }),
+      );
+      // A saved clip that is gone is no better than a faint one.
+      const pick = chooseClip(
+        own.fault,
+        saved.map((v) => (v ? v.fault : "faint")),
+      );
+      if (debug) {
+        const note = `${bird.clip}: ${own.fault}, plays ${
+          pick === "own" ? "anyway" : pick === "silent" ? "nothing" : rels[pick]
+        }`;
+        console.info("[feeder] clip", note);
+        setClipNote(note);
+      }
+      if (pick === "own") return own;
+      return pick === "silent" ? null : saved[pick];
+    }
+
+    function loadShowcase() {
+      fetch("/aviary/roster", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((body: { species?: { species_sci?: unknown; showcase?: { clip?: unknown }[] }[] } | null) => {
+          if (dead || !body || !Array.isArray(body.species)) return;
+          for (const row of body.species) {
+            if (typeof row.species_sci !== "string" || !Array.isArray(row.showcase)) continue;
+            showcase.set(
+              row.species_sci,
+              row.showcase.map((slot) => slot.clip).filter((c): c is string => typeof c === "string"),
+            );
+          }
+        })
+        .catch(() => {});
     }
 
     /** Earl writes a cleaned-up copy of each clip a few minutes after the
@@ -499,17 +570,25 @@ export function FeederScene({
     async function sing(bird: FeederBird) {
       const sci = bird.species_sci;
       due.set(sci, Infinity);
-      const voice = await voiceOf(bird);
+      const own = await voiceOf(bird);
+      const voice = await songOf(bird);
       if (dead || !onStage().some((b) => b.species_sci === sci)) return;
       if (!voice) {
-        // No clip for this visit. The bird sits quietly; a later visit may have one.
+        // No clip for this visit, or none fit to play. The bird sits
+        // quietly; a later visit may have one. So may this one: the
+        // cleaned-up copy of a clip with an alarm in it is sometimes clean.
+        if (own && !own.best && !isDemo && bird.clip) {
+          sung.add(bird.clip);
+          findBest(bird.clip, own);
+          due.set(sci, Date.now() + encore());
+        }
         return;
       }
       if (stage.phaseOf(sci) !== "perched" || stage.singers >= MAX_SINGERS) {
         due.set(sci, Date.now() + 1500);
         return;
       }
-      if (!isDemo && bird.clip) findBest(bird.clip, voice);
+      if (!isDemo && bird.clip && own) findBest(bird.clip, own);
       let song: Song;
       const sound = soundRef.current;
       if (sound && sound.ctx.state === "running") {
@@ -645,7 +724,12 @@ export function FeederScene({
       demoTimers.push(setTimeout(arrive, demo === "busy" ? 800 : 45000));
     }
 
+    let showcaseTimer: ReturnType<typeof setInterval> | null = null;
+
     function runLive() {
+      // Before the record, so the first birds on screen can use it.
+      loadShowcase();
+      showcaseTimer = setInterval(loadShowcase, SHOWCASE_REFRESH_MS);
       // The last day's record, asked for once: it opens the scene on
       // whoever is already here, and it is what the tiles are cut from.
       const since = Math.floor(Date.now() / 1000) - 86400;
@@ -722,6 +806,7 @@ export function FeederScene({
       clearInterval(ticker);
       clearInterval(lighting);
       clearInterval(tiles);
+      if (showcaseTimer) clearInterval(showcaseTimer);
       replayTimers.forEach(clearTimeout);
       demoTimers.forEach(clearTimeout);
       watcher.disconnect();
