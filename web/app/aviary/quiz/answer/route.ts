@@ -1,11 +1,11 @@
-// The question of the day's answer (issue #719, epic #712).
+// The question of the week's answer (issue #719, epic #712; weekly since #744).
 //
 // POST /aviary/quiz/answer   body { choice }   (a scientific name)
 //   -> { correct, answer, reveal, device: { right, total },
 //        station: { right, total, devices } }      tallies for the local month
 //
 // The answer is checked HERE, against the question frozen in quiz.db for the
-// box's local day: the page sends the browser the question and its four
+// box's local week (quizWeekKey): the page sends the browser the question and its four
 // birds and nothing else, so this response is the first time the answer
 // leaves the server. The pool's "reason" field never leaves it at all.
 //
@@ -14,8 +14,8 @@
 // post here, and those writes must not touch the bird record.
 //
 // Posture: no MERLE_QUIZ_DB is 404 (a box without the variable has no quiz);
-// a malformed or oversized body, or a choice that is not one of today's
-// four, is 400; no question frozen for today is 404; a store that cannot be
+// a malformed or oversized body, or a choice that is not one of this week's
+// four, is 400; no question frozen for this week is 404; a store that cannot be
 // opened or written is 500. Unlike the rules route, a missing store file is
 // created: nothing else writes it, and an empty quiz.db harms nothing.
 //
@@ -23,7 +23,7 @@
 // a second answer stores nothing and gets the first one's result back. The
 // device is a random id in a cookie set here on a first answer, and nothing
 // else about the device or the person is stored. At most QUIZ_DEVICE_CAP
-// devices are recorded per day; past that the reveal is still returned.
+// devices are recorded per question; past that the reveal is still returned.
 // This is a friendly score on a household network, not a tamper-proof one.
 
 import { randomUUID } from "node:crypto";
@@ -38,11 +38,11 @@ import {
   QUIZ_DEVICE_MAX_AGE_S,
   answerPlan,
   isOption,
-  localDayKey,
   monthOf,
   parseAnswerPayload,
   quizFromRow,
   quizTallies,
+  quizWeekKey,
   type QuizAnswerResult,
   type QuizDayRow,
   type QuizQuestion,
@@ -92,7 +92,8 @@ export async function POST(req: Request) {
   const device = known ? sent : randomUUID();
 
   const now = new Date();
-  const day = localDayKey(now);
+  // The store's "day" is the week's first day since #744.
+  const day = quizWeekKey(now);
   const month = monthOf(day);
 
   let db: DatabaseSync;
@@ -156,7 +157,7 @@ export async function POST(req: Request) {
     db.close();
   }
 
-  if (!question) return status(404); // nothing frozen for today
+  if (!question) return status(404); // nothing frozen for this week
   if (!isOption(question, choice)) return status(400);
 
   if (!known)

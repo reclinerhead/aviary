@@ -15,6 +15,9 @@ import {
   factQuestionId,
   isOption,
   localDayKey,
+  QUIZ_DISMISS_MAX_AGE_S,
+  QUIZ_WEEK_STARTS,
+  quizWeekKey,
   monthOf,
   parseAnswerPayload,
   pickQuiz,
@@ -502,6 +505,38 @@ describe("the frozen day", () => {
     expect(quizFor({ question: q, answered: false, dismissedId: "fact:other" })).not.toBeNull();
     expect(quizFor({ question: null, answered: false })).toBeNull();
     expect(quizIdOf(quizNoticeId(q.id))).toBe(q.id);
+  });
+
+  it("names a week by its Sunday in the box's own zone (#744)", () => {
+    // 2031-01-05 is a Sunday: every day of its week names it.
+    for (let d = 5; d <= 11; d++)
+      expect(quizWeekKey(new Date(2031, 0, d, 12))).toBe("2031-01-05");
+    expect(quizWeekKey(new Date(2031, 0, 5, 0, 0))).toBe("2031-01-05");
+    expect(quizWeekKey(new Date(2031, 0, 11, 23, 59))).toBe("2031-01-05");
+    expect(quizWeekKey(new Date(2031, 0, 12, 0, 0))).toBe("2031-01-12");
+    // Across a month and a year: the week belongs to its Sunday's month.
+    expect(quizWeekKey(new Date(2031, 1, 1, 9))).toBe("2031-01-26");
+    expect(quizWeekKey(new Date(2031, 0, 1, 9))).toBe("2030-12-29");
+    expect(monthOf(quizWeekKey(new Date(2031, 0, 1, 9)))).toBe("2030-12");
+    // Across both clock changes (US dates; a no-op in a zone without them).
+    expect(quizWeekKey(new Date(2031, 2, 9, 3, 30))).toBe("2031-03-09");
+    expect(quizWeekKey(new Date(2031, 2, 15, 23, 30))).toBe("2031-03-09");
+    expect(quizWeekKey(new Date(2031, 10, 2, 1, 30))).toBe("2031-11-02");
+    expect(quizWeekKey(new Date(2031, 10, 8, 23, 30))).toBe("2031-11-02");
+    // A whole year of days: always a Sunday, never ahead, never 7 days back.
+    for (let i = 0; i < 366; i++) {
+      const day = new Date(2031, 0, 1 + i, 12);
+      const [y, m, d] = quizWeekKey(day).split("-").map(Number);
+      const start = new Date(y, m - 1, d, 12);
+      expect(start.getDay()).toBe(QUIZ_WEEK_STARTS);
+      const back = Math.round((day.getTime() - start.getTime()) / 86_400_000);
+      expect(back).toBeGreaterThanOrEqual(0);
+      expect(back).toBeLessThan(7);
+    }
+  });
+
+  it("keeps a dismissal for the whole week", () => {
+    expect(QUIZ_DISMISS_MAX_AGE_S).toBeGreaterThanOrEqual(7 * 86_400);
   });
 
   it("names a day and its month in the box's own zone", () => {

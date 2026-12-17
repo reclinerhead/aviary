@@ -118,7 +118,7 @@
   --fact-wash: color-mix(in oklab, var(--fact) 9%, var(--panel-2));
 
   /* Quiz ink (issue #719, epic #712). The strip's third ink, for its third
-     class: the question of the day is neither news (gold) nor knowledge
+     class: the question of the week is neither news (gold) nor knowledge
      handed over (heather) but an invitation, the one card on the page that
      asks for a tap. Blue, because gold, heather and green are spoken for
      (green waits for a spring-arrivals kind), and a blue here has to stay

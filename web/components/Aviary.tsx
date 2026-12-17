@@ -1237,7 +1237,7 @@ function AviaryNoticeStrip({
   // The notice whose card is fading out (#648). An id, not a flag, so a
   // notice the queue swaps in mid-fade is never born faded.
   const [leavingId, setLeavingId] = useState<string | null>(null);
-  // The question of the day (#719). The result is kept here, by notice id,
+  // The question of the week (#719). The result is kept here, by notice id,
   // not in the card: an event that takes the strip mid-reveal hands it back
   // with the reveal still showing.
   const [quizResult, setQuizResult] = useState<{
@@ -1270,7 +1270,7 @@ function AviaryNoticeStrip({
         : notice.kind === "fun_fact"
           ? "did you know?"
           : notice.kind === "quiz"
-            ? "question of the day"
+            ? "question of the week"
             : "notice";
   const isQuiz = notice.kind === "quiz";
   const revealed =
@@ -1601,7 +1601,7 @@ function useAviaryNoticeStrip(
   // HTML and hydrates identically. It needs no localStorage read -- its
   // dismissal is a cookie the server has already honoured -- and it
   // carries no `ts`, so the strip makes no locale call for it.
-  // The question of the day (#719) is seeded the same way, ahead of the
+  // The question of the week (#719) is seeded the same way, ahead of the
   // fact: the caller lists the seeds highest rank first.
   const [visible, setVisible] = useState<AviaryNotice | null>(
     seeds[0] ?? null,
@@ -1686,7 +1686,7 @@ function useAviaryNoticeStrip(
       // and tomorrow's fact is a different id by construction. Never
       // localStorage -- the server makes the pick and can't read it.
       // The quiz has the same idiom and its own cookie (#719): dismissed
-      // before answering, today's question is skipped on this device.
+      // before answering, this week's question is skipped on this device.
       seedsRetired.current.add(id);
       if (dismissed.kind === "quiz")
         writeCookie(QUIZ_DISMISS_COOKIE, quizIdOf(id), QUIZ_DISMISS_MAX_AGE_S);

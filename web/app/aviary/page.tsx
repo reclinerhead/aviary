@@ -20,13 +20,13 @@ import {
   QUIZ_DDL,
   QUIZ_DEVICE_COOKIE,
   QUIZ_DISMISS_COOKIE,
-  localDayKey,
   pickQuiz,
   quizDayRow,
   quizFor,
   quizFromRow,
   quizOptionPortraits,
   quizSeed,
+  quizWeekKey,
   type QuizDayRow,
   type QuizPool,
   type QuizQuestion,
@@ -90,10 +90,11 @@ function todaysFunFact(station: string, dismissedId: string | undefined) {
   });
 }
 
-// --- The question of the day (#719) ------------------------------------------
+// --- The question of the week (#719, weekly since #744) -----------------------
 //
-// One question a day per box, frozen in quiz.db (MERLE_QUIZ_DB) by the first
-// dashboard load of the box's local day, so every device sees the same
+// One question a week per box, frozen in quiz.db (MERLE_QUIZ_DB) by the first
+// dashboard load of the box's local week (quizWeekKey; the store's "day"
+// columns hold the week's first day), so every device sees the same
 // question and the same four birds in the same order. Unset means no quiz:
 // a box that has not been given the variable behaves exactly as before.
 // Bracket access, for stationBrandingFromEnv's reason: the variable arrives
@@ -146,7 +147,7 @@ function rosterFactsOf(path: string | undefined): RosterFact[] {
   }
 }
 
-/** Today's frozen question and whether this device has answered it, from a
+/** This week's frozen question and whether this device has answered it, from a
  * read-only open: the common case, and it takes no write lock. "missing"
  * when there is no store, no table or no row yet. */
 function readQuizDay(
@@ -176,7 +177,7 @@ function readQuizDay(
   }
 }
 
-/** The day's first load: pick a question and freeze it. Insert-or-ignore,
+/** The week's first load: pick a question and freeze it. Insert-or-ignore,
  * then read back, so two first loads at once agree on one question. The
  * DDL rides the write (the rules route's precedent). A path that cannot be
  * opened or written means no quiz, never an error page. */
@@ -276,9 +277,9 @@ function shelfPortraitsOf(scis: readonly string[]): Set<string> {
   );
 }
 
-/** Today's question for this request (#719), as a notice carrying the
+/** This week's question for this request (#719, #744), as a notice carrying the
  * question and its four birds and nothing else, or null: no store, nothing
- * eligible today, or this device has dismissed or answered it. */
+ * eligible this week, or this device has dismissed or answered it. */
 function todaysQuiz(
   station: string,
   dismissed: string | undefined,
@@ -287,7 +288,7 @@ function todaysQuiz(
   const path = (process.env["MERLE_QUIZ_DB"] ?? "").trim();
   if (!path) return null;
   const now = new Date();
-  const day = localDayKey(now);
+  const day = quizWeekKey(now);
   const read = readQuizDay(path, day, device);
   let question: QuizQuestion | null;
   let answered = false;
@@ -321,7 +322,7 @@ export default async function AviaryPage() {
     stationName ?? "house",
     jar.get(FACT_DISMISS_COOKIE)?.value,
   );
-  // The question of the day (#719) is picked here too, for the same two
+  // The question of the week (#719) is picked here too, for the same two
   // reasons, and a third: the answer stays on the server.
   const quiz = todaysQuiz(
     stationName ?? "house",
