@@ -246,8 +246,12 @@ export type Perch = {
 
 export type PerchLayout = { perches: Perch[]; cols: number; rows: number };
 
-const PERCH_DX = 1.9;
-const PERCH_DY = 1.75;
+// How far apart the perches are. Three across they sit closer than two
+// across, and their rows closer too (#749): on a wide screen a full feeder
+// is as wide as its perches, so every bit of spacing is a smaller bird. Two
+// across (a phone held upright) the names under the birds need the room.
+const PERCH_DX = { 3: 1.45, 2: 1.9 } as const;
+const PERCH_DY = { 3: 1.55, 2: 1.75 } as const;
 const PERCH_BASE_Y = 1.7;
 
 /** The perches for a viewport: three across on a wide screen, two across
@@ -260,10 +264,10 @@ export function perchLayout(aspect: number, perches: number = PERCHES): PerchLay
   for (let i = 0; i < perches; i++) {
     const col = i % cols;
     const row = Math.floor(i / cols);
-    const x = (col - (cols - 1) / 2) * PERCH_DX;
+    const x = (col - (cols - 1) / 2) * PERCH_DX[cols];
     out.push({
       x,
-      y: PERCH_BASE_Y + (rows - 1 - row) * PERCH_DY,
+      y: PERCH_BASE_Y + (rows - 1 - row) * PERCH_DY[cols],
       // Outer birds face in; a middle bird alternates by row.
       facing: x < 0 ? 1 : x > 0 ? -1 : row % 2 === 0 ? -1 : 1,
     });
@@ -283,7 +287,8 @@ export function sceneFrame(
 ): Frame {
   const all = occupied.length === 0;
   const use = layout.perches.filter((_, i) => all || occupied.includes(i));
-  const side = all ? 1.0 : 1.05;
+  // A crowd is framed a little closer at the sides than one or two birds.
+  const side = all ? 1.0 : use.length >= 4 ? 0.9 : 1.05;
   const x0 = Math.min(...use.map((p) => p.x)) - side;
   const x1 = Math.max(...use.map((p) => p.x)) + side;
   const y0 = Math.min(...use.map((p) => p.y)) - (all ? 1.2 : 0.55);
