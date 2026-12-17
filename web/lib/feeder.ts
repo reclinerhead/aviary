@@ -301,6 +301,59 @@ export function sceneFrame(
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, halfW, halfH };
 }
 
+/** The frame for one bird that a visitor tapped (#752): the tight frame a
+ * lone bird gets, slid so the bird sits clear of its card. On a wide screen
+ * the card stands at the right, so the bird is held left of centre; on a
+ * tall one the card rises from the bottom, so the bird is held high. */
+export function focusFrame(layout: PerchLayout, perch: number, aspect: number): Frame {
+  const frame = sceneFrame(layout, [perch], aspect);
+  if (aspect >= FOCUS_WIDE_ASPECT) return { ...frame, cx: frame.cx + frame.halfW * 0.38 };
+  return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
+}
+
+/** At or above this width-to-height the card stands beside the bird. */
+export const FOCUS_WIDE_ASPECT = 1.15;
+
+/** A bird as a finger sees it: a circle on the screen, in pixels. */
+export type TapTarget = { id: string; x: number; y: number; r: number };
+
+/** The smallest circle a bird answers to, px: a far bird on a phone is
+ * small, and a finger is not. */
+export const TAP_MIN_RADIUS = 34;
+
+/** Which bird a tap at (x, y) means: the nearest one whose circle (never
+ * smaller than `TAP_MIN_RADIUS`) holds the point, or null for a tap on the
+ * scenery. */
+export function tappedBird(targets: readonly TapTarget[], x: number, y: number): string | null {
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const t of targets) {
+    const d = Math.hypot(t.x - x, t.y - y);
+    if (d <= Math.max(t.r, TAP_MIN_RADIUS) && d < bestD) {
+      best = t.id;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** The few words about a bird that fit on its card: whole sentences from
+ * the start of its description, as many as fit in `max` characters (always
+ * at least the first, cut at a word if it alone is too long). */
+export function cardBlurb(description: string | null | undefined, max = 230): string {
+  const text = (description ?? "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)/g) ?? [];
+  let out = "";
+  for (const sentence of sentences) {
+    if ((out + sentence).trim().length > max) break;
+    out += sentence;
+  }
+  if (out.trim()) return out.trim();
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 1)).trim()}…`;
+}
+
 // --- The clip ---------------------------------------------------------------
 
 /** When to ask for a detection's clip, in ms after the event reaches the
