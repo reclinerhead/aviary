@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { BirdEvent } from "./bus";
 import {
   BEAK_DEFAULTS,
+  BUSY_DEFAULTS,
+  REPLAY_DEFAULTS,
+  busyPeriods,
+  replayCues,
   CLIP_RETRY_MS,
   ENVELOPE_FRAME_S,
   PERCHES,
@@ -119,6 +123,87 @@ describe("birdsFromRecent", () => {
       ["jay", 0, now - 30],
       ["cardinal", 1, now - 200],
     ]);
+  });
+});
+
+describe("busyPeriods", () => {
+  const at = (min: number, sci = "jay") => heard(sci, 100_000 + min * 60);
+
+  it("groups visits with no long gap, newest period first", () => {
+    const periods = busyPeriods([at(0), at(5), at(9), at(60), at(62), at(70, "cardinal")]);
+    expect(periods.map((p) => p.events.length)).toEqual([3, 3]);
+    expect(periods[0].start).toBe(at(60).ts);
+    expect(periods[0].end).toBe(at(70).ts);
+    expect(periods[1].start).toBe(at(0).ts);
+  });
+
+  it("takes the record in any order and lists each period oldest first", () => {
+    const periods = busyPeriods([at(9), at(0), at(5)]);
+    expect(periods[0].events.map((e) => e.ts)).toEqual([at(0).ts, at(5).ts, at(9).ts]);
+  });
+
+  it("leaves out gatherings too small to be busy, when there are busy ones", () => {
+    const periods = busyPeriods([at(0), at(1), at(2), at(100), at(200), at(201)]);
+    expect(periods).toHaveLength(1);
+    expect(periods[0].start).toBe(at(0).ts);
+  });
+
+  it("offers the small gatherings on a day with nothing busy", () => {
+    const periods = busyPeriods([at(0), at(100), at(101)]);
+    expect(periods.map((p) => p.events.length)).toEqual([2, 1]);
+  });
+
+  it("splits a morning with no gaps into periods of bounded length", () => {
+    const morning = Array.from({ length: 40 }, (_, i) => at(i * 5));
+    const periods = busyPeriods(morning, { max: 99 });
+    expect(periods.length).toBeGreaterThan(3);
+    for (const p of periods) expect(p.end - p.start).toBeLessThanOrEqual(BUSY_DEFAULTS.maxSpanS);
+    expect(periods.reduce((n, p) => n + p.events.length, 0)).toBe(40);
+  });
+
+  it("offers only the most recent few", () => {
+    const day = Array.from({ length: 10 }, (_, k) => [at(k * 100), at(k * 100 + 1), at(k * 100 + 2)]).flat();
+    const periods = busyPeriods(day);
+    expect(periods).toHaveLength(BUSY_DEFAULTS.max);
+    expect(periods[0].start).toBe(at(900).ts);
+  });
+
+  it("says who came, most visits first", () => {
+    const [p] = busyPeriods([at(0, "jay"), at(1, "cardinal"), at(2, "cardinal"), at(3, "wren")]);
+    expect(p.species.map((s) => [s.species_sci, s.visits])).toEqual([
+      ["cardinal", 2],
+      ["jay", 1],
+      ["wren", 1],
+    ]);
+  });
+
+  it("is empty for an empty record", () => {
+    expect(busyPeriods([])).toEqual([]);
+  });
+});
+
+describe("replayCues", () => {
+  const at = (s: number, sci = "jay") => heard(sci, 100_000 + s);
+  const period = (events: BirdEvent[]) => busyPeriods(events, { minVisits: 1, gapS: 1e9, maxSpanS: 1e9 })[0];
+
+  it("keeps the real order and starts promptly", () => {
+    const cues = replayCues(period([at(0, "a"), at(120, "b"), at(400, "c")]));
+    expect(cues.map((c) => c.event.species_sci)).toEqual(["a", "b", "c"]);
+    expect(cues[0].atMs).toBeLessThan(1000);
+  });
+
+  it("shortens the waits, but never below or above its limits", () => {
+    const cues = replayCues(period([at(0), at(1), at(150), at(3000)]));
+    const gaps = cues.slice(1).map((c, i) => c.atMs - cues[i].atMs);
+    expect(gaps[0]).toBe(REPLAY_DEFAULTS.minGapMs);
+    expect(gaps[1]).toBeCloseTo((149 * 1000) / REPLAY_DEFAULTS.speed, -1);
+    expect(gaps[2]).toBe(REPLAY_DEFAULTS.maxGapMs);
+  });
+
+  it("cuts a very long period short", () => {
+    const cues = replayCues(period(Array.from({ length: 80 }, (_, i) => at(i * 10))));
+    expect(cues).toHaveLength(REPLAY_DEFAULTS.maxCues);
+    expect(cues[0].event.ts).toBe(at(0).ts);
   });
 });
 

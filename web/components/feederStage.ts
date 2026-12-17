@@ -291,7 +291,7 @@ export class FeederStage {
 
   /** A bird flies in to its perch, after `delayS` (so a full feeder at page
    * load arrives as a flock, not as one frame of birds appearing). */
-  arrive(bird: FeederBird, delayS = 0): void {
+  arrive(bird: FeederBird, delayS = 0, caption = ""): void {
     if (!this.model) return;
     this.remove(bird.species_sci);
     const look = speciesLook(bird.species_sci);
@@ -332,11 +332,12 @@ export class FeederStage {
     this.scene.add(root);
 
     const label = document.createElement("div");
-    label.textContent = bird.species_common;
+    // A replayed bird's label carries the time it was really heard.
+    label.textContent = caption ? `${bird.species_common}\n${caption}` : bird.species_common;
     label.style.cssText =
-      "position:absolute;left:0;top:0;white-space:nowrap;opacity:0;" +
+      "position:absolute;left:0;top:0;white-space:pre;text-align:center;line-height:1.25;opacity:0;" +
       "transition:opacity .6s;font-family:var(--font-mono),monospace;" +
-      "font-size:clamp(11px,1.6vmin,15px);letter-spacing:.06em;" +
+      "font-size:clamp(13px,2vmin,18px);letter-spacing:.06em;" +
       "text-transform:uppercase;color:#fff;padding:.25em .6em;" +
       "background:rgba(24,34,48,.62);border-radius:2px;pointer-events:none;" +
       "will-change:transform";

@@ -18,12 +18,17 @@ import { clipUrl, enhancedClipUrl } from "@/lib/aviary";
 import {
   AUDIO_EVENTS_TOPIC,
   audioEventFrom,
+  audioEventKey,
   busUrl,
   parseAudioEvent,
   type BirdEvent,
 } from "@/lib/bus";
 import {
   MAX_SINGERS,
+  REPLAY_PRESENT_S,
+  busyPeriods,
+  replayCues,
+  type BusyPeriod,
   SINGER_STAGGER_MS,
   bandEnvelope,
   beakTrack,
@@ -46,8 +51,12 @@ export type FeederSceneProps = {
   title: string;
   /** Seconds a bird stays after it was last heard. */
   presentS: number;
-  /** No bus and no clips: a made-up cast with made-up songs. */
-  demo: boolean;
+  /** No bus and no clips: a made-up cast with made-up songs. "busy" keeps
+   * birds coming; "quiet" is an empty feeder with one late arrival, for
+   * looking at the earlier visits and the live alert. */
+  demo: "off" | "busy" | "quiet";
+  /** Seconds of empty live feeder before a replay starts by itself. */
+  quietS: number;
   /** The demo's cast is every species with a look, in turn (?cast=all). */
   castAll?: boolean;
   /** Draw at this many rows and scale up unsmoothed; 0 draws smooth. */
@@ -176,6 +185,27 @@ function voiceFrom(samples: Float32Array, sampleRate: number, best: boolean): Vo
   };
 }
 
+function clockText(ts: number): string {
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** "Today" or "Yesterday", by the viewer's own calendar. */
+function dayText(ts: number, nowS: number): string {
+  const day = (s: number) => new Date(s * 1000).toDateString();
+  return day(ts) === day(nowS) ? "Today" : "Yesterday";
+}
+
+function periodTitle(p: BusyPeriod, nowS: number): string {
+  const span = p.end - p.start < 120 ? clockText(p.start) : `${clockText(p.start)} to ${clockText(p.end)}`;
+  return `${dayText(p.start, nowS)}, ${span}`;
+}
+
+function periodBirds(p: BusyPeriod): string {
+  const names = p.species.map((s) => s.species_common);
+  if (names.length <= 3) return names.join(", ");
+  return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
 function agoText(seconds: number): string {
   if (seconds < 90) return "just now";
   const min = Math.round(seconds / 60);
@@ -188,6 +218,7 @@ export function FeederScene({
   title,
   presentS,
   demo,
+  quietS,
   castAll = false,
   retroRows,
   enhanced,
@@ -198,20 +229,44 @@ export function FeederScene({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
   const soundRef = useRef<Sound | null>(null);
+  /** The scene's two verbs, for the buttons: the effect below owns them. */
+  const controlsRef = useRef<{ goLive: () => void; replay: (p: BusyPeriod) => void } | null>(null);
   const [listening, setListening] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [count, setCount] = useState(0);
+  const [liveCount, setLiveCount] = useState(0);
   const [last, setLast] = useState<LastHeard | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [clipNote, setClipNote] = useState("");
+  /** What is on screen: the live feeder, or a replay of this period. */
+  const [replaying, setReplaying] = useState<BusyPeriod | null>(null);
+  const [periods, setPeriods] = useState<BusyPeriod[]>([]);
+  const [visitsToday, setVisitsToday] = useState(0);
+  const [picking, setPicking] = useState(false);
+  /** A bird that arrived for real while a replay was on screen. */
+  const [arrival, setArrival] = useState<string | null>(null);
+  const [night, setNight] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const labels = labelsRef.current;
     if (!canvas || !labels) return;
     const view = canvas;
+    const isDemo = demo !== "off";
     let dead = false;
-    let birds: FeederBird[] = [];
+    /** Who is really at the feeder. Kept current even during a replay. */
+    let live: FeederBird[] = [];
+    /** Who a replay has brought on, and the real time each was heard. */
+    let replayed: FeederBird[] = [];
+    const replayedAt = new Map<string, number>();
+    let mode: "live" | "replay" = "live";
+    let replayTimers: ReturnType<typeof setTimeout>[] = [];
+    let cuesLeft = 0;
+    /** When the live feeder last had a bird, or a replay last ended, ms. */
+    let quietSince = Date.now();
+    let dark = false;
+    /** The last day's detections, by key: what the tiles are cut from. */
+    const record = new Map<string, BirdEvent>();
+    let offered: BusyPeriod[] = [];
     /** When each bird next wants to sing, ms. Infinity: it is busy. */
     const due = new Map<string, number>();
     /** When each clip's event reached this page, ms: the retry's zero. */
@@ -219,7 +274,8 @@ export function FeederScene({
     const voices = new Map<string, Promise<Voice | null>>();
     const playing = new Set<AudioBufferSourceNode>();
     let lastSongAt = 0;
-    const encore = () => (demo ? 9000 + Math.random() * 9000 : 40000 + Math.random() * 50000);
+    const encore = () => (isDemo ? 9000 + Math.random() * 9000 : 40000 + Math.random() * 50000);
+    const onStage = () => (mode === "live" ? live : replayed);
 
     const stage = new FeederStage(
       canvas,
@@ -232,7 +288,7 @@ export function FeederScene({
           due.set(sci, Date.now() + (due.has(sci) ? encore() : 500));
         },
         onGone: (sci) => {
-          if (!birds.some((b) => b.species_sci === sci)) due.delete(sci);
+          if (!onStage().some((b) => b.species_sci === sci)) due.delete(sci);
         },
       },
       retroRows,
@@ -242,13 +298,15 @@ export function FeederScene({
     watcher.observe(canvas);
     fit();
 
-    function apply(step: FeederStep, stagger = 0) {
-      birds = step.birds;
+    /** Put a step's changes on screen. */
+    function show(step: FeederStep, stagger = 0) {
       let n = 0;
       for (const change of step.changes) {
         if (change.kind === "arrive") {
-          due.delete(change.bird.species_sci);
-          stage.arrive(change.bird, stagger * n++);
+          const sci = change.bird.species_sci;
+          due.delete(sci);
+          const at = mode === "replay" ? replayedAt.get(sci) : undefined;
+          stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.
@@ -257,7 +315,37 @@ export function FeederScene({
           stage.leave(change.species_sci);
         }
       }
-      setCount(birds.length);
+    }
+
+    /** The live feeder moved. On screen if live is what is showing; if a
+     * replay is, a real arrival is announced instead. */
+    function applyLive(step: FeederStep, stagger = 0) {
+      live = step.birds;
+      setLiveCount(live.length);
+      if (live.length) quietSince = Date.now();
+      if (mode === "live") {
+        show(step, stagger);
+        return;
+      }
+      const came = step.changes.find((c) => c.kind === "arrive");
+      if (came && came.kind === "arrive") setArrival(came.bird.species_common);
+      if (live.length === 0) setArrival(null);
+    }
+
+    function refreshPeriods() {
+      const nowS = Math.floor(Date.now() / 1000);
+      for (const [key, e] of record) if (nowS - e.ts > 86400) record.delete(key);
+      const all = [...record.values()];
+      // What is at the feeder right now is not an "earlier visit".
+      offered = busyPeriods(all.filter((e) => nowS - e.ts > presentS));
+      setPeriods(offered);
+      const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+      setVisitsToday(all.filter((e) => e.ts >= midnight).length);
+    }
+
+    function remember(events: BirdEvent[]) {
+      for (const e of events) record.set(audioEventKey(e), e);
+      refreshPeriods();
     }
 
     function hear(event: BirdEvent, at: number) {
@@ -265,15 +353,66 @@ export function FeederScene({
       setLast((prev) =>
         prev && prev.ts > event.ts ? prev : { name: event.species_common, ts: event.ts },
       );
-      apply(hearBird(birds, event));
+      remember([event]);
+      applyLive(hearBird(live, event));
     }
+
+    function clearStage() {
+      for (const b of onStage()) stage.leave(b.species_sci);
+      due.clear();
+      for (const source of playing) source.stop();
+    }
+
+    function goLive() {
+      if (mode === "live") return;
+      replayTimers.forEach(clearTimeout);
+      replayTimers = [];
+      clearStage();
+      replayed = [];
+      replayedAt.clear();
+      mode = "live";
+      quietSince = Date.now();
+      setReplaying(null);
+      setArrival(null);
+      // Whoever is really here comes in together.
+      show({ birds: live, changes: live.map((bird) => ({ kind: "arrive" as const, bird })) }, 0.8);
+    }
+
+    /** Replay a busy period: its visits in their real order, the waits
+     * shortened. Each bird is stamped with now, so the same presence rule
+     * that runs the live feeder runs the replay, on a shorter window. */
+    function replay(period: BusyPeriod) {
+      replayTimers.forEach(clearTimeout);
+      clearStage();
+      replayed = [];
+      replayedAt.clear();
+      mode = "replay";
+      setReplaying(period);
+      setArrival(null);
+      const cues = replayCues(period);
+      cuesLeft = cues.length;
+      replayTimers = cues.map((cue) =>
+        setTimeout(() => {
+          if (dead || mode !== "replay") return;
+          cuesLeft--;
+          const sci = cue.event.species_sci;
+          replayedAt.set(sci, cue.event.ts);
+          const step = hearBird(replayed, { ...cue.event, ts: Math.floor(Date.now() / 1000) });
+          replayed = step.birds;
+          show(step);
+        }, cue.atMs),
+      );
+    }
+
+    controlsRef.current = { goLive, replay };
 
     /** The clip's bytes, decoded. A live event's clip is asked for on the
      * retry schedule (Earl writes it a few seconds after publishing); a
-     * clip from the record is either there or pruned, so it is asked once. */
-    async function fetchVoice(rel: string): Promise<Voice | null> {
+     * clip from the record is either there or pruned, so it is asked once.
+     * A replay asks for the cleaned-up copy first: it has had time to exist. */
+    async function fetchVoice(rel: string, preferBest: boolean): Promise<Voice | null> {
       const since = received.get(rel);
-      const urls = [enhanced ? enhancedClipUrl(rel) : null, clipUrl(rel)].filter(
+      const urls = [preferBest ? enhancedClipUrl(rel) : null, clipUrl(rel)].filter(
         (u): u is string => u !== null,
       );
       for (let attempt = 0; ; attempt++) {
@@ -308,13 +447,13 @@ export function FeederScene({
     }
 
     function voiceOf(bird: FeederBird): Promise<Voice | null> {
-      const key = demo ? `demo:${bird.species_sci}` : bird.clip;
+      const key = isDemo ? `demo:${bird.species_sci}` : bird.clip;
       if (!key) return Promise.resolve(null);
       let voice = voices.get(key);
       if (!voice) {
-        voice = demo
+        voice = isDemo
           ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050, true))
-          : fetchVoice(key);
+          : fetchVoice(key, enhanced || mode === "replay");
         voices.set(key, voice);
       }
       return voice;
@@ -326,9 +465,9 @@ export function FeederScene({
     const sung = new Set<string>();
     const looking = new Set<string>();
     function findBest(rel: string, voice: Voice) {
-      const encore = sung.has(rel);
+      const again = sung.has(rel);
       sung.add(rel);
-      if (!encore || voice.best || looking.has(rel)) return;
+      if (!again || voice.best || looking.has(rel)) return;
       const url = enhancedClipUrl(rel);
       if (!url) return;
       looking.add(rel);
@@ -348,7 +487,7 @@ export function FeederScene({
       const sci = bird.species_sci;
       due.set(sci, Infinity);
       const voice = await voiceOf(bird);
-      if (dead || !birds.some((b) => b.species_sci === sci)) return;
+      if (dead || !onStage().some((b) => b.species_sci === sci)) return;
       if (!voice) {
         // No clip for this visit. The bird sits quietly; a later visit may have one.
         return;
@@ -357,7 +496,7 @@ export function FeederScene({
         due.set(sci, Date.now() + 1500);
         return;
       }
-      if (!demo && bird.clip) findBest(bird.clip, voice);
+      if (!isDemo && bird.clip) findBest(bird.clip, voice);
       let song: Song;
       const sound = soundRef.current;
       if (sound && sound.ctx.state === "running") {
@@ -395,22 +534,44 @@ export function FeederScene({
     }
 
     // The light follows the viewer's clock: golden mornings, blue dusk.
-    const light = () =>
-      stage.setSky(hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date())));
+    const light = () => {
+      const sky = hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date()));
+      stage.setSky(sky);
+      dark = sky.night;
+      setNight(sky.night);
+    };
     light();
     const lighting = setInterval(light, 30000);
+    const tiles = setInterval(refreshPeriods, 60000);
 
     const ticker = setInterval(() => {
       const nowS = Math.floor(Date.now() / 1000);
       setNow(nowS);
-      const gone = expireBirds(birds, nowS, presentS);
-      if (gone.changes.length) apply(gone);
+      const gone = expireBirds(live, nowS, presentS);
+      if (gone.changes.length) applyLive(gone);
+      if (mode === "replay") {
+        const left = expireBirds(replayed, nowS, REPLAY_PRESENT_S);
+        if (left.changes.length) {
+          replayed = left.birds;
+          show(left);
+        }
+        // The last bird of the replay has gone: back to the feeder itself.
+        if (cuesLeft === 0 && replayed.length === 0) goLive();
+      } else if (
+        live.length === 0 &&
+        !dark &&
+        offered.length > 0 &&
+        Date.now() - quietSince > quietS * 1000
+      ) {
+        // Nobody for a good while: show the most recent busy spell.
+        replay(offered[0]);
+      }
       // Two voices may overlap, the second starting a beat after the first.
       const singing = stage.singers;
       if (singing >= MAX_SINGERS) return;
       if (singing > 0 && Date.now() - lastSongAt < SINGER_STAGGER_MS) return;
       let next: FeederBird | null = null;
-      for (const b of birds) {
+      for (const b of onStage()) {
         const at = due.get(b.species_sci);
         if (at === undefined || at > Date.now()) continue;
         if (stage.phaseOf(b.species_sci) !== "perched") continue;
@@ -425,6 +586,21 @@ export function FeederScene({
     let client: ReturnType<typeof mqtt.connect> | null = null;
     const demoTimers: ReturnType<typeof setTimeout>[] = [];
 
+    function demoEvent(i: number, ts: number, cast: [string, string][] = DEMO_CAST): BirdEvent {
+      const [species_sci, species_common] = cast[i % cast.length];
+      return {
+        ts,
+        source: "demo",
+        kind: "detection",
+        species_sci,
+        species_common,
+        confidence: 0.9,
+        clip: null,
+        wind_suspect: false,
+        rms: null,
+      };
+    }
+
     function runDemo() {
       // ?cast=all walks the whole looks table, to see every generated look
       // in the scene's own light (#727).
@@ -432,39 +608,40 @@ export function FeederScene({
         castAll && LOOK_ENTRIES.length
           ? LOOK_ENTRIES.map((e) => [e.species_sci, e.species_common])
           : DEMO_CAST;
+      // A made-up morning to replay: three busy spells earlier today.
+      const nowS = Math.floor(Date.now() / 1000);
+      const earlier: BirdEvent[] = [];
+      [
+        [-5.2 * 3600, 7],
+        [-3.1 * 3600, 11],
+        [-1.4 * 3600, 5],
+      ].forEach(([from, visits], k) => {
+        for (let v = 0; v < visits; v++) earlier.push(demoEvent(k * 3 + v * 2, nowS + from + v * 140));
+      });
+      remember(earlier);
+      setLast({ name: earlier[earlier.length - 1].species_common, ts: earlier[earlier.length - 1].ts });
       let i = 0;
       const arrive = () => {
         if (dead) return;
-        const [species_sci, species_common] = cast[i++ % cast.length];
-        hear(
-          {
-            ts: Math.floor(Date.now() / 1000),
-            source: "demo",
-            kind: "detection",
-            species_sci,
-            species_common,
-            confidence: 0.9,
-            clip: null,
-            wind_suspect: false,
-            rms: null,
-          },
-          Date.now(),
-        );
-        demoTimers.push(setTimeout(arrive, i < 3 ? 6000 : 9000 + Math.random() * 7000));
+        hear(demoEvent(i++, Math.floor(Date.now() / 1000), cast), Date.now());
+        if (demo === "busy") demoTimers.push(setTimeout(arrive, i < 3 ? 6000 : 9000 + Math.random() * 7000));
       };
-      demoTimers.push(setTimeout(arrive, 800));
+      // The quiet demo has one late arrival, to show the live alert.
+      demoTimers.push(setTimeout(arrive, demo === "busy" ? 800 : 45000));
     }
 
     function runLive() {
-      // The scene opens on whoever is already here: the recent record,
-      // cut to the presence window, arriving as a flock.
-      fetch("/aviary/recent?limit=60", { cache: "no-store" })
+      // The last day's record, asked for once: it opens the scene on
+      // whoever is already here, and it is what the tiles are cut from.
+      const since = Math.floor(Date.now() / 1000) - 86400;
+      fetch(`/aviary/recent?since=${since}&limit=200`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : { events: [] }))
         .then((body: { events?: unknown[] }) => {
           if (dead) return;
           const rows = (Array.isArray(body.events) ? body.events : [])
             .map(audioEventFrom)
             .filter((e): e is BirdEvent => e?.kind === "detection");
+          remember(rows);
           if (rows.length) {
             const newest = rows.reduce((a, b) => (b.ts > a.ts ? b : a));
             setLast((prev) =>
@@ -474,7 +651,7 @@ export function FeederScene({
           const nowS = Math.floor(Date.now() / 1000);
           const here = birdsFromRecent(rows, nowS, presentS);
           // Live arrivals may have beaten the record: they keep their place.
-          let step: FeederStep = { birds, changes: [] };
+          let step: FeederStep = { birds: live, changes: [] };
           const changes: FeederStep["changes"] = [];
           for (const b of here) {
             if (step.birds.some((x) => x.species_sci === b.species_sci)) continue;
@@ -491,7 +668,7 @@ export function FeederScene({
             });
             changes.push(...step.changes);
           }
-          apply({ birds: step.birds, changes }, 0.8);
+          applyLive({ birds: step.birds, changes }, 0.8);
         })
         .catch(() => {});
 
@@ -514,7 +691,8 @@ export function FeederScene({
         if (dead) return;
         setLoaded(true);
         stage.start();
-        if (demo) runDemo();
+        quietSince = Date.now();
+        if (isDemo) runDemo();
         else runLive();
       })
       .catch((err) => console.error("[feeder] model", err));
@@ -525,15 +703,18 @@ export function FeederScene({
 
     return () => {
       dead = true;
+      controlsRef.current = null;
       clearInterval(ticker);
       clearInterval(lighting);
+      clearInterval(tiles);
+      replayTimers.forEach(clearTimeout);
       demoTimers.forEach(clearTimeout);
       watcher.disconnect();
       client?.end(true);
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, retroRows, enhanced, hour, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -560,8 +741,21 @@ export function FeederScene({
     [],
   );
 
-  const chip =
-    "rounded-sm bg-[rgba(24,34,48,.62)] px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-white sm:text-xs";
+  function watchLive() {
+    setPicking(false);
+    controlsRef.current?.goLive();
+  }
+
+  function watch(period: BusyPeriod) {
+    setPicking(false);
+    controlsRef.current?.replay(period);
+  }
+
+  // Everything a hand touches is at least 48 px tall, in plain words.
+  const panel = "rounded-md bg-[rgba(20,30,44,.82)] text-white shadow-lg";
+  const button =
+    "min-h-12 cursor-pointer rounded-md px-5 font-mono text-base tracking-wide text-white sm:text-lg";
+  const live = replaying === null;
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-[#b9d3e6] select-none">
@@ -569,36 +763,122 @@ export function FeederScene({
       <div ref={labelsRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
       <div className="absolute top-3 left-3 flex items-center gap-2">
-        <Link href="/aviary" className={chip} aria-label={`Back to ${title}`}>
+        <Link href="/aviary" className={`${button} ${panel} flex items-center`} aria-label={`Back to ${title}`}>
           ← {title}
         </Link>
-        {demo && <span className={chip}>demo</span>}
       </div>
 
       <button
         type="button"
         onClick={toggleListening}
         aria-pressed={listening}
-        className={`${chip} absolute top-3 right-3 cursor-pointer ${listening ? "bg-[rgba(34,96,70,.8)]" : ""}`}
+        className={`${button} ${panel} absolute top-3 right-3 ${listening ? "bg-[rgba(34,110,78,.92)]" : ""}`}
       >
-        {listening ? "Sound on" : "Listen"}
+        {listening ? "Sound is on" : "Turn sound on"}
       </button>
 
-      {loaded && count === 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[12%] flex flex-col items-center gap-2 px-6 text-center">
-          <p className="font-display text-3xl text-[#22344a] sm:text-5xl">
-            Quiet at the feeder
+      {/* Which of the two you are watching, in words. */}
+      {loaded && (
+        <div className="pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 sm:top-3">
+          <p
+            className={`rounded-md px-4 py-2 font-mono text-base tracking-wide text-white shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)]" : "bg-[rgba(150,92,20,.94)]"}`}
+            role="status"
+          >
+            {live ? (demo === "off" ? "Live" : "Live (demo)") : `Replay: ${periodTitle(replaying, now)}`}
           </p>
-          {last && (
-            <p className="font-mono text-xs tracking-[0.1em] text-[#3a5068] uppercase sm:text-sm">
-              Last heard: {last.name}, {agoText(now - last.ts)}
-            </p>
+          {!live && arrival && (
+            <div className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`} role="alert">
+              <p className="font-display text-xl sm:text-2xl">A {arrival} just arrived!</p>
+              <button type="button" onClick={watchLive} className={`${button} bg-[rgba(34,110,78,1)]`}>
+                Watch live
+              </button>
+            </div>
           )}
         </div>
       )}
 
+      {loaded && live && liveCount === 0 && !picking && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-24 flex justify-center px-3">
+          <div className={`${panel} flex max-w-2xl flex-col items-center gap-2 px-6 py-4 text-center`}>
+            <p className="font-display text-3xl sm:text-4xl">
+              {night ? "The feeder is asleep" : "Nothing in the yard right now"}
+            </p>
+            <p className="font-mono text-base text-white/85 sm:text-lg">
+              {night && visitsToday > 0
+                ? `${visitsToday} ${visitsToday === 1 ? "visit" : "visits"} today.`
+                : last
+                  ? `Last heard: ${last.name}, ${agoText(now - last.ts)}.`
+                  : "Waiting for the first bird."}
+              {periods.length > 0 && " Tap Earlier visits to watch a busy spell."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* The one switch: two big buttons. */}
+      {loaded && (
+        <nav className="absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3" aria-label="What to watch">
+          <button
+            type="button"
+            onClick={watchLive}
+            aria-pressed={live}
+            className={`${button} ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
+          >
+            Live now
+          </button>
+          <button
+            type="button"
+            onClick={() => setPicking((p) => !p)}
+            aria-expanded={picking}
+            aria-pressed={!live}
+            className={`${button} ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
+          >
+            Earlier visits
+          </button>
+        </nav>
+      )}
+
+      {picking && (
+        <section
+          className={`${panel} absolute inset-x-3 bottom-20 mx-auto max-h-[70%] max-w-3xl overflow-y-auto p-4 sm:p-5`}
+          aria-label="Earlier visits"
+        >
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="font-display text-2xl sm:text-3xl">Earlier visits</h2>
+            <button type="button" onClick={() => setPicking(false)} className={`${button} bg-white/15`}>
+              Close
+            </button>
+          </div>
+          {periods.length === 0 ? (
+            <p className="font-mono text-base sm:text-lg">No visits in the last day yet.</p>
+          ) : (
+            <>
+              <p className="mb-3 font-mono text-base text-white/80">Pick a busy spell to watch it again.</p>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {periods.map((p) => (
+                  <li key={p.start}>
+                    <button
+                      type="button"
+                      onClick={() => watch(p)}
+                      className="flex min-h-24 w-full cursor-pointer flex-col items-start gap-1 rounded-md bg-white/12 p-4 text-left hover:bg-white/20"
+                    >
+                      <span className="font-display text-xl sm:text-2xl">{periodTitle(p, now)}</span>
+                      <span className="font-mono text-base">
+                        {p.events.length} {p.events.length === 1 ? "visit" : "visits"}, {p.species.length}{" "}
+                        {p.species.length === 1 ? "kind of bird" : "kinds of bird"}
+                      </span>
+                      <span className="font-mono text-sm text-white/80">{periodBirds(p)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
+
       {debug && clipNote && (
-        <p className="absolute bottom-2 left-2 font-mono text-[10px] text-[#22344a]">{clipNote}</p>
+        <p className="absolute bottom-20 left-2 font-mono text-[10px] text-[#22344a]">{clipNote}</p>
       )}
     </main>
   );

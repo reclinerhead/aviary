@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
 import { FeederScene } from "@/components/FeederScene";
 import { stationBrandingFromEnv } from "@/lib/aviary";
-import { PRESENT_S } from "@/lib/feeder";
+import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 
 // The feeder scene (#725): a simulated live view of the feeder, full
-// screen. A prototype, so the route is UNLINKED: nothing in the tab bar or
-// on any page points here, and it can run against the live bus without
-// being part of the Aviary yet. three.js is imported only under this route,
-// so no other page's bundle carries it.
+// screen, and replays of the day's busy spells for when it is quiet (#728).
+// The Aviary's "feeder" tab points here. three.js is imported only under
+// this route, so no other page's bundle carries it.
 //
 //   /aviary/feeder             the live scene
 //   /aviary/feeder?demo=1      a made-up cast, no bus and no clips
+//   /aviary/feeder?demo=quiet  the same with an empty feeder, earlier visits
+//                              to replay, and one live arrival after 45 s
+//   ?quiet=<seconds>           how long an empty feeder waits before it
+//                              replays the latest busy spell by itself
 //   ?demo=1&cast=all           the demo walks every species with a look
 //   /aviary/feeder/looks       every look beside its portrait, as a sheet
 //   ?present=<seconds>         how long a bird stays after it was last heard
@@ -51,14 +54,15 @@ export default async function FeederPage({
     return Array.isArray(v) ? v[0] : v;
   };
   const { title } = stationBrandingFromEnv();
-  const demo = one("demo") === "1";
+  const demo = one("demo") === "1" ? "busy" : one("demo") === "quiet" ? "quiet" : "off";
   return (
     <FeederScene
       title={title}
       demo={demo}
       castAll={one("cast") === "all"}
       // The demo turns its cast over quickly, so leaving is on show too.
-      presentS={numberIn(one("present"), demo ? 45 : PRESENT_S, 5, 3600)}
+      presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : 45, 5, 3600)}
+      quietS={numberIn(one("quiet"), QUIET_BEFORE_REPLAY_S, 5, 86400)}
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}
       enhanced={one("enh") === "1"}
       bed={numberIn(one("bed"), 100, 0, 400) / 100}
