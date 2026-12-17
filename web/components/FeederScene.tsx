@@ -14,7 +14,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 // The browser build, for the reason lib/mqtt.browser.d.ts records.
 import mqtt from "mqtt/dist/mqtt.esm";
-import { clipUrl, enhancedClipUrl, type RosterEntry } from "@/lib/aviary";
+import {
+  RARE_RETURN_MAX_VISITS,
+  clipUrl,
+  enhancedClipUrl,
+  portraitUrl,
+  type RosterEntry,
+} from "@/lib/aviary";
 import {
   AUDIO_EVENTS_TOPIC,
   audioEventFrom,
@@ -27,6 +33,12 @@ import {
   MAX_SINGERS,
   songWaitMs,
   REPLAY_PRESENT_S,
+  SPECIAL_PRESENT_S,
+  specialLabel,
+  specialPeriod,
+  specialReason,
+  specialVisits,
+  type SpecialVisit,
   busyPeriods,
   replayCues,
   type BusyPeriod,
@@ -233,6 +245,14 @@ function periodTitle(p: BusyPeriod, nowS: number): string {
   return `${dayText(p.start, nowS)}, ${span}`;
 }
 
+/** When a special visitor was heard: "Today, 3:12 AM", "Tue, Dec 15, 3:12 AM". */
+function specialWhen(ts: number, nowS: number): string {
+  const day = (s: number) => new Date(s * 1000).toDateString();
+  if (day(ts) === day(nowS)) return `Today, ${clockText(ts)}`;
+  if (day(ts) === day(nowS - 86400)) return `Yesterday, ${clockText(ts)}`;
+  return nowText(ts);
+}
+
 function periodBirds(p: BusyPeriod): string {
   const names = p.species.map((s) => s.species_common);
   if (names.length <= 3) return names.join(", ");
@@ -269,7 +289,7 @@ export function FeederScene({
   /** The scene's two verbs, for the buttons: the effect below owns them. */
   const controlsRef = useRef<{
     goLive: () => void;
-    replay: (p: BusyPeriod) => void;
+    replay: (p: BusyPeriod, visit?: SpecialVisit) => void;
     joinSongs: () => void;
     /** The bird at a point of the canvas, if one is perched there. */
     pick: (x: number, y: number) => { sci: string; common: string } | null;
@@ -290,6 +310,10 @@ export function FeederScene({
   /** What is on screen: the live feeder, or a replay of this period. */
   const [replaying, setReplaying] = useState<BusyPeriod | null>(null);
   const [periods, setPeriods] = useState<BusyPeriod[]>([]);
+  /** Rare visitors and new birds with a replay of their own (#759), and
+   * the one on screen when the replay is one of them. */
+  const [specials, setSpecials] = useState<SpecialVisit[]>([]);
+  const [featured, setFeatured] = useState<SpecialVisit | null>(null);
   const [visitsToday, setVisitsToday] = useState(0);
   const [picking, setPicking] = useState(false);
   /** A bird that arrived for real while a replay was on screen. */
@@ -317,6 +341,12 @@ export function FeederScene({
     /** The last day's detections, by key: what the tiles are cut from. */
     const record = new Map<string, BirdEvent>();
     let offered: BusyPeriod[] = [];
+    /** The roster as last fetched: what the special visitors are cut from. */
+    let rosterRows: RosterEntry[] = [];
+    let demoSpecials: SpecialVisit[] = [];
+    /** The special visitor being replayed, if the replay is one. */
+    let special: SpecialVisit | null = null;
+    let rosterTimer: ReturnType<typeof setTimeout> | null = null;
     /** When each bird next wants to sing, ms. Infinity: it is busy. */
     const due = new Map<string, number>();
     /** Birds holding a clip they have not sung yet: a new arrival, or a
@@ -331,7 +361,13 @@ export function FeederScene({
     const showcase = new Map<string, string[]>();
     const playing = new Set<AudioBufferSourceNode>();
     let lastSongAt = 0;
-    const encore = () => (isDemo ? 9000 + Math.random() * 9000 : 40000 + Math.random() * 50000);
+    // A special visitor is alone on stage for its replay: it sings again soon.
+    const encore = () =>
+      special
+        ? 9000 + Math.random() * 5000
+        : isDemo
+          ? 9000 + Math.random() * 9000
+          : 40000 + Math.random() * 50000;
     const onStage = () => (mode === "live" ? live : replayed);
 
     const stage = new FeederStage(
@@ -372,7 +408,13 @@ export function FeederScene({
           void songOf(change.bird);
           if (cardRef.current === sci) setCardHere(true);
           const at = mode === "replay" ? replayedAt.get(sci) : undefined;
-          stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
+          // A special visitor swoops in (#759); everyone else flies in.
+          stage.arrive(
+            change.bird,
+            stagger * n++,
+            at === undefined ? "" : clockText(at),
+            mode === "replay" && special !== null,
+          );
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.
@@ -409,6 +451,7 @@ export function FeederScene({
       // What is at the feeder right now is not an "earlier visit".
       offered = busyPeriods(all.filter((e) => nowS - e.ts > presentS));
       setPeriods(offered);
+      setSpecials(isDemo ? demoSpecials : specialVisits(rosterRows, all, nowS, { presentS }));
       const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
       setVisitsToday(all.filter((e) => e.ts >= midnight).length);
     }
@@ -425,6 +468,15 @@ export function FeederScene({
       );
       remember([event]);
       applyLive(hearBird(live, event));
+      // A bird the roster does not know, or knows only a few visits of, may
+      // have just become a special visitor: ask again once the store has it.
+      const known = rosterRows.find((r) => r.species_sci === event.species_sci);
+      if (!isDemo && rosterRows.length && (!known || known.visits <= RARE_RETURN_MAX_VISITS) && !rosterTimer) {
+        rosterTimer = setTimeout(() => {
+          rosterTimer = null;
+          if (!dead) loadShowcase();
+        }, 20000);
+      }
     }
 
     function clearStage() {
@@ -446,6 +498,12 @@ export function FeederScene({
       quietSince = Date.now();
       setReplaying(null);
       setArrival(null);
+      if (special) {
+        special = null;
+        setFeatured(null);
+        // Back to the hour it really is.
+        light();
+      }
       // Whoever is really here comes in together.
       show({ birds: live, changes: live.map((bird) => ({ kind: "arrive" as const, bird })) }, 0.8);
     }
@@ -453,7 +511,7 @@ export function FeederScene({
     /** Replay a busy period: its visits in their real order, the waits
      * shortened. Each bird is stamped with now, so the same presence rule
      * that runs the live feeder runs the replay, on a shorter window. */
-    function replay(period: BusyPeriod) {
+    function replay(period: BusyPeriod, visit?: SpecialVisit) {
       replayTimers.forEach(clearTimeout);
       clearStage();
       replayed = [];
@@ -461,6 +519,12 @@ export function FeederScene({
       mode = "replay";
       setReplaying(period);
       setArrival(null);
+      // A special visitor is shown in the light of the hour it was heard,
+      // so a night bird comes in under the moon (#759).
+      const lit = special !== null || visit !== undefined;
+      special = visit ?? null;
+      setFeatured(special);
+      if (lit) light();
       const cues = replayCues(period);
       cuesLeft = cues.length;
       replayTimers = cues.map((cue) =>
@@ -602,6 +666,8 @@ export function FeederScene({
             );
           }
           setRoster(entries);
+          rosterRows = Object.values(entries);
+          refreshPeriods();
         })
         .catch(() => {});
     }
@@ -717,9 +783,11 @@ export function FeederScene({
     // The light follows the viewer's clock: golden mornings, blue dusk.
     const light = () => {
       const sky = hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date()));
-      stage.setSky(sky);
+      // "Asleep", and no replay starting by itself, go by the real hour
+      // even while a special visitor's own hour is on screen.
       dark = sky.night;
       setNight(sky.night);
+      stage.setSky(special ? skyAt(new Date(special.event.ts * 1000)) : sky);
     };
     light();
 
@@ -751,7 +819,7 @@ export function FeederScene({
       const gone = expireBirds(live, nowS, presentS);
       if (gone.changes.length) applyLive(gone);
       if (mode === "replay") {
-        const left = expireBirds(replayed, nowS, REPLAY_PRESENT_S);
+        const left = expireBirds(replayed, nowS, special ? SPECIAL_PRESENT_S : REPLAY_PRESENT_S);
         if (left.changes.length) {
           replayed = left.birds;
           show(left);
@@ -819,6 +887,19 @@ export function FeederScene({
       ].forEach(([from, visits], k) => {
         for (let v = 0; v < visits; v++) earlier.push(demoEvent(k * 3 + v * 2, nowS + from + v * 140));
       });
+      // Two made-up special visitors (#759): an owl heard once in the small
+      // hours, and a bird heard for the first time this morning.
+      const threeAm = new Date().setHours(3, 12, 0, 0) / 1000;
+      const owlTs = threeAm < nowS - 600 ? threeAm : threeAm - 86400;
+      demoSpecials = [
+        { kind: "rare" as const, sci: "Strix varia", common: "Barred Owl", ts: owlTs, visits: 3 },
+        { kind: "new" as const, sci: "Dryocopus pileatus", common: "Pileated Woodpecker", ts: nowS - 2.2 * 3600, visits: 1 },
+      ].map((d) => ({
+        kind: d.kind,
+        visits: d.visits,
+        first_ts: d.kind === "new" ? d.ts : nowS - 80 * 86400,
+        event: { ...demoEvent(0, Math.floor(d.ts)), species_sci: d.sci, species_common: d.common },
+      }));
       remember(earlier);
       setLast({ name: earlier[earlier.length - 1].species_common, ts: earlier[earlier.length - 1].ts });
       let i = 0;
@@ -923,6 +1004,7 @@ export function FeederScene({
       clearInterval(lighting);
       clearInterval(tiles);
       if (showcaseTimer) clearInterval(showcaseTimer);
+      if (rosterTimer) clearTimeout(rosterTimer);
       replayTimers.forEach(clearTimeout);
       demoTimers.forEach(clearTimeout);
       watcher.disconnect();
@@ -1011,11 +1093,20 @@ export function FeederScene({
     controlsRef.current?.replay(period);
   }
 
+  function watchSpecial(visit: SpecialVisit) {
+    closeCard();
+    setPicking(false);
+    controlsRef.current?.replay(specialPeriod(visit), visit);
+  }
+
   // Everything a hand touches is at least 48 px tall, in plain words.
   const panel = "rounded-md bg-[rgba(20,30,44,.82)] text-white shadow-lg";
   const button =
     "min-h-12 cursor-pointer rounded-md px-5 font-mono text-base tracking-wide text-white sm:text-lg";
   const live = replaying === null;
+  // The special visitors' colour (#759): the notice strip's gold, with dark
+  // words on it. Nothing else on this page wears it.
+  const gold = "bg-[#d9a441] text-[#1c1408]";
 
   return (
     // Above the site's seasonal snowfall (components/Winter.tsx, z-40): this
@@ -1046,12 +1137,16 @@ export function FeederScene({
 
       {/* Which of the two you are watching, in words. */}
       {loaded && (
-        <div className="pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 sm:top-3">
+        <div className={`pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 ${featured ? "lg:top-3" : "sm:top-3"}`}>
           <p
-            className={`rounded-md px-4 py-2 font-mono text-base tracking-wide text-white shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)]" : "bg-[rgba(150,92,20,.94)]"}`}
+            className={`rounded-md px-4 py-2 text-center font-mono text-base tracking-wide shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)] text-white" : featured ? `${gold} font-semibold` : "bg-[rgba(150,92,20,.94)] text-white"}`}
             role="status"
           >
-            {live ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}` : `Replay: ${periodTitle(replaying, now)}`}
+            {live
+              ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}`
+              : featured
+                ? `★ ${specialLabel(featured.kind)}: ${featured.event.species_common}, ${specialWhen(featured.event.ts, now)}`
+                : `Replay: ${periodTitle(replaying, now)}`}
           </p>
           {!live && arrival && (
             <div className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`} role="alert">
@@ -1076,7 +1171,9 @@ export function FeederScene({
                 : last
                   ? `Last heard: ${last.name}, ${agoText(now - last.ts)}.`
                   : "Waiting for the first bird."}
-              {periods.length > 0 && " Tap Earlier visits to watch a busy spell."}
+              {specials.length > 0
+                ? ` Tap Earlier visits to watch ${specials.length === 1 ? "a special visitor" : "the special visitors"}.`
+                : periods.length > 0 && " Tap Earlier visits to watch a busy spell."}
             </p>
           </div>
         </div>
@@ -1098,9 +1195,14 @@ export function FeederScene({
             onClick={() => setPicking((p) => !p)}
             aria-expanded={picking}
             aria-pressed={!live}
-            className={`${button} ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
+            className={`${button} flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
           >
             Earlier visits
+            {specials.length > 0 && (
+              <span className={`${gold} rounded-full px-2 py-0.5 text-base leading-none font-semibold`}>
+                ★<span className="sr-only"> A special visitor is waiting</span>
+              </span>
+            )}
           </button>
         </nav>
       )}
@@ -1116,8 +1218,48 @@ export function FeederScene({
               Close
             </button>
           </div>
+          {specials.length > 0 && (
+            <div className="mb-5">
+              <h3 className="mb-1 font-display text-xl text-[#f0c468] sm:text-2xl">★ Special visitors</h3>
+              <p className="mb-3 font-mono text-base text-white/80">Rare and new birds. Pick one to watch it fly in.</p>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {specials.map((v) => {
+                  const sci = v.event.species_sci;
+                  return (
+                    <li key={`${v.kind}:${sci}`}>
+                      <button
+                        type="button"
+                        onClick={() => watchSpecial(v)}
+                        className="flex min-h-28 w-full cursor-pointer items-stretch overflow-hidden rounded-md border-2 border-[#d9a441] bg-[rgba(217,164,65,.16)] text-left hover:bg-[rgba(217,164,65,.28)]"
+                      >
+                        {roster[sci]?.image_file && (
+                          // eslint-disable-next-line @next/next/no-img-element -- the portrait route owns thumbs and caching (#495)
+                          <img
+                            src={portraitUrl(sci, { thumb: true, v: roster[sci].image_v })}
+                            alt=""
+                            className="w-24 shrink-0 object-cover object-top sm:w-28"
+                          />
+                        )}
+                        <span className="flex min-w-0 flex-col items-start gap-1 p-3">
+                          <span className={`${gold} rounded-sm px-2 py-0.5 font-mono text-sm font-semibold tracking-wide uppercase`}>
+                            ★ {specialLabel(v.kind)}
+                          </span>
+                          <span className="font-display text-xl sm:text-2xl">{v.event.species_common}</span>
+                          <span className="font-mono text-base">{specialWhen(v.event.ts, now)}</span>
+                          <span className="font-mono text-sm text-white/80">{specialReason(v)}</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {specials.length > 0 && periods.length > 0 && (
+            <h3 className="mb-1 font-display text-xl sm:text-2xl">Busy spells</h3>
+          )}
           {periods.length === 0 ? (
-            <p className="font-mono text-base sm:text-lg">No visits in the last day yet.</p>
+            <p className="font-mono text-base sm:text-lg">{specials.length > 0 ? "No busy spells in the last day yet." : "No visits in the last day yet."}</p>
           ) : (
             <>
               <p className="mb-3 font-mono text-base text-white/80">Pick a busy spell to watch it again.</p>
