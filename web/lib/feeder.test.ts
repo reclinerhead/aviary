@@ -26,6 +26,8 @@ import {
   perchLayout,
   sceneFrame,
   type FeederBird,
+  FRESH_SONG_MS,
+  songWaitMs,
 } from "./feeder";
 import { REGIONS, speciesLook, lookFrom, PLAIN_LOOK, DRESSED_SPECIES, LOOK_ENTRIES } from "./feederSpecies";
 
@@ -474,5 +476,12 @@ describe("the looks table", () => {
 
   it("lists each species once", () => {
     expect(new Set(DRESSED_SPECIES).size).toBe(DRESSED_SPECIES.length);
+  });
+});
+
+describe("songWaitMs", () => {
+  it("sings an unsung clip at once and waits out an encore otherwise", () => {
+    expect(songWaitMs(true, 60000)).toBe(FRESH_SONG_MS);
+    expect(songWaitMs(false, 60000)).toBe(60000);
   });
 });

@@ -505,6 +505,19 @@ export function clipGainCurve(
  * than that and nobody can be told apart. */
 export const MAX_SINGERS = 2;
 
+/** A bird with a clip it has not sung yet starts this soon after it is
+ * perched and free, ms. */
+export const FRESH_SONG_MS = 500;
+
+/** How long a bird that has just become free (landed, or finished a song)
+ * waits before it sings. A clip it has not sung yet goes at once; with
+ * nothing new it waits out an encore. Asking "has it sung this clip", not
+ * "has it been scheduled before", is what keeps a bird heard twice during
+ * its arrival flight from sitting silent for an encore's length. */
+export function songWaitMs(unsung: boolean, encoreMs: number): number {
+  return unsung ? FRESH_SONG_MS : encoreMs;
+}
+
 /** A second singer waits at least this long after the first begins, ms. */
 export const SINGER_STAGGER_MS = 1400;
 
