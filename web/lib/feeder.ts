@@ -876,6 +876,32 @@ export const GAIN_DEFAULTS: GainOptions = {
   flat: 0.4,
 };
 
+/** How loud a clip's background is beside its notes, 0 to 1, from its
+ * band envelope: the same two percentiles the beak goes by. A clean
+ * recording at the feeder is near 0.01; a faint one that the cleanup has
+ * lifted, hiss and all, is 0.06 or more (#784). */
+export function backgroundRatio(envelope: Float32Array): number {
+  const ceiling = percentile(envelope, BEAK_DEFAULTS.ceilingPercentile);
+  if (ceiling <= 0) return 0;
+  return Math.min(1, percentile(envelope, BEAK_DEFAULTS.floorPercentile) / ceiling);
+}
+
+/** A background this loud beside the notes, or louder, is left steady. */
+export const NOISY_RATIO = 0.06;
+/** A background this quiet, or quieter, gets the full dip between notes. */
+export const CLEAN_RATIO = 0.025;
+/** How far the volume stays up between the notes of a noisy clip. */
+export const NOISY_FLOOR = 0.8;
+
+/** How far down the volume goes between a clip's notes (#784). Dipping
+ * hides a clean clip's faint background. On a noisy clip the same dip
+ * makes the hiss swell with every note and die away after it, which is
+ * heard as an echo; there the volume stays nearly steady instead. */
+export function gainFloorFor(ratio: number): number {
+  const k = Math.min(1, Math.max(0, (ratio - CLEAN_RATIO) / (NOISY_RATIO - CLEAN_RATIO)));
+  return GAIN_DEFAULTS.floor + (NOISY_FLOOR - GAIN_DEFAULTS.floor) * k;
+}
+
 /** The clip's volume, frame by frame, from the same track that moves the
  * beak: up for the notes, down between them, faded at both ends. This is
  * what keeps a yard recording's background hiss from switching on and off

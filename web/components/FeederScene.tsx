@@ -52,7 +52,9 @@ import {
   bandEnvelope,
   beakTrack,
   birdsFromRecent,
+  backgroundRatio,
   clipGainCurve,
+  gainFloorFor,
   clipRetryAt,
   demoSong,
   expireBirds,
@@ -221,12 +223,14 @@ function voiceFrom(
 ): Voice {
   let peak = 0;
   for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
-  const track = beakTrack(bandEnvelope(samples, sampleRate));
+  const envelope = bandEnvelope(samples, sampleRate);
+  const track = beakTrack(envelope);
   return {
     samples,
     sampleRate,
     track,
-    curve: clipGainCurve(track),
+    // A noisy clip's volume is held nearly steady between notes (#784).
+    curve: clipGainCurve(track, undefined, { floor: gainFloorFor(backgroundRatio(envelope)) }),
     best,
     // A yard recording is listened to once, here, for what would spoil it.
     fault: scored ? clipFault(samples, sampleRate, track.some((v) => v > 0.05)) : null,
