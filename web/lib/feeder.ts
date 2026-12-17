@@ -433,15 +433,50 @@ export function sceneFrame(
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, halfW, halfH };
 }
 
-/** The frame for one bird that a visitor tapped (#752): the tight frame a
- * lone bird gets, slid so the bird sits clear of its card. On a wide screen
- * the card stands at the right, so the bird is held left of centre; on a
- * tall one the card rises from the bottom, so the bird is held high. */
-export function focusFrame(layout: PerchLayout, perch: number, aspect: number): Frame {
-  const frame = sceneFrame(layout, [perch], aspect);
-  if (aspect >= FOCUS_WIDE_ASPECT) return { ...frame, cx: frame.cx + frame.halfW * 0.38 };
-  return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
+/** The frame for one bird that a visitor tapped (#752).
+ *
+ * On a wide screen the card stands at the right, and the frame is cut to
+ * the bird itself (#761): its own height, with a little air over its head
+ * and room for its name underneath, centred in the space left of the card.
+ * `cardShare` is how much of the screen's width the card covers. Where the
+ * card leaves little room, the frame widens until the bird's tail is clear
+ * of it.
+ *
+ * On a tall screen the card rises from the bottom, and the bird has the
+ * tight frame a lone bird gets, held high. */
+export function focusFrame(
+  layout: PerchLayout,
+  perch: number,
+  aspect: number,
+  size: number = 1,
+  cardShare: number = FOCUS_CARD_SHARE,
+): Frame {
+  if (aspect < FOCUS_WIDE_ASPECT) {
+    const frame = sceneFrame(layout, [perch], aspect);
+    return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
+  }
+  const p = layout.perches[perch] ?? layout.perches[0];
+  const y0 = p.y - FOCUS_BELOW;
+  const y1 = p.y + FOCUS_BIRD_TALL * size + FOCUS_ABOVE;
+  const open = 1 - Math.min(0.7, Math.max(0, cardShare));
+  // Tall enough for the bird, and wide enough for it beside the card.
+  const halfH = Math.max((y1 - y0) / 2, (FOCUS_BIRD_REACH * size) / (aspect * open));
+  const halfW = halfH * aspect;
+  // The open space runs from the left edge to the card: the bird stands at
+  // its middle, so the camera looks right of the bird by the card's share.
+  return { cx: p.x + halfW * (1 - open), cy: (y0 + y1) / 2, halfW, halfH };
 }
+
+/** A perched bird of size 1 from its feet to the top of its head with room
+ * to stretch into a song, and from its middle to the tip of its tail, in
+ * scene units (measured on the model: it stands about 0.5 tall). */
+const FOCUS_BIRD_TALL = 0.62;
+const FOCUS_BIRD_REACH = 0.52;
+/** Air over the tapped bird's head, and room under its feet for its name. */
+const FOCUS_ABOVE = 0.14;
+const FOCUS_BELOW = 0.3;
+/** The card's share of the width when nobody says: about a quarter. */
+const FOCUS_CARD_SHARE = 0.26;
 
 /** At or above this width-to-height the card stands beside the bird. */
 export const FOCUS_WIDE_ASPECT = 1.15;

@@ -628,17 +628,45 @@ describe("wingEdgeColor", () => {
 describe("tapping a bird (#752)", () => {
   const layout = perchLayout(16 / 9);
 
-  it("frames the tapped bird as a lone bird, held clear of its card", () => {
-    const alone = sceneFrame(layout, [0], 16 / 9);
-    const wide = focusFrame(layout, 0, 16 / 9);
-    // Card at the right: the camera looks right of the bird, so it sits left.
-    expect(wide.halfH).toBe(alone.halfH);
-    expect(wide.cx).toBeGreaterThan(alone.cx);
-    expect(wide.cy).toBe(alone.cy);
+  it("frames the tapped bird close, in the space beside its card (#761)", () => {
+    const aspect = 16 / 9;
+    const alone = sceneFrame(layout, [0], aspect);
+    const perch = layout.perches[0];
+    const wide = focusFrame(layout, 0, aspect, 1, 0.25);
+    // Much closer than a lone bird's frame.
+    expect(wide.halfH).toBeLessThan(alone.halfH * 0.6);
+    expect(wide.halfW).toBeCloseTo(wide.halfH * aspect);
+    // The whole bird is in it, feet to crest, with its name's room below.
+    expect(wide.cy - wide.halfH).toBeLessThan(perch.y - 0.25);
+    expect(wide.cy + wide.halfH).toBeGreaterThan(perch.y + 0.7);
+    // Card at the right covering a quarter: the bird stands at the middle
+    // of the other three quarters.
+    const left = wide.cx - wide.halfW;
+    const cardEdge = wide.cx + wide.halfW - 2 * wide.halfW * 0.25;
+    expect(perch.x).toBeCloseTo((left + cardEdge) / 2);
+    // A bigger bird gets a bigger frame; a smaller one a closer look.
+    expect(focusFrame(layout, 0, aspect, 1.4, 0.25).halfH).toBeGreaterThan(wide.halfH);
+    expect(focusFrame(layout, 0, aspect, 0.8, 0.25).halfH).toBeLessThan(wide.halfH);
+  });
+
+  it("backs the zoom off where the card leaves the bird little room", () => {
+    // A window just wide enough for a side card, which takes 42% of it and more.
+    const squeezed = focusFrame(layout, 0, 1.2, 1, 0.48);
+    const roomy = focusFrame(layout, 0, 1.2, 1, 0.2);
+    expect(squeezed.halfH).toBeGreaterThan(roomy.halfH);
+    const perch = layout.perches[0];
+    const cardEdge = squeezed.cx + squeezed.halfW - 2 * squeezed.halfW * 0.48;
+    // Tail and beak both clear: the open space is at least a bird wide.
+    expect(cardEdge - perch.x).toBeGreaterThan(0.5);
+    expect(perch.x - (squeezed.cx - squeezed.halfW)).toBeGreaterThan(0.5);
+  });
+
+  it("leaves a tall screen's tapped bird as it was: a lone bird's frame, held high", () => {
     const tallLayout = perchLayout(9 / 19);
     const tallAlone = sceneFrame(tallLayout, [0], 9 / 19);
-    const tall = focusFrame(tallLayout, 0, 9 / 19);
+    const tall = focusFrame(tallLayout, 0, 9 / 19, 1.3, 0.3);
     // Card at the bottom: the camera looks below the bird, so it sits high.
+    expect(tall.halfH).toBe(tallAlone.halfH);
     expect(tall.cy).toBeLessThan(tallAlone.cy);
     expect(tall.cx).toBe(tallAlone.cx);
     expect(FOCUS_WIDE_ASPECT).toBeCloseTo(23 / 20);
