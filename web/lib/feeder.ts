@@ -341,6 +341,82 @@ export function beakAt(track: Float32Array, seconds: number, frameS: number = EN
   return i >= 0 && i < track.length ? track[i] : 0;
 }
 
+export type GainOptions = {
+  /** How much of the clip is left between notes, 0 to 1. Not zero: a clip
+   * cut to silence between notes sounds gated; a little room tone left in
+   * sounds like a recording. */
+  floor: number;
+  /** Seconds the clip stays up after a note, and opens before one. */
+  holdS: number;
+  leadS: number;
+  /** Seconds of fade at each end, so the recording's hiss never snaps on. */
+  fadeS: number;
+  /** The level for a clip with no song found in it. */
+  flat: number;
+};
+
+export const GAIN_DEFAULTS: GainOptions = {
+  floor: 0.16,
+  holdS: 0.3,
+  leadS: 0.06,
+  fadeS: 0.35,
+  flat: 0.4,
+};
+
+/** The clip's volume, frame by frame, from the same track that moves the
+ * beak: up for the notes, down between them, faded at both ends. This is
+ * what keeps a yard recording's background hiss from switching on and off
+ * with every song. */
+export function clipGainCurve(
+  track: Float32Array,
+  frameS: number = ENVELOPE_FRAME_S,
+  options: Partial<GainOptions> = {},
+): Float32Array {
+  const o = { ...GAIN_DEFAULTS, ...options };
+  const n = track.length;
+  const out = new Float32Array(n);
+  let sings = false;
+  for (let i = 0; i < n && !sings; i++) sings = track[i] > 0.05;
+  const lead = Math.round(o.leadS / frameS);
+  const fall = 1 - Math.exp(-frameS / o.holdS);
+  const rise = 1 - Math.exp(-frameS / 0.03);
+  let level = 0;
+  for (let i = 0; i < n; i++) {
+    let want = o.flat;
+    if (sings) {
+      // Look a little ahead, so a note's first instant is not clipped.
+      let peak = 0;
+      for (let j = i, end = Math.min(n, i + lead + 1); j < end; j++) peak = Math.max(peak, track[j]);
+      want = Math.min(1, peak * 2.5);
+    }
+    level += (want - level) * (want > level ? rise : fall);
+    out[i] = sings ? o.floor + (1 - o.floor) * level : o.flat;
+  }
+  const fade = Math.min(Math.floor(n / 2), Math.round(o.fadeS / frameS));
+  for (let i = 0; i < fade; i++) {
+    const k = (i + 0.5) / fade;
+    out[i] *= k;
+    out[n - 1 - i] *= k;
+  }
+  return out;
+}
+
+/** How many birds may sing at once. Two voices overlap like a yard; more
+ * than that and nobody can be told apart. */
+export const MAX_SINGERS = 2;
+
+/** A second singer waits at least this long after the first begins, ms. */
+export const SINGER_STAGGER_MS = 1400;
+
+/** Where a perch sits in the stereo field, -1 (left) to 1, held well short
+ * of hard left and right. */
+export function perchPan(layout: PerchLayout, perch: number): number {
+  const xs = layout.perches.map((p) => p.x);
+  const reach = Math.max(...xs.map(Math.abs));
+  const x = layout.perches[perch]?.x ?? 0;
+  return reach > 0 ? (x / reach) * 0.65 : 0;
+}
+
 /** The lower beak's swing, radians, fully open. */
 export const BEAK_MAX_RAD = 0.62;
 

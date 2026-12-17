@@ -332,9 +332,10 @@ export class FeederStage {
     return this.actors.get(species_sci)?.phase ?? "gone";
   }
 
-  get anyoneSinging(): boolean {
-    for (const a of this.actors.values()) if (a.phase === "singing") return true;
-    return false;
+  get singers(): number {
+    let n = 0;
+    for (const a of this.actors.values()) if (a.phase === "singing") n++;
+    return n;
   }
 
   private remove(species_sci: string): void {

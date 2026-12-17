@@ -29,7 +29,8 @@ in code (web/components/FeederScene.tsx):
 Colour is by NAMED MATERIAL, one flat colour each. The names are the contract
 with web/lib/feederSpecies.ts, which recolours them per species: back,
 breast, belly, crown, cheek, throat, eye, beak, crest, wing, wingtip, tail,
-tailtip, leg. The colours here are only the plain bird's.
+tailtip, leg. The colours here are only the plain bird's. (`glint`, the
+light in the eye, is the one material no species recolours.)
 
 Blender is Z up and this bird faces -Y, so in the exported file (Y up) it
 faces +Z with its left wing toward +X.
@@ -51,6 +52,7 @@ MATERIALS = {
     "cheek": (0.74, 0.66, 0.56),
     "throat": (0.84, 0.78, 0.70),
     "eye": (0.03, 0.03, 0.03),
+    "glint": (0.95, 0.95, 0.95),
     "beak": (0.30, 0.27, 0.24),
     "crest": (0.40, 0.31, 0.23),
     "wing": (0.36, 0.29, 0.22),
@@ -59,6 +61,13 @@ MATERIALS = {
     "tailtip": (0.26, 0.21, 0.17),
     "leg": (0.32, 0.26, 0.22),
 }
+
+
+# How many flat facets go round the body and the head. These two numbers are
+# the bird's "resolution": raise them for a rounder bird, lower for a chunkier
+# one. The look stays faceted either way; nothing is smooth-shaded.
+BODY_SIDES = 14
+HEAD_SIDES = 12
 
 
 class Mesh:
@@ -200,14 +209,17 @@ def body_mesh():
     m.loft(
         [
             (-0.40, 0.03, 0, 0),
-            (-0.31, 0.02, 0.16, 0.17),
-            (-0.13, -0.01, 0.25, 0.26),
-            (0.07, 0.00, 0.25, 0.25),
-            (0.27, 0.04, 0.17, 0.16),
-            (0.41, 0.08, 0.08, 0.07),
+            (-0.36, 0.03, 0.09, 0.10),
+            (-0.29, 0.02, 0.17, 0.18),
+            (-0.18, 0.00, 0.235, 0.245),
+            (-0.05, -0.01, 0.26, 0.265),
+            (0.08, 0.00, 0.25, 0.25),
+            (0.20, 0.025, 0.205, 0.20),
+            (0.31, 0.055, 0.14, 0.13),
+            (0.41, 0.08, 0.075, 0.065),
             (0.49, 0.10, 0, 0),
         ],
-        8,
+        BODY_SIDES,
         region,
     )
     return m
@@ -229,16 +241,19 @@ def head_mesh():
     m.loft(
         [
             (cy - r, cz - 0.01, 0, 0),
-            (cy - 0.13, cz, 0.125, 0.13),
-            (cy - 0.02, cz, r, r),
-            (cy + 0.10, cz, 0.16, 0.165),
+            (cy - 0.165, cz - 0.005, 0.094, 0.096),
+            (cy - 0.11, cz, 0.155, 0.157),
+            (cy - 0.03, cz, 0.188, 0.19),
+            (cy + 0.06, cz, 0.18, 0.182),
+            (cy + 0.13, cz, 0.139, 0.142),
             (cy + r, cz - 0.01, 0, 0),
         ],
-        8,
+        HEAD_SIDES,
         region,
     )
     for side in (1, -1):
-        m.gem((side * 0.15, cy - 0.085, cz + 0.035), (0.028, 0.038, 0.038), "eye")
+        m.gem((side * 0.155, cy - 0.085, cz + 0.035), (0.028, 0.038, 0.038), "eye")
+        m.gem((side * 0.178, cy - 0.098, cz + 0.05), (0.008, 0.011, 0.011), "glint")
     return m
 
 
@@ -280,10 +295,22 @@ def wing_meshes():
     """The left wing, spread: an inner and an outer plate, each local to its
     own joint (shoulder, wrist), spanning +X with the leading edge at -Y."""
     inner = Mesh()
-    inner.plate([(0.0, -0.11), (0.0, 0.25), (0.40, 0.23), (0.40, -0.09)], 0.022, "wing")
+    # The trailing edges are notched: a run of feather tips, not a board.
+    inner.plate(
+        [
+            (0.0, -0.11), (0.0, 0.25), (0.10, 0.27), (0.13, 0.235), (0.23, 0.26),
+            (0.26, 0.225), (0.36, 0.25), (0.40, 0.22), (0.40, -0.09),
+        ],
+        0.022,
+        "wing",
+    )
     outer = Mesh()
     outer.plate(
-        [(0.0, -0.09), (0.0, 0.23), (0.30, 0.22), (0.50, 0.16), (0.52, 0.08), (0.30, -0.05)],
+        [
+            (0.0, -0.09), (0.0, 0.22), (0.08, 0.25), (0.11, 0.21), (0.20, 0.245),
+            (0.23, 0.205), (0.32, 0.23), (0.35, 0.185), (0.43, 0.20), (0.45, 0.15),
+            (0.52, 0.14), (0.53, 0.07), (0.30, -0.05),
+        ],
         0.018,
         "wingtip",
     )
@@ -293,7 +320,14 @@ def wing_meshes():
 def tail_mesh():
     m = Mesh()
     m.plate([(-0.07, -0.02), (-0.11, 0.40), (0.11, 0.40), (0.07, -0.02)], 0.02, "tail")
-    m.plate([(-0.11, 0.40), (-0.115, 0.52), (0.115, 0.52), (0.11, 0.40)], 0.02, "tailtip")
+    m.plate(
+        [
+            (-0.11, 0.40), (-0.115, 0.52), (-0.06, 0.50), (-0.04, 0.535), (0.0, 0.51),
+            (0.04, 0.535), (0.06, 0.50), (0.115, 0.52), (0.11, 0.40),
+        ],
+        0.02,
+        "tailtip",
+    )
     return m
 
 

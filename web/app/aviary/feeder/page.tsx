@@ -14,6 +14,7 @@ import { PRESENT_S } from "@/lib/feeder";
 //   ?present=<seconds>         how long a bird stays after it was last heard
 //   ?retro=<rows>              draw at that many rows, scaled up unsmoothed
 //   ?enh=1                     prefer each clip's enhanced sibling
+//   ?bed=<percent>             the ambient bed's level; 100 is default, 0 off
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,7 @@ export default async function FeederPage({
       presentS={numberIn(one("present"), demo ? 45 : PRESENT_S, 5, 3600)}
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}
       enhanced={one("enh") === "1"}
+      bed={numberIn(one("bed"), 100, 0, 400) / 100}
       debug={one("debug") === "1"}
     />
   );

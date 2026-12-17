@@ -11,8 +11,11 @@ import {
   beakTrack,
   birdsFromRecent,
   biquad,
+  GAIN_DEFAULTS,
+  clipGainCurve,
   clipRetryAt,
   demoSong,
+  perchPan,
   expireBirds,
   hearBird,
   nextPhase,
@@ -272,6 +275,58 @@ describe("beakTrack", () => {
     expect(beakAt(track, -1)).toBe(0);
     expect(beakAt(track, 300 * ENVELOPE_FRAME_S + 1)).toBe(0);
     expect(beakAt(track, 120 * ENVELOPE_FRAME_S)).toBe(track[120]);
+  });
+});
+
+describe("clipGainCurve", () => {
+  function track(frames: number, from: number, to: number): Float32Array {
+    const t = new Float32Array(frames);
+    t.fill(1, from, to);
+    return t;
+  }
+
+  it("is up for the note and down, but not silent, between notes", () => {
+    const curve = clipGainCurve(track(600, 200, 260));
+    expect(curve[230]).toBeGreaterThan(0.95);
+    expect(curve[120]).toBeCloseTo(GAIN_DEFAULTS.floor, 2);
+    expect(curve[500]).toBeCloseTo(GAIN_DEFAULTS.floor, 1);
+  });
+
+  it("opens before the note starts and holds after it ends", () => {
+    const curve = clipGainCurve(track(600, 200, 260));
+    expect(curve[199]).toBeGreaterThan(0.6);
+    expect(curve[265]).toBeGreaterThan(0.6);
+  });
+
+  it("starts and ends at nothing, so the hiss never snaps on or off", () => {
+    const curve = clipGainCurve(track(600, 0, 600));
+    expect(curve[0]).toBeLessThan(0.05);
+    expect(curve[599]).toBeLessThan(0.05);
+    for (let i = 1; i < 20; i++) expect(curve[i]).toBeGreaterThan(curve[i - 1]);
+  });
+
+  it("plays a clip with no song in it at one modest level", () => {
+    const curve = clipGainCurve(new Float32Array(600));
+    expect(curve[300]).toBeCloseTo(GAIN_DEFAULTS.flat);
+    expect(Math.max(...curve)).toBeCloseTo(GAIN_DEFAULTS.flat);
+  });
+
+  it("never exceeds 1 and survives a clip shorter than its fades", () => {
+    expect(Math.max(...clipGainCurve(track(600, 100, 500)))).toBeLessThanOrEqual(1);
+    const tiny = clipGainCurve(track(10, 0, 10));
+    expect(tiny).toHaveLength(10);
+    expect(tiny.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)).toBe(true);
+  });
+});
+
+describe("perchPan", () => {
+  it("puts left perches left and right perches right, short of the edges", () => {
+    const layout = perchLayout(16 / 9);
+    expect(perchPan(layout, 0)).toBeLessThan(-0.5);
+    expect(perchPan(layout, 1)).toBe(0);
+    expect(perchPan(layout, 2)).toBeGreaterThan(0.5);
+    expect(Math.abs(perchPan(layout, 2))).toBeLessThan(0.8);
+    expect(perchPan(layout, 99)).toBe(0);
   });
 });
 

@@ -23,13 +23,18 @@ import {
   type BirdEvent,
 } from "@/lib/bus";
 import {
+  MAX_SINGERS,
+  SINGER_STAGGER_MS,
   bandEnvelope,
   beakTrack,
   birdsFromRecent,
+  clipGainCurve,
   clipRetryAt,
   demoSong,
   expireBirds,
   hearBird,
+  perchLayout,
+  perchPan,
   type FeederBird,
   type FeederStep,
 } from "@/lib/feeder";
@@ -45,6 +50,8 @@ export type FeederSceneProps = {
   retroRows: number;
   /** Ask for each clip's enhanced sibling first. */
   enhanced: boolean;
+  /** The ambient bed's level against its default; 0 is no bed. */
+  bed: number;
   debug: boolean;
 };
 
@@ -53,11 +60,77 @@ type Voice = {
   samples: Float32Array;
   sampleRate: number;
   track: Float32Array;
+  /** The clip's volume over time: up for notes, down between, faded ends. */
+  curve: Float32Array;
   durationS: number;
   gain: number;
+  /** This is the clip's enhanced sibling (or there is none to look for). */
+  best: boolean;
 };
 
 type Sound = { ctx: AudioContext; master: GainNode };
+
+/** The sound of the yard, always there while the sound is on: a low wind
+ * that swells and settles, under a thin layer of air. Generated here, so
+ * there is no file to ship. Its job is continuity: a clip's own background
+ * arrives into something rather than into silence. */
+function startBed(sound: Sound, level: number): void {
+  const { ctx, master } = sound;
+  const seconds = 6;
+  const buffer = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  // Brown-ish noise: white noise run through a leaky sum.
+  let acc = 0;
+  for (let i = 0; i < data.length; i++) {
+    acc = acc * 0.985 + (Math.random() * 2 - 1) * 0.12;
+    data[i] = acc + (Math.random() * 2 - 1) * 0.25;
+  }
+  // Crossfade the loop's seam so it does not tick.
+  const seam = Math.floor(ctx.sampleRate * 0.25);
+  for (let i = 0; i < seam; i++) {
+    const k = i / seam;
+    data[i] = data[i] * k + data[data.length - seam + i] * (1 - k);
+  }
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.loopEnd = seconds - 0.25;
+
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0, ctx.currentTime);
+  out.gain.linearRampToValueAtTime(level, ctx.currentTime + 2.5);
+  out.connect(master);
+
+  const wind = ctx.createBiquadFilter();
+  wind.type = "bandpass";
+  wind.frequency.value = 420;
+  wind.Q.value = 0.6;
+  const windGain = ctx.createGain();
+  windGain.gain.value = 0.5;
+  source.connect(wind).connect(windGain).connect(out);
+
+  const air = ctx.createBiquadFilter();
+  air.type = "highpass";
+  air.frequency.value = 2500;
+  const airGain = ctx.createGain();
+  airGain.gain.value = 0.035;
+  source.connect(air).connect(airGain).connect(out);
+
+  // Two slow, unrelated swells, so the wind never repeats on a beat.
+  for (const [hz, depth, target] of [
+    [0.07, 0.22, windGain.gain],
+    [0.11, 0.12, windGain.gain],
+    [0.05, 140, wind.frequency],
+  ] as const) {
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = hz;
+    const amount = ctx.createGain();
+    amount.gain.value = depth;
+    lfo.connect(amount).connect(target);
+    lfo.start();
+  }
+  source.start();
+}
 
 type LastHeard = { name: string; ts: number };
 
@@ -81,13 +154,16 @@ function seedOf(text: string): number {
   return h >>> 0;
 }
 
-function voiceFrom(samples: Float32Array, sampleRate: number): Voice {
+function voiceFrom(samples: Float32Array, sampleRate: number, best: boolean): Voice {
   let peak = 0;
   for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  const track = beakTrack(bandEnvelope(samples, sampleRate));
   return {
     samples,
     sampleRate,
-    track: beakTrack(bandEnvelope(samples, sampleRate)),
+    track,
+    curve: clipGainCurve(track),
+    best,
     durationS: samples.length / sampleRate,
     // Yard clips are quiet; bring the loudest moment up to a common level.
     gain: peak > 0 ? Math.min(8, Math.max(1, 0.6 / peak)) : 1,
@@ -108,6 +184,7 @@ export function FeederScene({
   demo,
   retroRows,
   enhanced,
+  bed,
   debug,
 }: FeederSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -124,6 +201,7 @@ export function FeederScene({
     const canvas = canvasRef.current;
     const labels = labelsRef.current;
     if (!canvas || !labels) return;
+    const view = canvas;
     let dead = false;
     let birds: FeederBird[] = [];
     /** When each bird next wants to sing, ms. Infinity: it is busy. */
@@ -132,6 +210,7 @@ export function FeederScene({
     const received = new Map<string, number>();
     const voices = new Map<string, Promise<Voice | null>>();
     const playing = new Set<AudioBufferSourceNode>();
+    let lastSongAt = 0;
     const encore = () => (demo ? 9000 + Math.random() * 9000 : 40000 + Math.random() * 50000);
 
     const stage = new FeederStage(
@@ -212,7 +291,7 @@ export function FeederScene({
               console.info("[feeder] clip", note);
               setClipNote(note);
             }
-            return voiceFrom(audio.getChannelData(0), audio.sampleRate);
+            return voiceFrom(audio.getChannelData(0), audio.sampleRate, url !== clipUrl(rel));
           } catch {
             // Not there yet, or not whole yet.
           }
@@ -226,11 +305,35 @@ export function FeederScene({
       let voice = voices.get(key);
       if (!voice) {
         voice = demo
-          ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050))
+          ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050, true))
           : fetchVoice(key);
         voices.set(key, voice);
       }
       return voice;
+    }
+
+    /** Earl writes a cleaned-up copy of each clip a few minutes after the
+     * visit. A bird that sang the raw clip on landing looks for that copy
+     * before each encore and sings it once it exists. */
+    const sung = new Set<string>();
+    const looking = new Set<string>();
+    function findBest(rel: string, voice: Voice) {
+      const encore = sung.has(rel);
+      sung.add(rel);
+      if (!encore || voice.best || looking.has(rel)) return;
+      const url = enhancedClipUrl(rel);
+      if (!url) return;
+      looking.add(rel);
+      fetch(url, { cache: "no-store" })
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((bytes) => (bytes ? new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes) : null))
+        .then((audio) => {
+          if (audio && !dead) {
+            voices.set(rel, Promise.resolve(voiceFrom(audio.getChannelData(0), audio.sampleRate, true)));
+          }
+        })
+        .catch(() => {})
+        .finally(() => looking.delete(rel));
     }
 
     async function sing(bird: FeederBird) {
@@ -242,10 +345,11 @@ export function FeederScene({
         // No clip for this visit. The bird sits quietly; a later visit may have one.
         return;
       }
-      if (stage.phaseOf(sci) !== "perched" || stage.anyoneSinging) {
+      if (stage.phaseOf(sci) !== "perched" || stage.singers >= MAX_SINGERS) {
         due.set(sci, Date.now() + 1500);
         return;
       }
+      if (!demo && bird.clip) findBest(bird.clip, voice);
       let song: Song;
       const sound = soundRef.current;
       if (sound && sound.ctx.state === "running") {
@@ -254,9 +358,21 @@ export function FeederScene({
         const source = sound.ctx.createBufferSource();
         source.buffer = buffer;
         const gain = sound.ctx.createGain();
-        gain.gain.value = voice.gain;
-        source.connect(gain).connect(sound.master);
         const t0 = sound.ctx.currentTime + 0.05;
+        // Up for the notes, down between them, faded at both ends.
+        gain.gain.setValueAtTime(0, sound.ctx.currentTime);
+        gain.gain.setValueCurveAtTime(
+          voice.curve.map((v) => v * voice.gain),
+          t0,
+          voice.durationS,
+        );
+        // Each bird is heard from where it sits.
+        const pan = sound.ctx.createStereoPanner();
+        pan.pan.value = perchPan(
+          perchLayout(view.clientWidth / Math.max(1, view.clientHeight)),
+          bird.perch,
+        );
+        source.connect(gain).connect(pan).connect(sound.master);
         source.start(t0);
         playing.add(source);
         source.onended = () => playing.delete(source);
@@ -275,7 +391,10 @@ export function FeederScene({
       setNow(nowS);
       const gone = expireBirds(birds, nowS, presentS);
       if (gone.changes.length) apply(gone);
-      if (stage.anyoneSinging) return;
+      // Two voices may overlap, the second starting a beat after the first.
+      const singing = stage.singers;
+      if (singing >= MAX_SINGERS) return;
+      if (singing > 0 && Date.now() - lastSongAt < SINGER_STAGGER_MS) return;
       let next: FeederBird | null = null;
       for (const b of birds) {
         const at = due.get(b.species_sci);
@@ -283,7 +402,10 @@ export function FeederScene({
         if (stage.phaseOf(b.species_sci) !== "perched") continue;
         if (!next || at < (due.get(next.species_sci) ?? 0)) next = b;
       }
-      if (next) void sing(next);
+      if (next) {
+        lastSongAt = Date.now();
+        void sing(next);
+      }
     }, 400);
 
     let client: ReturnType<typeof mqtt.connect> | null = null;
@@ -401,6 +523,7 @@ export function FeederScene({
       master.connect(ctx.destination);
       sound = { ctx, master };
       soundRef.current = sound;
+      if (bed > 0) startBed(sound, 0.11 * bed);
     }
     const on = !listening;
     sound.master.gain.setValueAtTime(on ? 1 : 0, sound.ctx.currentTime);
