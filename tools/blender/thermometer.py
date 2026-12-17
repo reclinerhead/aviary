@@ -18,7 +18,7 @@ ONE model shows every temperature, because the red column is its own part:
       column                the red column: ONE UNIT TALL, origin at its foot
       glint                 the light along the glass
       snowcap               snow sitting on the top, for the page to show or hide
-      drift                 the snow it stands in
+      drift                 snow at its foot, for a thermometer stood in the ground
 
 The page (web/components/feederStage.ts) stretches `column` along its height
 to the reading. How far is written into the file, as custom properties on the
@@ -289,27 +289,27 @@ TUBE_TOP_Z = z_of_c(C_MAX) + 0.09
 
 def tube_mesh():
     m = Mesh()
-    m.prism(0.0, TUBE_Y, COLUMN_FOOT_Z - 0.02, TUBE_TOP_Z, 0.03, 8, "glass", depth=0.7)
+    m.prism(0.0, TUBE_Y, COLUMN_FOOT_Z - 0.02, TUBE_TOP_Z, 0.04, 8, "glass", depth=0.6)
     return m
 
 
 def bulb_mesh():
     m = Mesh()
-    m.blob((0.0, TUBE_Y - 0.004, COLUMN_FOOT_Z - 0.035), (0.05, 0.036, 0.062), 5, 8, "red")
+    m.blob((0.0, TUBE_Y - 0.004, COLUMN_FOOT_Z - 0.035), (0.058, 0.038, 0.066), 5, 8, "red")
     return m
 
 
 def column_mesh():
     # One unit tall, from its own origin up.
     m = Mesh()
-    m.prism(0.0, -0.006, 0.0, 1.0, 0.014, 6, "red", depth=0.7)
+    m.prism(0.0, -0.006, 0.0, 1.0, 0.024, 6, "red", depth=0.6)
     return m
 
 
 def glint_mesh():
     m = Mesh()
     y = TUBE_Y - 0.03
-    m.mark(-0.023, -0.016, COLUMN_FOOT_Z + 0.02, TUBE_TOP_Z - 0.02, y, "glint")
+    m.mark(-0.034, -0.027, COLUMN_FOOT_Z + 0.02, TUBE_TOP_Z - 0.02, y, "glint")
     return m
 
 

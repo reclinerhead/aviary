@@ -944,7 +944,7 @@ export function FeederScene({
       )}
 
       {loaded && live && liveCount === 0 && !picking && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-80 flex justify-center px-3 sm:bottom-24">
+        <div className="pointer-events-none absolute inset-x-0 bottom-36 flex justify-center px-3 sm:bottom-24">
           <div className={`${panel} flex max-w-2xl flex-col items-center gap-2 px-6 py-4 text-center`}>
             <p className="font-display text-3xl sm:text-4xl">
               {night ? "The feeder is asleep" : "Nothing in the yard right now"}
