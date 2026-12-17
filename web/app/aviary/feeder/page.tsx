@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { FeederScene } from "@/components/FeederScene";
 import { stationBrandingFromEnv } from "@/lib/aviary";
 import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
+import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 
 // The feeder scene (#725): a simulated live view of the feeder, full
 // screen, and replays of the day's busy spells for when it is quiet (#728).
@@ -21,6 +22,9 @@ import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 //   ?enh=1                     prefer each clip's enhanced sibling
 //   ?bed=<percent>             the ambient bed's level; 100 is default, 0 off
 //   ?hour=<0-24>               light the scene for that clock hour (16.5 is half past four)
+//   ?wx=<name>                 made-up weather instead of the real conditions: clear,
+//                              cloudy, snow, blizzard, rain, storm or fog
+//   ?temp=<degrees F>          show this temperature on the thermometer
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -41,6 +45,15 @@ function numberIn(raw: string | undefined, fallback: number, min: number, max: n
 function hourIn(raw: string | undefined): number | null {
   const n = Number(raw);
   return raw && Number.isFinite(n) && n >= 0 && n <= 24 ? n : null;
+}
+
+function weatherIn(raw: string | undefined): WeatherSample | null {
+  return (WEATHER_SAMPLES as readonly string[]).includes(raw ?? "") ? (raw as WeatherSample) : null;
+}
+
+function tempIn(raw: string | undefined): number | null {
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n >= -80 && n <= 140 ? n : null;
 }
 
 export default async function FeederPage({
@@ -67,6 +80,8 @@ export default async function FeederPage({
       enhanced={one("enh") === "1"}
       bed={numberIn(one("bed"), 100, 0, 400) / 100}
       hour={hourIn(one("hour"))}
+      wx={weatherIn(one("wx"))}
+      temp={tempIn(one("temp"))}
       debug={one("debug") === "1"}
     />
   );

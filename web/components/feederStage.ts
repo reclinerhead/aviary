@@ -25,9 +25,21 @@ import {
   type PerchLayout,
 } from "@/lib/feeder";
 import type { Sky } from "@/lib/feederSky";
+import {
+  FAIR,
+  columnHeight,
+  discThrough,
+  isFreezing,
+  readingText,
+  skyUnder,
+  visibility,
+  type SceneWeather,
+  type ThermometerScale,
+} from "@/lib/feederWeather";
 import { REGIONS, speciesLook, wingEdgeColor, type Region } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
+export const THERMOMETER_URL = "/models/thermometer.glb";
 
 /** A song as the stage sees it: how open the beak is, frame by frame, and a
  * clock saying how far into it we are (the audio's own clock when the sound
@@ -66,6 +78,21 @@ const FOLD_YAW = 1.76;
 const FOLD_ROLL = -1.9;
 const FOLD_SCALE = 0.62;
 const FOLD_CHORD = 0.62;
+// What falls (#737). Flakes and drops live in a box that rides with the
+// camera, each at a fixed place in it, wrapping round as it falls: nothing
+// is ever spawned or thrown away.
+const SNOW_MAX = 3600;
+const RAIN_MAX = 900;
+const FALL_BOX = { w: 28, h: 16, back: -14 };
+const SNOW_FALL = 1.25;
+const RAIN_FALL = 15;
+// The thermometer (#737) stands behind the plane the birds perch on.
+const THERMO_Z = -1.1;
+/** The model's height from the snow line to the top of its arch. */
+const THERMO_TALL = 2.69;
+// Its parts in the order they are painted, back to front (see placeThermometer).
+const THERMO_PARTS = ["board", "print", "tube", "bulb", "column", "glint", "snowcap", "drift"] as const;
+const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 
 type Parts = {
   body: THREE.Object3D;
@@ -178,6 +205,21 @@ export class FeederStage {
   private rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.45 } };
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private tmpColor = new THREE.Color();
+  /** The clear sky for the hour, and the weather over it (#737). */
+  private clearSky: Sky | null = null;
+  private weather: SceneWeather = FAIR;
+  private snow: Fall;
+  private rain: Fall;
+  private gust = 0;
+  private thermo: {
+    root: THREE.Object3D;
+    column: THREE.Object3D;
+    snowcap: THREE.Object3D;
+    scale: ThermometerScale;
+    shown: number;
+    label: HTMLDivElement;
+  } | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -232,10 +274,38 @@ export class FeederStage {
 
     this.scene.add(this.backdrop());
     this.scene.add(this.feeder);
+
+    const small = Math.min(window.innerWidth, window.innerHeight) < 700;
+    this.snow = makeFall("snow", small ? SNOW_MAX / 2 : SNOW_MAX);
+    this.rain = makeFall("rain", small ? RAIN_MAX / 2 : RAIN_MAX);
+    this.scene.add(this.snow.object, this.rain.object);
   }
 
   /** Light the scene for a time of day (lib/feederSky.ts). */
   setSky(sky: Sky): void {
+    this.clearSky = sky;
+    this.light();
+  }
+
+  /** The real weather (lib/feederWeather.ts): what falls, the wind, the
+   * cloud over the light, and the thermometer's reading. */
+  setWeather(weather: SceneWeather): void {
+    this.weather = weather;
+    this.light();
+    const t = this.thermo;
+    if (t) {
+      t.snowcap.visible = isFreezing(weather) || weather.falling === "snow";
+      t.label.textContent = weather.tempF === null ? "" : readingText(weather.tempF);
+      t.label.setAttribute(
+        "aria-label",
+        weather.tempF === null ? "" : `Temperature outside: ${Math.round(weather.tempF)} degrees Fahrenheit`,
+      );
+    }
+  }
+
+  private light(): void {
+    if (!this.clearSky) return;
+    const sky = skyUnder(this.clearSky, this.weather);
     const [x, y, z] = sky.light;
     this.sun.position.set(x * 40, 3.2 + y * 40, z * 40);
     this.sun.color.set(sky.sunColor);
@@ -245,7 +315,14 @@ export class FeederStage {
     this.fill.intensity = sky.fillStrength;
     this.rim.color.value.set(sky.rimColor);
     this.rim.strength.value = sky.rimStrength;
-    (this.scene.fog as THREE.Fog).color.set(sky.fog);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.set(sky.fog);
+    const see = visibility(this.weather);
+    fog.near = see.near;
+    fog.far = see.far;
+    // What falls takes the day's colour: white by day, blue-grey by night.
+    (this.snow.object.material as THREE.PointsMaterial).color.set(sky.fillSky).lerp(WHITE, 0.55);
+    (this.rain.object.material as THREE.LineBasicMaterial).color.set(sky.fillSky).lerp(WHITE, 0.25);
     (this.scene.background as THREE.Color).set(sky.skyLow);
 
     const top = new THREE.Color(sky.skyTop);
@@ -263,13 +340,62 @@ export class FeederStage {
     const height = sky.night ? 0.75 : Math.max(0, sky.elevation);
     this.disc.position.set((sky.across - 0.5) * 150, 4 + height * 46, -118);
     this.disc.scale.setScalar(sky.night ? 0.6 : 1);
-    (this.disc.material as THREE.MeshBasicMaterial).color.set(sky.discColor);
+    const disc = this.disc.material as THREE.MeshBasicMaterial;
+    disc.color.set(sky.discColor);
+    // Under cloud the disc fades into the sky behind it.
+    disc.color.lerp(this.tmpColor.set(sky.skyLow), 1 - discThrough(this.weather));
   }
 
   /** Fetch the model. Birds asked for before this resolves are not drawn. */
   async load(url: string = MODEL_URL): Promise<void> {
     const gltf = await new GLTFLoader().loadAsync(url);
     this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
+  }
+
+  /** Fetch the thermometer. The scene is whole without it: a box serving
+   * yesterday's files, or a failed fetch, simply has none. */
+  async loadThermometer(url: string = THERMOMETER_URL): Promise<void> {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    if (this.disposed || this.thermo) return;
+    const root = gltf.scene.getObjectByName("thermometer");
+    const column = root?.getObjectByName("column");
+    const snowcap = root?.getObjectByName("snowcap");
+    const scale = root?.userData as Partial<ThermometerScale> | undefined;
+    if (!root || !column || !snowcap || !scale) return;
+    for (const key of ["c_min", "c_max", "column_at_min", "column_per_c"] as const) {
+      if (typeof scale[key] !== "number") return;
+    }
+    // NEVER IN FRONT OF A BIRD. The parts are painted after the yard and
+    // before the feeder and the birds, back to front in a fixed order, and
+    // they leave no mark in the depth buffer: so whatever is drawn later,
+    // a bird at any distance included, is drawn over them.
+    THERMO_PARTS.forEach((name, i) => {
+      root.getObjectByName(name)?.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const from = mesh.material as THREE.MeshStandardMaterial;
+        const m = new THREE.MeshLambertMaterial({
+          color: THERMO_COLORS[from.name] ?? from.color,
+          flatShading: true,
+          depthWrite: false,
+        });
+        mesh.material = m;
+        mesh.renderOrder = -0.8 + i * 0.05;
+      });
+    });
+    root.visible = false;
+    this.scene.add(root);
+    const label = document.createElement("div");
+    label.setAttribute("role", "img");
+    // Large and plain: the scale itself is too fine to read across a room.
+    label.style.cssText =
+      "position:absolute;left:0;top:0;opacity:0;transition:opacity .8s;" +
+      "font-family:var(--font-mono),monospace;font-weight:600;" +
+      "font-size:clamp(24px,4.4vmin,40px);line-height:1;color:#fff;padding:.28em .5em;" +
+      "background:rgba(24,34,48,.72);border-radius:4px;pointer-events:none;will-change:transform";
+    this.labels.appendChild(label);
+    this.thermo = { root, column, snowcap, scale: scale as ThermometerScale, shown: NaN, label };
+    this.setWeather(this.weather);
   }
 
   get ready(): boolean {
@@ -470,6 +596,8 @@ export class FeederStage {
     this.clock += dt;
     for (const a of [...this.actors.values()]) this.animate(a, dt);
     this.aim(dt);
+    this.fallAndBlow(dt);
+    this.placeThermometer(dt);
     this.renderer.render(this.scene, this.camera);
     this.placeLabels();
   }
@@ -478,8 +606,14 @@ export class FeederStage {
     this.disposed = true;
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
+    this.thermo?.label.remove();
+    (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
+      if (o === this.snow.object || o === this.rain.object) {
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+      }
       if (!mesh.isMesh) return;
       mesh.geometry.dispose();
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
@@ -693,6 +827,101 @@ export class FeederStage {
     }
   }
 
+  // --- The weather ----------------------------------------------------------
+
+  /** Move what falls. Snow and rain each ease toward their own level, so a
+   * change of weather is a fade and never a cut. */
+  private fallAndBlow(dt: number): void {
+    const w = this.weather;
+    // The wind comes in gusts: two slow swells, never on a beat.
+    const swell = 0.75 + 0.25 * Math.sin(this.clock * 0.31) + 0.18 * Math.sin(this.clock * 0.83 + 1.7);
+    this.gust = w.wind * w.windAcross * swell;
+    const cam = this.camera.position;
+    const depth = Math.max(8, cam.z - 0.8 - FALL_BOX.back);
+    for (const fall of [this.snow, this.rain]) {
+      const snow = fall.kind === "snow";
+      const want = w.falling === fall.kind ? w.amount : 0;
+      fall.level = Math.abs(want - fall.level) < 0.002 ? want : approach(fall.level, want, 0.5, dt);
+      const n = Math.floor(fall.count * fall.level);
+      fall.object.visible = n > 0;
+      if (n === 0) continue;
+      // Snow drifts a long way on a little wind; rain only leans.
+      const across = this.gust * (snow ? 7 : 6);
+      const down = snow ? SNOW_FALL * (1 + w.wind * 0.6) : RAIN_FALL;
+      fall.x += (across * dt) / FALL_BOX.w;
+      fall.y += (down * dt) / FALL_BOX.h;
+      const x0 = cam.x - FALL_BOX.w / 2;
+      const y0 = cam.y - FALL_BOX.h / 2;
+      const at = fall.at;
+      const out = fall.positions;
+      const lean = across / down;
+      for (let i = 0; i < n; i++) {
+        const k = i * 4;
+        const speed = at[k + 3];
+        let u = at[k] + fall.x * speed;
+        if (snow) u += Math.sin(this.clock * (0.6 + speed) + i) * 0.006;
+        const v = at[k + 1] - fall.y * speed;
+        const x = x0 + (u - Math.floor(u)) * FALL_BOX.w;
+        const y = y0 + (v - Math.floor(v)) * FALL_BOX.h;
+        const z = FALL_BOX.back + at[k + 2] * depth;
+        if (snow) {
+          out[i * 3] = x;
+          out[i * 3 + 1] = y;
+          out[i * 3 + 2] = z;
+        } else {
+          const len = 0.34 + speed * 0.2;
+          out[i * 6] = x;
+          out[i * 6 + 1] = y;
+          out[i * 6 + 2] = z;
+          out[i * 6 + 3] = x - lean * len;
+          out[i * 6 + 4] = y + len;
+          out[i * 6 + 5] = z;
+        }
+      }
+      const geometry = fall.object.geometry;
+      geometry.setDrawRange(0, snow ? n : n * 2);
+      (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
+  /** Stand the thermometer in the snow at the bottom of the view, to the
+   * viewer's left, and set its column. It keeps its place on the screen as
+   * the camera moves, so the reading is always in the same spot. */
+  private placeThermometer(dt: number): void {
+    const t = this.thermo;
+    if (!t) return;
+    const tempF = this.weather.tempF;
+    const on = tempF !== null;
+    t.root.visible = on;
+    t.label.style.opacity = on ? "1" : "0";
+    if (!on) return;
+    const want = columnHeight(tempF, t.scale);
+    t.shown = Number.isNaN(t.shown) ? want : approach(t.shown, want, 1.2, dt);
+    t.column.scale.y = t.shown;
+
+    const cam = this.camera.position;
+    const halfH = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * (cam.z - THERMO_Z);
+    const perPx = (2 * halfH) / this.height;
+    const narrow = this.width < 640;
+    // On a narrow screen it stands above the two buttons, not behind them.
+    const footPx = narrow ? 92 : Math.max(36, this.height * 0.055);
+    const tallPx = Math.min(narrow ? 200 : 300, this.height * (narrow ? 0.26 : 0.33));
+    const leftPx = narrow ? 44 : Math.max(70, this.width * 0.075);
+    const size = (tallPx * perPx) / THERMO_TALL;
+    t.root.scale.setScalar(size);
+    t.root.position.set(
+      cam.x - halfH * this.aspect + leftPx * perPx,
+      cam.y - halfH + footPx * perPx,
+      THERMO_Z,
+    );
+    // Turned a little toward the middle, the way the eye expects of
+    // something standing at the edge of the picture.
+    t.root.rotation.y = 0.22;
+    const x = leftPx + tallPx * 0.13 + 10;
+    const y = this.height - footPx - tallPx * 0.36;
+    t.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+  }
+
   // --- The camera -----------------------------------------------------------
 
   private aim(dt: number): void {
@@ -854,8 +1083,81 @@ export class FeederStage {
       cap.position.set(x, h * 0.84 + 0.3, z);
       g.add(cap);
     }
+    // The yard is painted first, so the thermometer can be painted on it
+    // and under everything else (see loadThermometer).
+    for (const o of g.children) o.renderOrder = -0.9;
     return g;
   }
+}
+
+const WHITE = new THREE.Color("#ffffff");
+
+/** Everything of one kind that is falling. */
+type Fall = {
+  kind: "snow" | "rain";
+  object: THREE.Points | THREE.LineSegments;
+  count: number;
+  /** Each one's place in the box (x, y, z as 0 to 1) and its own pace. */
+  at: Float32Array;
+  positions: Float32Array;
+  /** How far the whole sheet has blown and fallen, in boxes. */
+  x: number;
+  y: number;
+  /** How much of it is showing, 0 to 1. */
+  level: number;
+};
+
+function makeFall(kind: "snow" | "rain", count: number): Fall {
+  const rnd = rand01(kind === "snow" ? 737 : 7370);
+  const at = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    at[i * 4] = rnd();
+    at[i * 4 + 1] = rnd();
+    at[i * 4 + 2] = rnd();
+    at[i * 4 + 3] = 0.7 + rnd() * 0.6;
+  }
+  const positions = new Float32Array(count * (kind === "snow" ? 3 : 6));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  let object: Fall["object"];
+  if (kind === "snow") {
+    object = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({
+        size: 0.13,
+        map: flakeTexture(),
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      }),
+    );
+  } else {
+    object = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({ transparent: true, opacity: 0.42, depthWrite: false }),
+    );
+  }
+  // The box follows the camera; there is nothing to cull.
+  object.frustumCulled = false;
+  object.visible = false;
+  return { kind, object, count, at, positions, x: 0, y: 0, level: 0 };
+}
+
+/** A soft round flake. */
+function flakeTexture(): THREE.Texture {
+  const size = 32;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.55, "rgba(255,255,255,.85)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return new THREE.CanvasTexture(canvas);
 }
 
 /** The rim light's colour and strength, shared by every bird's material. */
