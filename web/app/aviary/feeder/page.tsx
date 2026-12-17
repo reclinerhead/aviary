@@ -11,6 +11,8 @@ import { PRESENT_S } from "@/lib/feeder";
 //
 //   /aviary/feeder             the live scene
 //   /aviary/feeder?demo=1      a made-up cast, no bus and no clips
+//   ?demo=1&cast=all           the demo walks every species with a look
+//   /aviary/feeder/looks       every look beside its portrait, as a sheet
 //   ?present=<seconds>         how long a bird stays after it was last heard
 //   ?retro=<rows>              draw at that many rows, scaled up unsmoothed
 //   ?enh=1                     prefer each clip's enhanced sibling
@@ -54,6 +56,7 @@ export default async function FeederPage({
     <FeederScene
       title={title}
       demo={demo}
+      castAll={one("cast") === "all"}
       // The demo turns its cast over quickly, so leaving is on show too.
       presentS={numberIn(one("present"), demo ? 45 : PRESENT_S, 5, 3600)}
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}

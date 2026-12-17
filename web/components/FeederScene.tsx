@@ -39,6 +39,7 @@ import {
   type FeederStep,
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
+import { LOOK_ENTRIES } from "@/lib/feederSpecies";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -47,6 +48,8 @@ export type FeederSceneProps = {
   presentS: number;
   /** No bus and no clips: a made-up cast with made-up songs. */
   demo: boolean;
+  /** The demo's cast is every species with a look, in turn (?cast=all). */
+  castAll?: boolean;
   /** Draw at this many rows and scale up unsmoothed; 0 draws smooth. */
   retroRows: number;
   /** Ask for each clip's enhanced sibling first. */
@@ -185,6 +188,7 @@ export function FeederScene({
   title,
   presentS,
   demo,
+  castAll = false,
   retroRows,
   enhanced,
   bed,
@@ -422,10 +426,16 @@ export function FeederScene({
     const demoTimers: ReturnType<typeof setTimeout>[] = [];
 
     function runDemo() {
+      // ?cast=all walks the whole looks table, to see every generated look
+      // in the scene's own light (#727).
+      const cast: [string, string][] =
+        castAll && LOOK_ENTRIES.length
+          ? LOOK_ENTRIES.map((e) => [e.species_sci, e.species_common])
+          : DEMO_CAST;
       let i = 0;
       const arrive = () => {
         if (dead) return;
-        const [species_sci, species_common] = DEMO_CAST[i++ % DEMO_CAST.length];
+        const [species_sci, species_common] = cast[i++ % cast.length];
         hear(
           {
             ts: Math.floor(Date.now() / 1000),
@@ -523,7 +533,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, presentS, retroRows, enhanced, hour, debug]);
+  }, [demo, castAll, presentS, retroRows, enhanced, hour, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.

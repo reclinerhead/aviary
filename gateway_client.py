@@ -41,6 +41,7 @@
 #                         https://ai-gateway.vercel.sh/v1/models
 # =============================================================================
 
+import base64
 import json
 import os
 import urllib.error
@@ -85,13 +86,28 @@ def gateway_config(environ=None):
     return key, model
 
 
-def gateway_payload(system, prompt, model, max_tokens=GATEWAY_MAX_TOKENS):
+def gateway_payload(system, prompt, model, max_tokens=GATEWAY_MAX_TOKENS,
+                    images=None):
     """EXACTLY what leaves the box (#620's rule, applied here first): the
     voice, the prompt the pass built, the model slug and a token ceiling.
     Nothing is added -- no sampling, no thinking settings, no metadata --
-    and test_narration_gateway pins the body to these four keys."""
+    and test_narration_gateway pins the body to these four keys.
+
+    `images` (#727, the feeder-looks desk tool and nothing on a box) is a
+    list of (media_type, bytes): each rides ahead of the prompt as a
+    base64 image block, the Messages API's own shape. Without it the body
+    is byte-for-byte what it always was -- the content stays a plain
+    string -- so every existing caller sends what it sent before."""
+    content = prompt
+    if images:
+        content = [{"type": "image",
+                    "source": {"type": "base64", "media_type": media_type,
+                               "data": base64.standard_b64encode(data)
+                               .decode("ascii")}}
+                   for media_type, data in images]
+        content.append({"type": "text", "text": prompt})
     return {"model": model, "max_tokens": int(max_tokens), "system": system,
-            "messages": [{"role": "user", "content": prompt}]}
+            "messages": [{"role": "user", "content": content}]}
 
 
 def parse_reply(body):
@@ -134,15 +150,17 @@ class Gateway:
         self.model = model
 
     def complete(self, system, prompt, num_predict=120, temperature=0.9,
-                 timeout=None):
+                 timeout=None, images=None):
         """Raw model text, or None on any failure. `temperature` and
         `num_predict` are the Ollama signature's and are NOT sent: Claude
         Opus 5.5 rejects non-default sampling, and the pass's output
         backstop is far too small once thinking counts against it (see
         GATEWAY_MAX_TOKENS). The note's length is the prompt's word
-        budget and the validator's business, as it is for Ollama."""
+        budget and the validator's business, as it is for Ollama.
+        `images` is gateway_payload's: (media_type, bytes) pairs the
+        model is shown ahead of the prompt."""
         del temperature, num_predict
-        payload = gateway_payload(system, prompt, self.model)
+        payload = gateway_payload(system, prompt, self.model, images=images)
         req = urllib.request.Request(
             GATEWAY_URL, data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json",
