@@ -550,10 +550,25 @@ export function focusFrame(
     const frame = sceneFrame(layout, [perch], aspect);
     return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
   }
+  const open = 1 - Math.min(0.7, Math.max(0, cardShare));
+  if (perch === SUET_PERCH) {
+    // A bird on the suet (#765) may be on the cage's edge or hanging under
+    // it: hold the cage, the name over it and a bird's length beside and
+    // beneath it, in the space left of the card.
+    const { x, y } = layout.cage;
+    const half = CAGE_SIZE / 2;
+    const reach = FOCUS_CLING_REACH * size;
+    const x0 = x - half - 0.08;
+    const x1 = x + half + reach;
+    const sy0 = y - half - reach;
+    const sy1 = y + half + 0.45;
+    const halfH = Math.max((sy1 - sy0) / 2, (x1 - x0) / 2 / (aspect * open));
+    const halfW = halfH * aspect;
+    return { cx: (x0 + x1) / 2 + halfW * (1 - open), cy: (sy0 + sy1) / 2, halfW, halfH };
+  }
   const p = layout.perches[perch] ?? layout.perches[0];
   const y0 = p.y - FOCUS_BELOW;
   const y1 = p.y + FOCUS_BIRD_TALL * size + FOCUS_ABOVE;
-  const open = 1 - Math.min(0.7, Math.max(0, cardShare));
   // Tall enough for the bird, and wide enough for it beside the card.
   const halfH = Math.max((y1 - y0) / 2, (FOCUS_BIRD_REACH * size) / (aspect * open));
   const halfW = halfH * aspect;
@@ -567,6 +582,8 @@ export function focusFrame(
  * scene units (measured on the model: it stands about 0.5 tall). */
 const FOCUS_BIRD_TALL = 0.62;
 const FOCUS_BIRD_REACH = 0.52;
+/** How far a clinging bird of size 1 reaches from the cage, tail and all. */
+const FOCUS_CLING_REACH = 0.62;
 /** Air over the tapped bird's head, and room under its feet for its name. */
 const FOCUS_ABOVE = 0.14;
 const FOCUS_BELOW = 0.3;

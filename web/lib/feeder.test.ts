@@ -799,6 +799,25 @@ describe("the suet cage (#762)", () => {
     expect(both.cy + both.halfH).toBeGreaterThan(layout.cage.y);
   });
 
+  it("holds the cage, not a shelf, for a tapped bird on the suet (#765)", () => {
+    for (const aspect of [16 / 9, 1.34, 9 / 19.5]) {
+      const layout = perchLayout(aspect);
+      for (const size of [0.85, 1.5]) {
+        const f = focusFrame(layout, SUET_PERCH, aspect, size);
+        const { x, y } = layout.cage;
+        // The cage and a bird under it or beside it are inside the frame.
+        expect(f.cy + f.halfH).toBeGreaterThan(y + CAGE_SIZE / 2 + 0.3);
+        expect(f.cy - f.halfH).toBeLessThan(y - CAGE_SIZE / 2 - 0.45 * size);
+        expect(f.cx - f.halfW).toBeLessThan(x - CAGE_SIZE / 2);
+        if (aspect >= FOCUS_WIDE_ASPECT) {
+          // And left of where the card stands.
+          const cardEdge = f.cx + f.halfW - 2 * f.halfW * 0.34;
+          expect(x + CAGE_SIZE / 2 + 0.5 * size).toBeLessThan(cardEdge);
+        }
+      }
+    }
+  });
+
   it("works round the cake without repeating a hold", () => {
     expect(SUET_HOLDS[0].roll).toBe(0);
     expect(SUET_HOLDS.some((h) => Math.abs(Math.abs(h.roll) - Math.PI / 2) < 1e-9)).toBe(true);
