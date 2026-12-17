@@ -260,7 +260,9 @@ export function FeederScene({
   const labelsRef = useRef<HTMLDivElement>(null);
   const soundRef = useRef<Sound | null>(null);
   /** The scene's two verbs, for the buttons: the effect below owns them. */
-  const controlsRef = useRef<{ goLive: () => void; replay: (p: BusyPeriod) => void } | null>(null);
+  const controlsRef = useRef<{ goLive: () => void; replay: (p: BusyPeriod) => void; joinSongs: () => void } | null>(
+    null,
+  );
   const [listening, setListening] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liveCount, setLiveCount] = useState(0);
@@ -408,6 +410,7 @@ export function FeederScene({
       for (const b of onStage()) stage.leave(b.species_sci);
       due.clear();
       unsung.clear();
+      muted.clear();
       for (const source of playing) source.stop();
     }
 
@@ -452,7 +455,7 @@ export function FeederScene({
       );
     }
 
-    controlsRef.current = { goLive, replay };
+    controlsRef.current = { goLive, replay, joinSongs };
 
     /** The clip's bytes, decoded. A live event's clip is asked for on the
      * retry schedule (Earl writes it a few seconds after publishing); a
@@ -583,6 +586,47 @@ export function FeederScene({
         .finally(() => looking.delete(rel));
     }
 
+    /** Songs being sung with the sound off, and when each began. */
+    const muted = new Set<{ voice: Voice; pan: number; t0: number }>();
+
+    /** Play a clip from `fromS` seconds in, up for the notes and down
+     * between them, from where its bird sits. Returns the audio clock's
+     * time at which the clip's own zero falls. */
+    function playVoice(sound: Sound, voice: Voice, pan: number, fromS: number): number {
+      const buffer = sound.ctx.createBuffer(1, voice.samples.length, voice.sampleRate);
+      buffer.getChannelData(0).set(voice.samples);
+      const source = sound.ctx.createBufferSource();
+      source.buffer = buffer;
+      const gain = sound.ctx.createGain();
+      const start = sound.ctx.currentTime + 0.05;
+      // Joined partway through, the volume curve is taken from that point,
+      // with a short rise so the clip does not click in.
+      const first = Math.min(voice.curve.length - 2, Math.floor((fromS / voice.durationS) * voice.curve.length));
+      const curve = voice.curve.slice(Math.max(0, first)).map((v) => v * voice.gain);
+      if (fromS > 0) for (let i = 0; i < Math.min(4, curve.length); i++) curve[i] *= i / 4;
+      gain.gain.setValueAtTime(0, sound.ctx.currentTime);
+      gain.gain.setValueCurveAtTime(curve, start, Math.max(0.05, voice.durationS - fromS));
+      const panner = sound.ctx.createStereoPanner();
+      panner.pan.value = pan;
+      source.connect(gain).connect(panner).connect(sound.master);
+      source.start(start, fromS);
+      playing.add(source);
+      source.onended = () => playing.delete(source);
+      return start - fromS;
+    }
+
+    /** The sound has just come on: let every song already under way be
+     * heard from where it has got to (#747). */
+    function joinSongs() {
+      const sound = soundRef.current;
+      if (!sound || sound.ctx.state !== "running") return;
+      for (const mute of muted) {
+        const fromS = (performance.now() - mute.t0) / 1000 + 0.05;
+        if (fromS < mute.voice.durationS - 0.5) playVoice(sound, mute.voice, mute.pan, fromS);
+      }
+      muted.clear();
+    }
+
     async function sing(bird: FeederBird) {
       const sci = bird.species_sci;
       due.set(sci, Infinity);
@@ -607,35 +651,18 @@ export function FeederScene({
       if (!isDemo && bird.clip && own) findBest(bird.clip, own);
       let song: Song;
       const sound = soundRef.current;
+      const pan = perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch);
       if (sound && sound.ctx.state === "running") {
-        const buffer = sound.ctx.createBuffer(1, voice.samples.length, voice.sampleRate);
-        buffer.getChannelData(0).set(voice.samples);
-        const source = sound.ctx.createBufferSource();
-        source.buffer = buffer;
-        const gain = sound.ctx.createGain();
-        const t0 = sound.ctx.currentTime + 0.05;
-        // Up for the notes, down between them, faded at both ends.
-        gain.gain.setValueAtTime(0, sound.ctx.currentTime);
-        gain.gain.setValueCurveAtTime(
-          voice.curve.map((v) => v * voice.gain),
-          t0,
-          voice.durationS,
-        );
-        // Each bird is heard from where it sits.
-        const pan = sound.ctx.createStereoPanner();
-        pan.pan.value = perchPan(
-          perchLayout(view.clientWidth / Math.max(1, view.clientHeight)),
-          bird.perch,
-        );
-        source.connect(gain).connect(pan).connect(sound.master);
-        source.start(t0);
-        playing.add(source);
-        source.onended = () => playing.delete(source);
+        const t0 = playVoice(sound, voice, pan, 0);
         // The audio's own clock: the beak cannot drift from the sound.
         song = { track: voice.track, durationS: voice.durationS, clock: () => sound.ctx.currentTime - t0 };
       } else {
         // Sound off: the bird still sings, silently, on the page's clock.
+        // If the sound comes on before it has finished, the rest is heard.
         const t0 = performance.now();
+        const mute = { voice, pan, t0 };
+        muted.add(mute);
+        setTimeout(() => muted.delete(mute), voice.durationS * 1000);
         song = { track: voice.track, durationS: voice.durationS, clock: () => (performance.now() - t0) / 1000 };
       }
       if (!stage.sing(sci, song)) due.set(sci, Date.now() + 1500);
@@ -873,7 +900,12 @@ export function FeederScene({
     }
     const on = !listening;
     sound.master.gain.setValueAtTime(on ? 1 : 0, sound.ctx.currentTime);
-    if (on && sound.ctx.state === "suspended") void sound.ctx.resume();
+    if (on) {
+      // A bird already singing is heard from here on, not from its next song.
+      const join = () => controlsRef.current?.joinSongs();
+      if (sound.ctx.state === "suspended") void sound.ctx.resume().then(join);
+      else join();
+    }
     setListening(on);
   }
 
