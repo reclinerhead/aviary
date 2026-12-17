@@ -242,12 +242,15 @@ body {
 .panel:nth-child(5) { animation-delay: 0.33s; }
 .panel:nth-child(6) { animation-delay: 0.4s; }
 
-/* The LIVE lamp (Earl's presence in the masthead). */
+/* The LIVE lamp (Earl's presence in the masthead). The glow is a fixed
+   shadow and the pulse is opacity alone (#740): a shadow that changed size
+   had to be painted again on every frame for as long as Earl was on the
+   air, and that kept the whole page's animations on the main thread. */
 @keyframes lamp-pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 6px 1px currentColor; }
-  50% { opacity: 0.45; box-shadow: 0 0 2px 0 currentColor; }
+  50% { opacity: 0.45; }
 }
 .lamp {
+  box-shadow: 0 0 5px 1px currentColor;
   animation: lamp-pulse 1.6s ease-in-out infinite;
 }
 
@@ -351,107 +354,87 @@ html[data-season="winter"] .winter-scene-small {
 }
 
 /* The lights blink in three staggered groups, slowly: on for most of the
-   cycle, a soft dip, back. The glow is the light's own color. */
+   cycle, a soft dip, back. Each light is a dot and a wider, fainter dot
+   behind it for the glow, and the star the same (#740): opacity is the only
+   thing that changes. The glow was a drop-shadow filter and the star also
+   changed size, and between them the browser recalculated style and layout
+   on every frame, with the masthead scrolled out of sight or not. */
 @keyframes winter-blink {
   0%, 38%, 100% { opacity: 1; }
   52%, 70% { opacity: 0.18; }
 }
-.winter-lights > circle {
-  filter: drop-shadow(0 0 1.6px currentColor);
+.winter-lights > g {
   animation: winter-blink 4.2s ease-in-out infinite;
 }
-.winter-lights > circle:nth-child(3n + 2) {
+.winter-lights > g:nth-child(3n + 2) {
   animation-duration: 5.1s;
   animation-delay: -1.4s;
 }
-.winter-lights > circle:nth-child(3n) {
+.winter-lights > g:nth-child(3n) {
   animation-duration: 3.6s;
   animation-delay: -2.8s;
 }
 @keyframes winter-star {
-  50% { opacity: 0.7; transform: scale(0.86); }
+  50% { opacity: 0.62; }
 }
 .winter-star {
-  filter: drop-shadow(0 0 2.5px var(--candle));
-  transform-box: fill-box;
-  transform-origin: center;
   animation: winter-star 6s ease-in-out infinite;
 }
 
-/* Snow: each layer is a sheet of flakes one tile taller than the viewport,
-   sliding down by exactly one tile and starting over, so the loop has no
-   seam. The tiles are three different sizes so the layers never line up,
-   and the wrapper sways the whole sheet a little. The flakes are --ink at
-   low alpha, soft-edged so one crossing a label reads as snow and not as
-   punctuation. Their positions are fixed numbers, not random at render:
-   the server and the browser must draw the same sky. */
+/* Snow (#740): every flake is its own few pixels, --ink at low alpha and
+   soft-edged so one crossing a label reads as snow and not as punctuation.
+   It falls from just above the screen to just below it, drifting a little
+   to one side, and starts over: one transform animation, which the browser
+   runs without the page's main thread. Where each one falls, how fast, how
+   far it drifts and how far along it starts are fixed numbers from
+   components/Winter.tsx: the server and the browser must draw the same sky.
+   Nothing here is larger than a flake. The sheets this replaced were each
+   larger than the screen, and a phone blended three of them over the page
+   on every frame of a scroll. A narrow screen has less sky, so it draws
+   fewer flakes: the list is dealt so any leading run is the same mix. */
 @keyframes snow-fall {
-  to { transform: translateY(var(--snow-fall)); }
+  from { transform: translate3d(0, -12px, 0); }
+  to { transform: translate3d(var(--snow-drift), calc(100vh + 12px), 0); }
 }
-@keyframes snow-sway {
-  from { transform: translateX(-14px); }
-  to { transform: translateX(14px); }
-}
-.snow-sway {
+.snow-flake {
   position: absolute;
-  inset: 0;
-  animation: snow-sway ease-in-out infinite alternate;
-}
-.snow-fall {
-  position: absolute;
-  right: -40px;
-  bottom: 0;
-  left: -40px;
-  will-change: transform;
+  top: 0;
+  border-radius: 50%;
   animation: snow-fall linear infinite;
 }
 .snow-far {
-  animation-duration: 11s;
-}
-.snow-far > .snow-fall {
-  top: -431px;
-  --snow-fall: 431px;
-  animation-duration: 58s;
-  background-size: 431px 431px;
-  background-image:
-    radial-gradient(circle at 4px 58px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 266px 365px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 276px 97px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 271px 263px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 60px 430px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 341px 123px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 402px 151px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 211px 380px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px),
-    radial-gradient(circle at 68px 185px, rgb(236 228 207 / 0.34) 0.32px, transparent 2.0px);
+  width: 4px;
+  height: 4px;
+  background: radial-gradient(circle closest-side, rgb(236 228 207 / 0.34) 16%, transparent);
 }
 .snow-mid {
-  animation-duration: 8s;
-}
-.snow-mid > .snow-fall {
-  top: -523px;
-  --snow-fall: 523px;
-  animation-duration: 44s;
-  background-size: 523px 523px;
-  background-image:
-    radial-gradient(circle at 358px 461px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px),
-    radial-gradient(circle at 220px 155px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px),
-    radial-gradient(circle at 260px 410px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px),
-    radial-gradient(circle at 290px 255px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px),
-    radial-gradient(circle at 344px 27px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px),
-    radial-gradient(circle at 313px 501px, rgb(236 228 207 / 0.42) 0.54px, transparent 2.5px);
+  width: 5px;
+  height: 5px;
+  background: radial-gradient(circle closest-side, rgb(236 228 207 / 0.42) 22%, transparent);
 }
 .snow-near {
-  animation-duration: 6.5s;
+  width: 6.4px;
+  height: 6.4px;
+  background: radial-gradient(circle closest-side, rgb(236 228 207 / 0.42) 27%, transparent);
 }
-.snow-near > .snow-fall {
-  top: -617px;
-  --snow-fall: 617px;
-  animation-duration: 33s;
-  background-size: 617px 617px;
-  background-image:
-    radial-gradient(circle at 88px 427px, rgb(236 228 207 / 0.42) 0.85px, transparent 3.2px),
-    radial-gradient(circle at 312px 89px, rgb(236 228 207 / 0.42) 0.85px, transparent 3.2px),
-    radial-gradient(circle at 432px 54px, rgb(236 228 207 / 0.42) 0.85px, transparent 3.2px);
+@media (width < 64rem) {
+  .snow-flake:nth-child(n + 61) {
+    display: none;
+  }
+}
+@media (width < 48rem) {
+  .snow-flake:nth-child(n + 31) {
+    display: none;
+  }
+}
+
+/* The phone tab bar (#738; AviaryMasthead) is pinned over the foot of the
+   screen below sm, so a page that has one ends that much later: the last
+   row scrolls clear of the bar. */
+@media (width < 40rem) {
+  body:has(.phone-tabs) {
+    padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* Motion-sensitive viewers get the arrival without the sustained glow, and
@@ -471,11 +454,13 @@ html[data-season="winter"] .winter-scene-small {
     }
   }
   /* Winter holds still: the snow hangs where it is and the lights stay on. */
-  .snow-sway,
-  .snow-fall,
-  .winter-lights > circle,
+  .snow-flake,
+  .winter-lights > g,
   .winter-star {
     animation: none;
+  }
+  .snow-flake {
+    top: var(--snow-rest);
   }
 }
 
