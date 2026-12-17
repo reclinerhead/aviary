@@ -1012,6 +1012,14 @@ export class FeederStage {
 
   // --- The camera -----------------------------------------------------------
 
+  /** How much of the screen's width a bird's card covers when it stands at
+   * the right: components/FeederCard.tsx is min(26rem, 42vw) wide, 12 px
+   * from the edge, and the bird wants a little air before it. */
+  private cardShare(): number {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return (Math.min(26 * rem, this.width * 0.42) + 28) / this.width;
+  }
+
   private aim(dt: number): void {
     const occupied = [...this.actors.values()]
       .filter((a) => a.phase !== "leaving" && a.t >= -0.8)
@@ -1019,7 +1027,7 @@ export class FeederStage {
     const held = this.focus ? this.actors.get(this.focus) : undefined;
     const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
     const want = close
-      ? focusFrame(this.layout, held.bird.perch, this.aspect)
+      ? focusFrame(this.layout, held.bird.perch, this.aspect, held.size, this.cardShare())
       : sceneFrame(this.layout, occupied, this.aspect);
     // Pull back to watch a bird come in or go, as far as the whole feeder
     // and a little more; past that it simply crosses the edge of the frame.
