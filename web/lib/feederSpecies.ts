@@ -86,5 +86,25 @@ export function speciesLook(species_sci: string): SpeciesLook {
   return LOOKS.get(species_sci) ?? PLAIN_LOOK;
 }
 
+const WING_EDGE_PALE = "#f4f0e6";
+const WING_EDGE_SHADE = "#9aa0a8";
+
+/** The edging on a wing's feathers (the model's `wingedge`), worked out
+ * from the wing's own colour so the looks table need not name it: the wing
+ * colour brought most of the way to a warm white. A very dark wing (a
+ * crow's, a grackle's) has no pale edges to speak of, so it is only lifted
+ * a little, enough for the feathers to read; a white wing (an egret's, a
+ * swan's) cannot go paler, so its edges are a soft grey shadow instead.
+ * Takes and returns "#rrggbb". */
+export function wingEdgeColor(wing: string): string {
+  if (!HEX.test(wing)) return WING_EDGE_PALE;
+  const from = [1, 3, 5].map((i) => parseInt(wing.slice(i, i + 2), 16));
+  const luma = (0.2126 * from[0] + 0.7152 * from[1] + 0.0722 * from[2]) / 255;
+  const target = luma > 0.8 ? WING_EDGE_SHADE : WING_EDGE_PALE;
+  const mix = luma > 0.8 ? 0.5 : luma < 0.12 ? 0.22 : 0.62;
+  const to = [1, 3, 5].map((i) => parseInt(target.slice(i, i + 2), 16));
+  return "#" + from.map((c, i) => Math.round(c + (to[i] - c) * mix).toString(16).padStart(2, "0")).join("");
+}
+
 /** Every species with its own look, for the demo's cast. */
 export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.species_sci);

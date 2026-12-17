@@ -25,7 +25,7 @@ import {
   type PerchLayout,
 } from "@/lib/feeder";
 import type { Sky } from "@/lib/feederSky";
-import { REGIONS, speciesLook, type Region } from "@/lib/feederSpecies";
+import { REGIONS, speciesLook, wingEdgeColor, type Region } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
 
@@ -59,11 +59,13 @@ const SHELF_DEPTH = 0.62;
 const SHELF_Z = 0.14;
 const SEEDS_PER_PERCH = 16;
 const SEED_COLORS = ["#2b2622", "#d9c08a", "#efe6d2"];
-// The folded wing: swept back along the body, rolled against its side, and
-// shortened, since rigid plates cannot tuck the way feathers do.
-const FOLD_YAW = 1.38;
-const FOLD_ROLL = -1.28;
-const FOLD_SCALE = 0.72;
+// The folded wing: swept back along the body and a little in toward the
+// tail, stood on edge against the flank, and shortened and narrowed, since
+// rigid plates cannot tuck the way feathers do.
+const FOLD_YAW = 1.76;
+const FOLD_ROLL = -1.9;
+const FOLD_SCALE = 0.62;
+const FOLD_CHORD = 0.62;
 
 type Parts = {
   body: THREE.Object3D;
@@ -677,6 +679,7 @@ export class FeederStage {
     p.legL.rotation.x = legSwing;
     p.legR.rotation.x = legSwing;
     const scale = lerp(1, FOLD_SCALE, k);
+    const chord = lerp(1, FOLD_CHORD, k);
     for (const [w1, w2, sign] of [
       [p.wingL1, p.wingL2, 1],
       [p.wingR1, p.wingR2, -1],
@@ -686,7 +689,7 @@ export class FeederStage {
       w1.rotation.z = sign * lerp(beat * flapAmp + 0.12, 0.22 + beat * 0.04, glide) * open;
       w2.rotation.z = sign * lerp(lag * flapAmp * 0.75, 0.1, glide) * open;
       w2.rotation.y = sign * 0.12 * k;
-      w1.scale.set(scale, 1, 1);
+      w1.scale.set(scale, 1, chord);
     }
   }
 
@@ -873,7 +876,9 @@ export function dressBird(
     const name = from.name;
     let m = made.get(name);
     if (!m) {
-      const color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : undefined;
+      let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : undefined;
+      // The feathers' pale edges follow the species' wing colour.
+      if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
       const lambert = new THREE.MeshLambertMaterial({
         color: color ? new THREE.Color(color) : from.color.clone(),
         flatShading: true,
@@ -922,7 +927,7 @@ export function poseAtRest(model: THREE.Object3D, crest: boolean): void {
     if (!w1 || !w2) continue;
     w1.rotation.order = "YXZ";
     w1.rotation.set(FOLD_ROLL, sign * FOLD_YAW, 0);
-    w1.scale.set(FOLD_SCALE, 1, 1);
+    w1.scale.set(FOLD_SCALE, 1, FOLD_CHORD);
     w2.rotation.set(0, sign * 0.12, 0);
   }
 }

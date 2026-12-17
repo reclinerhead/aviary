@@ -46,8 +46,11 @@ def test_the_regions_are_the_models_and_the_scenes():
               encoding="utf-8") as f:
         block = re.search(r"^MATERIALS = \{(.*?)^\}", f.read(), re.S | re.M)
     materials = re.findall(r'^\s+"(\w+)":', block.group(1), re.M)
-    # The glint is the eye's highlight, a fixed white: not a species' choice.
-    assert [m for m in materials if m != "glint"] == list(fl.REGION_NAMES)
+    # Two materials are not a species' choice: the glint is the eye's
+    # highlight, a fixed white, and the wing feathers' pale edging is
+    # worked out by the scene from the wing colour.
+    assert [m for m in materials if m not in ("glint", "wingedge")] == list(
+        fl.REGION_NAMES)
     with open(os.path.join(HERE, "web", "lib", "feederSpecies.ts"),
               encoding="utf-8") as f:
         block = re.search(r"export const REGIONS = \[(.*?)\] as const",
