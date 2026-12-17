@@ -33,6 +33,10 @@ import {
   ARRIVAL_FADE_MS,
   ARRIVAL_SHOW_MS,
   FILL_LEVEL,
+  chatNext,
+  chatOpens,
+  chatPauseMs,
+  chatReplies,
   fillerGapMs,
   fillerPick,
   MAX_SINGERS,
@@ -104,6 +108,9 @@ export type FeederSceneProps = {
   wx: WeatherSample | null;
   /** Show this temperature instead of the real one (?temp=), degrees F. */
   temp: number | null;
+  /** Every song by two or three settled birds starts a conversation
+   * (?chat=1, #788), and the demo brings just two birds, then a third. */
+  chatDemo?: boolean;
   debug: boolean;
 };
 
@@ -295,6 +302,7 @@ export function FeederScene({
   hour,
   wx,
   temp,
+  chatDemo = false,
   debug,
 }: FeederSceneProps) {
   /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
@@ -840,44 +848,192 @@ export function FeederScene({
       return true;
     }
 
+    /** A recording a present bird can sing of its own accord: one of its
+     * species' saved best clips, taken in turn, the faulted ones left out.
+     * In the demo, a bird with none sings its made-up song. Null: nothing
+     * fit to play, and the species is not asked again. */
+    async function savedSong(sci: string): Promise<{ voice: Voice; rel: string } | null> {
+      const rels = showcase.get(sci) ?? [];
+      const saved = await savedVoices(rels);
+      const order = bestOrder(saved.map((v) => (v ? v.fault : "missing")));
+      const turn = fillTurn.get(sci) ?? 0;
+      const voice = order.length ? saved[order[turn % order.length]] : null;
+      if (voice) {
+        fillTurn.set(sci, turn + 1);
+        return { voice, rel: rels[order[turn % order.length]] };
+      }
+      const bird = onStage().find((b) => b.species_sci === sci);
+      if (isDemo && bird) {
+        const own = await voiceOf(bird);
+        return own ? { voice: own, rel: "demo" } : null;
+      }
+      showcase.set(sci, []);
+      return null;
+    }
+
+    /** Whether a bird has anything of its own accord to sing. */
+    const canSingSaved = (sci: string) => isDemo || (showcase.get(sci)?.length ?? 0) > 0;
+
+    /** Sing a saved recording as a filler: softer than a real song, and cut
+     * short by one. False if the bird could not sing it. */
+    function singSaved(sci: string, voice: Voice): boolean {
+      const sound = soundRef.current;
+      const bird = onStage().find((b) => b.species_sci === sci);
+      if (!sound || sound.ctx.state !== "running" || !bird) return false;
+      const pan = perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch);
+      const t0 = playVoice(sound, voice, pan, 0, FILL_LEVEL);
+      const source = lastSource;
+      const gain = lastGain;
+      const song = { track: voice.track, durationS: voice.durationS, clock: () => sound.ctx.currentTime - t0 };
+      if (!source || !gain) return false;
+      if (!stage.sing(sci, song)) {
+        source.stop();
+        return false;
+      }
+      filler = { sci, source, gain };
+      source.addEventListener("ended", () => {
+        if (filler?.source === source) filler = null;
+      });
+      return true;
+    }
+
     async function fill() {
       const sound = soundRef.current;
       if (!sound || sound.ctx.state !== "running") return;
       const able = onStage()
         .map((b) => b.species_sci)
-        .filter((sci) => stage.phaseOf(sci) === "perched" && (showcase.get(sci)?.length ?? 0) > 0);
+        .filter((sci) => stage.phaseOf(sci) === "perched" && canSingSaved(sci));
       const sci = fillerPick(able, fillLast, Math.random());
       if (sci === null) return;
       filling = true;
       try {
-        const rels = showcase.get(sci) ?? [];
-        const saved = await savedVoices(rels);
-        const order = bestOrder(saved.map((v) => (v ? v.fault : "missing")));
-        const turn = fillTurn.get(sci) ?? 0;
-        const voice = order.length ? saved[order[turn % order.length]] : null;
-        const bird = onStage().find((b) => b.species_sci === sci);
-        // A species with nothing fit to play is not asked again.
-        if (!voice) showcase.set(sci, []);
-        if (dead || !voice || !bird || !fillRoom() || sound.ctx.state !== "running") return;
-        const pan = perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch);
-        const t0 = playVoice(sound, voice, pan, 0, FILL_LEVEL);
-        const source = lastSource;
-        const gain = lastGain;
-        const song = { track: voice.track, durationS: voice.durationS, clock: () => sound.ctx.currentTime - t0 };
-        if (!source || !gain) return;
-        if (!stage.sing(sci, song)) {
-          source.stop();
-          return;
-        }
-        filler = { sci, source, gain };
-        source.addEventListener("ended", () => {
-          if (filler?.source === source) filler = null;
-        });
-        fillTurn.set(sci, turn + 1);
+        const got = await savedSong(sci);
+        if (dead || !got || !fillRoom() || chat) return;
+        if (!singSaved(sci, got.voice)) return;
         fillLast = sci;
-        if (debug) console.info("[feeder] fill", sci, rels[order[turn % order.length]]);
+        if (debug) console.info("[feeder] fill", sci, got.rel);
+        openChat(sci);
       } finally {
         filling = false;
+      }
+    }
+
+    /** A conversation (#788): with two or three birds settled on the
+     * feeder, a song now and then has the others turn to face the singer,
+     * and they answer one another with saved recordings, back and forth
+     * two or three times, then go back to their seed. A real song, the
+     * card's button, or a bird coming or going ends it. Sound on only. */
+    type Chat = {
+      cast: string[];
+      /** Who has sung, oldest first; the last is singing or just has. */
+      sang: string[];
+      left: number;
+      /** When the next answer may start, ms; Infinity until the song ends. */
+      next: number;
+      busy: boolean;
+    };
+    let chat: Chat | null = null;
+    let chatEnded = -Infinity;
+
+    /** Everyone but the singer turns to it, one after another. */
+    function turnTo(singer: string) {
+      const c = chat;
+      if (!c) return;
+      c.cast
+        .filter((sci) => sci !== singer)
+        .forEach((sci, i) => {
+          setTimeout(() => {
+            if (chat === c && c.sang[c.sang.length - 1] === singer) stage.attend(sci, singer);
+          }, 250 + i * 300 + Math.random() * 250);
+        });
+    }
+
+    /** A song has just begun: perhaps it opens a conversation. */
+    function openChat(singer: string) {
+      const sound = soundRef.current;
+      if (chat || !sound || sound.ctx.state !== "running") return;
+      const here = onStage().map((b) => b.species_sci);
+      const settled = here.filter((sci) => {
+        const phase = stage.phaseOf(sci);
+        return phase === "perched" || phase === "singing";
+      });
+      if (!chatOpens(here.length, settled.length, Date.now() - chatEnded, Math.random(), chatDemo)) return;
+      // Someone has to be able to answer.
+      if (!here.some((sci) => sci !== singer && canSingSaved(sci))) return;
+      chat = { cast: here, sang: [singer], left: chatReplies(Math.random()), next: Infinity, busy: false };
+      if (debug) console.info("[feeder] chat open", singer, `${chat.left} answers`, here.join(", "));
+      turnTo(singer);
+    }
+
+    function endChat(why: string) {
+      const c = chat;
+      if (!c) return;
+      chat = null;
+      chatEnded = Date.now();
+      for (const sci of c.cast) stage.attend(sci, null);
+      // Back to the seed for a while before anyone sings again unasked.
+      silentSince = Date.now();
+      for (const sci of c.cast) {
+        const at = due.get(sci);
+        if (at !== undefined && at !== Infinity && !unsung.has(sci)) {
+          due.set(sci, Math.max(at, Date.now() + 5000 + Math.random() * 6000));
+        }
+      }
+      if (debug) console.info("[feeder] chat end", why);
+    }
+
+    /** Each tick: the conversation goes on, or ends. */
+    function chatTick() {
+      const c = chat;
+      if (!c || c.busy) return;
+      const sound = soundRef.current;
+      if (!sound || sound.ctx.state !== "running") return endChat("sound off");
+      const here = onStage();
+      const settled = (sci: string) => {
+        const phase = stage.phaseOf(sci);
+        return phase === "perched" || phase === "singing";
+      };
+      if (here.length !== c.cast.length || !c.cast.every((sci) => here.some((b) => b.species_sci === sci) && settled(sci))) {
+        return endChat("someone came or went");
+      }
+      if (stage.singers > 0 || playing.size > 0) return;
+      if (c.next === Infinity) {
+        c.next = Date.now() + chatPauseMs(Math.random());
+        return;
+      }
+      if (Date.now() < c.next) return;
+      if (c.left <= 0) return endChat("done");
+      void answer(c);
+    }
+
+    async function answer(c: Chat) {
+      const last = c.sang[c.sang.length - 1];
+      const who = chatNext(
+        c.cast.filter((sci) => canSingSaved(sci)),
+        c.sang,
+      );
+      if (!who) return endChat("nobody to answer");
+      c.busy = true;
+      try {
+        const got = await savedSong(who);
+        if (chat !== c) return;
+        if (!got) {
+          // It has nothing to say: it only listens from now on.
+          c.next = Date.now();
+          return;
+        }
+        if (stage.singers > 0 || playing.size > 0) return;
+        // The answer is sung to the bird it answers.
+        stage.attend(who, last);
+        if (!singSaved(who, got.voice)) return endChat("could not answer");
+        c.sang.push(who);
+        c.left -= 1;
+        c.next = Infinity;
+        silentSince = Date.now();
+        if (debug) console.info("[feeder] chat answer", who, "to", last, got.rel);
+        turnTo(who);
+      } finally {
+        c.busy = false;
       }
     }
 
@@ -922,6 +1078,7 @@ export function FeederScene({
       if (debug) console.info("[feeder] best", rels[order[press % order.length]], `${(press % order.length) + 1} of ${order.length}`);
       // One recording at a time from the card.
       cutFiller();
+      endChat("the card's button");
       try {
         cardSource?.stop();
       } catch {
@@ -968,7 +1125,10 @@ export function FeederScene({
         return;
       }
       // A song not yet heard takes the air from a filler, its own included.
-      if (unsung.has(sci)) cutFiller();
+      if (unsung.has(sci)) {
+        cutFiller();
+        endChat("a real song");
+      }
       if (stage.phaseOf(sci) !== "perched" || stage.singers >= MAX_SINGERS) {
         due.set(sci, Date.now() + 1500);
         return;
@@ -990,9 +1150,13 @@ export function FeederScene({
         setTimeout(() => muted.delete(mute), voice.durationS * 1000);
         song = { track: voice.track, durationS: voice.durationS, clock: () => (performance.now() - t0) / 1000 };
       }
-      if (!stage.sing(sci, song)) due.set(sci, Date.now() + 1500);
+      if (!stage.sing(sci, song)) {
+        due.set(sci, Date.now() + 1500);
+        return;
+      }
       // Sung, unless a newer visit came in while the clip was being fetched.
-      else if (onStage().find((b) => b.species_sci === sci)?.clip === bird.clip) unsung.delete(sci);
+      if (onStage().find((b) => b.species_sci === sci)?.clip === bird.clip) unsung.delete(sci);
+      openChat(sci);
     }
 
     // The light follows the viewer's clock: golden mornings, blue dusk.
@@ -1062,7 +1226,11 @@ export function FeederScene({
         replay(offered[0]);
       }
       // A bird heard again while it sings a filler drops it for the new song.
-      if (filler && unsung.has(filler.sci) && (due.get(filler.sci) ?? Infinity) <= Date.now()) cutFiller();
+      if (filler && unsung.has(filler.sci) && (due.get(filler.sci) ?? Infinity) <= Date.now()) {
+        cutFiller();
+        endChat("a real song");
+      }
+      chatTick();
       // Two voices may overlap, the second starting a beat after the first.
       const singing = stage.singers;
       if (singing > 0 || playing.size > 0) silentSince = Date.now();
@@ -1073,12 +1241,14 @@ export function FeederScene({
         const at = due.get(b.species_sci);
         if (at === undefined || at > Date.now()) continue;
         if (stage.phaseOf(b.species_sci) !== "perched") continue;
+        // In a conversation only a newly heard song breaks in.
+        if (chat && !unsung.has(b.species_sci)) continue;
         if (!next || at < (due.get(next.species_sci) ?? 0)) next = b;
       }
       if (next) {
         lastSongAt = Date.now();
         void sing(next);
-      } else if (!filling && Date.now() - silentSince > fillGapMs && fillRoom()) {
+      } else if (!filling && !chat && Date.now() - silentSince > fillGapMs && fillRoom()) {
         // Too quiet for too long: one of the birds fills in (#775).
         silentSince = Date.now();
         fillGapMs = fillerGapMs(Math.random());
@@ -1140,7 +1310,13 @@ export function FeederScene({
       const arrive = () => {
         if (dead) return;
         hear(demoEvent(i++, Math.floor(Date.now() / 1000), cast), Date.now());
-        if (demo === "busy") demoTimers.push(setTimeout(arrive, i < 3 ? 6000 : 9000 + Math.random() * 7000));
+        if (demo !== "busy") return;
+        // The conversation demo: two birds, and a third a while later.
+        if (chatDemo) {
+          if (i < 3) demoTimers.push(setTimeout(arrive, i < 2 ? 6000 : 90000));
+          return;
+        }
+        demoTimers.push(setTimeout(arrive, i < 3 ? 6000 : 9000 + Math.random() * 7000));
       };
       // The quiet demo has one late arrival, to show the live alert.
       demoTimers.push(setTimeout(arrive, demo === "busy" ? 800 : 45000));
@@ -1246,7 +1422,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, chatDemo, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
