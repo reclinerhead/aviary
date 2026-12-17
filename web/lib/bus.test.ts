@@ -6,6 +6,7 @@ import {
   parseAudioEvent,
   parseAudioSources,
   sourceListenLabel,
+  sourcesListening,
   voiceColor,
   type BirdEvent,
 } from "./bus";
@@ -210,5 +211,28 @@ describe("audioEventKey", () => {
   });
   it("is stable across hydration and the live topic (same content, same key)", () => {
     expect(audioEventKey(base)).toBe(audioEventKey({ ...base }));
+  });
+});
+
+describe("sourcesListening", () => {
+  const src = (name: string, state: string) => ({
+    name,
+    state,
+    last_window_ts: null,
+  });
+  it("counts online sources against the whole roster", () => {
+    expect(
+      sourcesListening([
+        src("house-front", "online"),
+        src("house-rear", "silent"),
+        src("garage-rear", "offline"),
+        src("porch", "starting"),
+      ]),
+    ).toEqual({ listening: 1, total: 4 });
+  });
+  it("is all of them when every source is online", () => {
+    expect(
+      sourcesListening([src("a", "online"), src("b", "online")]),
+    ).toEqual({ listening: 2, total: 2 });
   });
 });

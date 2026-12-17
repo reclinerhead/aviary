@@ -44,6 +44,7 @@ import {
   parseAudioEvent,
   parseAudioSources,
   sourceListenLabel,
+  sourcesListening,
 } from "@/lib/bus";
 import {
   ARRIVALS_24H_S,
@@ -1121,7 +1122,7 @@ function EarlLamp({
   // source read "capturing" for as long as it stayed online (#679).
   const sourceLine =
     busUp && now !== null && sources && sources.length > 0 ? (
-      <div className="max-w-[min(100vw-2rem,28rem)] text-right stamp text-[10px] leading-snug">
+      <div className="hidden max-w-[min(100vw-2rem,28rem)] text-right stamp text-[10px] leading-snug sm:block">
         {sources.map((s, i) => {
           const label = sourceListenLabel(s, now);
           return (
@@ -1135,10 +1136,24 @@ function EarlLamp({
       </div>
     ) : null;
 
+  // Below sm the per-source line is three wrapped lines of small type
+  // above the fold (#738), so a phone gets the lamp alone -- and one plain
+  // sentence in its place only while a microphone is not feeding, which is
+  // the one thing the line was there to show. A CSS breakpoint, not a
+  // matchMedia read: both forms are in the markup and the first paint picks.
+  const heard = sourceLine && sources ? sourcesListening(sources) : null;
+  const phoneLine =
+    heard && heard.listening < heard.total ? (
+      <div className="text-right text-xs text-turkey sm:hidden">
+        {heard.listening} of {heard.total} microphones listening
+      </div>
+    ) : null;
+
   return (
-    <div className="flex flex-col items-end gap-0.5">
+    <div className="ml-auto flex flex-col items-end gap-0.5">
       {lamp}
       {sourceLine}
+      {phoneLine}
     </div>
   );
 }
@@ -1154,12 +1169,63 @@ function EarlLamp({
  * the one tab that leaves the masthead behind: its page is the full-screen
  * scene, with its own way back. */
 const MASTHEAD_TABS = [
-  { key: "aviary", label: "dashboard", href: "/aviary" },
-  { key: "feeder", label: "feeder", href: "/aviary/feeder" },
-  { key: "record", label: "all detections", href: "/aviary/events" },
-  { key: "mask", label: "species mask", href: "/aviary/mask" },
-  { key: "weather", label: "weather", href: "/aviary/weather" },
+  { key: "aviary", label: "dashboard", short: "Dashboard", href: "/aviary" },
+  { key: "feeder", label: "feeder", short: "Feeder", href: "/aviary/feeder" },
+  { key: "record", label: "all detections", short: "Detections", href: "/aviary/events" },
+  { key: "mask", label: "species mask", short: "Species", href: "/aviary/mask" },
+  { key: "weather", label: "weather", short: "Weather", href: "/aviary/weather" },
 ] as const;
+
+/** The phone tab bar's pictures (#738), one per tab key: 24px line drawings
+ * in the home link's stroke, so the bar reads as the same hand. */
+function TabIcon({ tab }: { tab: (typeof MASTHEAD_TABS)[number]["key"] }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-6 w-6"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {tab === "aviary" ? (
+        <>
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
+          <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
+          <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
+        </>
+      ) : tab === "feeder" ? (
+        <>
+          <path d="M12 2.5v2" />
+          <path d="M5 9.5 12 4.5l7 5" />
+          <path d="M7.5 9.5v7h9v-7" />
+          <path d="M4.5 16.5h15" />
+          <path d="M12 16.5v5" />
+        </>
+      ) : tab === "record" ? (
+        <>
+          <path d="M8.5 6h11.5M8.5 12h11.5M8.5 18h11.5" />
+          <path d="M4 6h.5M4 12h.5M4 18h.5" />
+        </>
+      ) : tab === "mask" ? (
+        <>
+          <path d="M4 20h16" />
+          <path d="M11.5 20v-2.2" />
+          <path d="M11.5 17.8c-2.8-.4-4.4-2.5-4.4-5.2 0-3 2.2-5.1 4.9-5.1 1.9 0 3.3.9 4.1 2.3l2.9 1-2.4 1.5c-.2 3.3-2 5.2-5.1 5.5Z" />
+        </>
+      ) : (
+        <>
+          <circle cx="8" cy="8" r="3" />
+          <path d="M8 2.2v1M2.2 8h1M3.9 3.9l.7.7M12.1 3.9l-.7.7" />
+          <path d="M8.5 19.5h9a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.5 1.3 3 3 0 0 0 .1 5.7Z" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 /**
  * Announcement strip under the tab bar (epic #447 Phase 1). Null notice →
@@ -1360,16 +1426,30 @@ function AviaryNoticeStrip({
   );
   // The quiz is the one kind whose body holds controls (#719, the amended
   // strip contract): the question as the headline and four answer tiles
-  // under it (#721), each a real button at least 44px each way. Two by two
+  // under it (#721), each a real button at least 48px each way. Two by two
   // up to lg, where the tiles span the card's full width on a phone (under
-  // the question mark too, so two columns have room for a whole name), and
-  // four across from lg. A tile is its bird's portrait and its name: the
+  // the question mark and the ✕ too, #738, so two columns have room for a
+  // whole name), and four across from lg. A tile is its bird's portrait and its name: the
   // portrait above the name on a phone, beside it from sm. The reveal takes
   // the tiles' own grid cell, with the tiles kept in it unseen, so the
   // card's box is the same before and after the answer and nothing under
   // the strip moves.
+  // The way out of a card, 48px each way (#738). On the quiz it is a cell
+  // of the heading row, not a column of the card: as a column it kept its
+  // width all the way down, and the answer tiles stopped short of the
+  // card's right edge by exactly that much.
+  const dismissButton = (
+    <button
+      type="button"
+      onClick={dismiss}
+      className={`stamp inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center ${isQuiz ? "self-start" : "self-center"} rounded-sm border ${ink.button} text-xs text-inkdim transition-colors hover:text-ink`}
+      aria-label="Dismiss notice"
+    >
+      ✕
+    </button>
+  );
   const quizBody = isQuiz ? (
-    <div className="grid min-w-0 flex-1 grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-3">
+    <div className="grid min-w-0 flex-1 grid-cols-[3rem_minmax(0,1fr)_auto] items-start gap-x-3">
       {portraitSci ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -1399,7 +1479,8 @@ function AviaryNoticeStrip({
           {notice.title}
         </span>
       </div>
-      <div className="col-span-2 mt-2.5 grid min-w-0 sm:col-span-1 sm:col-start-2">
+      {dismissButton}
+      <div className="col-span-3 mt-2.5 grid min-w-0 sm:col-span-2 sm:col-start-2">
         <div
           className={`col-start-1 row-start-1 grid auto-rows-fr grid-cols-2 gap-2 lg:grid-cols-4 ${revealed ? "invisible" : ""}`}
         >
@@ -1409,7 +1490,7 @@ function AviaryNoticeStrip({
               type="button"
               disabled={quizBusy || revealed !== null}
               onClick={() => answer(o.species_sci)}
-              className={`flex min-h-11 min-w-0 rounded-sm border ${ink.button} bg-panel2/60 text-left text-ink transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-quiz disabled:opacity-60 ${notice.option_portraits ? "flex-col items-start gap-1.5 p-2 sm:flex-row sm:items-center sm:gap-2.5" : "items-center px-3 py-2"}`}
+              className={`flex min-h-12 min-w-0 rounded-sm border ${ink.button} bg-panel2/60 text-left text-ink transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-quiz disabled:opacity-60 ${notice.option_portraits ? "flex-col items-start gap-1.5 p-2 sm:flex-row sm:items-center sm:gap-2.5" : "items-center px-3 py-2"}`}
             >
               {notice.option_portraits ? (
                 // The box is reserved in the first paint; the photo arrives
@@ -1557,14 +1638,7 @@ function AviaryNoticeStrip({
             <PlaySlot clip={notice.clip} player={player} />
           </span>
         ) : null}
-        <button
-          type="button"
-          onClick={dismiss}
-          className={`stamp shrink-0 ${isQuiz ? "self-start" : "self-center"} rounded-sm border ${ink.button} px-2.5 py-2 text-xs text-inkdim transition-colors hover:text-ink`}
-          aria-label="Dismiss notice"
-        >
-          ✕
-        </button>
+        {quizBody ? null : dismissButton}
       </div>
     </div>
   );
@@ -1763,6 +1837,7 @@ function AviaryMasthead({
 }) {
   const heading = aviaryTitle(title);
   return (
+    <>
     <header className="relative isolate mb-4">
       {/* The winter tree line (#723), below lg: the masthead's top-right
           corner, above the lamp. `isolate` is for both sizes: their -z-10
@@ -1841,20 +1916,13 @@ function AviaryMasthead({
             right side: absolute, so the rule and the tabs keep their box. */}
         <WinterScene size="wide" />
         {/* The tabs own a full-width row, and the rule rides with them
-            (#359). The longer labels no longer leave phone-width room for
-            the jump chips beside them -- they overflowed the viewport
-            outright -- and letting the chips push the rule to a second row
-            would strand the active tab's underline floating above it,
-            which is the one adjacency this idiom is made of. Four tabs
-            (#652) need the tighter gap below sm: measured at 375px the row
-            is 343px wide and the labels' longest words alone (DASHBOARD 82,
-            DETECTIONS 91, SPECIES 64, WEATHER 64) sum to 301px, so gap-8's
-            96px could never fit a fourth and even gap-4's 48px ran 6px
-            over; gap-3's 36px fits, the longer labels wrapping inside their
-            links as they already did. A fifth tab will not fit at this width
-            by the same arithmetic and wants its own answer (shorter labels,
-            or a scrolling strip). */}
-        <span className="flex w-full items-baseline gap-3 border-b border-line sm:gap-8">
+            (#359): chips pushing the rule to a second row would strand the
+            active tab's underline floating above it, which is the one
+            adjacency this idiom is made of. From sm up only. Five labels
+            do not fit a phone (#652 did the arithmetic for four and said
+            so), so below sm the tabs are the bar at the foot of the screen,
+            after this header (#738). */}
+        <span className="hidden w-full items-baseline gap-8 border-b border-line sm:flex">
           {MASTHEAD_TABS.map((t) => (
             <Link
               key={t.key}
@@ -1869,13 +1937,16 @@ function AviaryMasthead({
             </Link>
           ))}
         </span>
+        {/* The jump chips (#265). On a phone they have the row to
+            themselves, so they are two full buttons, 48px tall (#738);
+            from sm to lg they are the quiet pair under the tab rule. */}
         {jumps && (
-          <span className="mt-1.5 ml-auto flex gap-4 lg:hidden">
+          <span className="flex w-full gap-2 sm:mt-1.5 sm:ml-auto sm:w-auto sm:gap-4 lg:hidden">
             {jumps.map((j) => (
               <a
                 key={j.href}
                 href={j.href}
-                className="stamp text-xs text-inkdim transition-colors hover:text-squirrel"
+                className="stamp inline-flex min-h-12 flex-1 items-center justify-center rounded-sm border border-line bg-panel text-xs text-inkdim transition-colors hover:text-squirrel sm:flex-none sm:border-0 sm:bg-transparent"
               >
                 {j.label}
               </a>
@@ -1891,6 +1962,37 @@ function AviaryMasthead({
         roster={noticeRoster}
       />
     </header>
+    {/* The phone tab bar (#738): the same five links, pinned to the foot of
+        the screen below sm, a picture over one plain word each and every
+        one at least 56px tall. Outside the header on purpose: the header
+        is its own stacking context, and a bar inside it would sit under
+        every panel that follows. `phone-tabs` is what globals.css keys the
+        page's bottom padding on, so the bar never covers the last row; the
+        feeder scene has no masthead and so no bar. Shown by breakpoint,
+        never by a script, so the first paint is the settled one. */}
+    <nav
+      aria-label="Sections"
+      className="phone-tabs fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-linebright bg-panel pb-[env(safe-area-inset-bottom)] sm:hidden"
+    >
+      {MASTHEAD_TABS.map((t) => (
+        <Link
+          key={t.key}
+          href={t.href}
+          aria-current={t.key === tab ? "page" : undefined}
+          className={`-mt-px flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 border-t-2 px-0.5 pt-1 pb-1.5 transition-colors ${
+            t.key === tab
+              ? "border-ink text-ink"
+              : "border-transparent text-inkdim"
+          }`}
+        >
+          <TabIcon tab={t.key} />
+          <span className="whitespace-nowrap text-[11px] leading-none">
+            {t.short}
+          </span>
+        </Link>
+      ))}
+    </nav>
+    </>
   );
 }
 

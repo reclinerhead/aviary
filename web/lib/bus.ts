@@ -114,6 +114,20 @@ export function sourceListenLabel(
   return source.state;
 }
 
+/** How many of the yard's sources are feeding audio (#738): the phone
+ * masthead's one-line stand-in for the per-source line. A source counts
+ * while its wire state is `online` (which is also what "capturing" is);
+ * `starting`, `silent` and `offline` do not. */
+export function sourcesListening(sources: AudioSource[]): {
+  listening: number;
+  total: number;
+} {
+  return {
+    listening: sources.filter((s) => s.state === "online").length,
+    total: sources.length,
+  };
+}
+
 /** A bird detection from Earl (gate.shape_event): one per VISIT since #175 --
  * the listener publishes only the visit-opening window, so a live event is
  * always "a new visit began" and counting consumers may increment per event. */

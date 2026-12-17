@@ -125,12 +125,21 @@ export function WinterScene({ size }: { size: "wide" | "small" }) {
         <Fir key={t.body} tree={t} />
       ))}
       <Fir tree={LIT} />
+      {/* Each light is its dot and a wider, fainter one for the glow, and
+          so is the star (#740). The glow was a drop-shadow filter, which
+          the browser redrew for every light on every frame of the blink. */}
       <g className="winter-lights">
         {LIT.lights.map((l) => (
-          <circle key={`${l.x} ${l.y}`} cx={l.x} cy={l.y} r="1.25" fill="currentColor" className={l.berry ? "text-berry" : "text-candle"} />
+          <g key={`${l.x} ${l.y}`} fill="currentColor" className={l.berry ? "text-berry" : "text-candle"}>
+            <circle cx={l.x} cy={l.y} r="2.7" opacity="0.28" />
+            <circle cx={l.x} cy={l.y} r="1.25" />
+          </g>
         ))}
       </g>
-      <path d={STAR} className="winter-star fill-candle" />
+      <g className="winter-star fill-candle">
+        <circle cx={LIT_X} cy={STAR_Y} r="4.6" opacity="0.22" />
+        <path d={STAR} />
+      </g>
       <Present x={281} w={10} h={8} box="fill-berry" ribbon="stroke-ink" />
       <Present x={292.5} w={7} h={11} box="fill-ink/85" ribbon="stroke-berry" />
       <Present x={247} w={8} h={6} box="fill-linebright" ribbon="stroke-candle" />
@@ -149,15 +158,64 @@ export function WinterScene({ size }: { size: "wide" | "small" }) {
   );
 }
 
-/** The snowfall: three layers, far to near, each a swaying wrapper around a
- * falling sheet of flakes. The root layout renders it only in season. */
+/** One flake: where it crosses the screen, how long the fall takes, how far
+ * it drifts sideways on the way down, and how far into the fall it starts. */
+type Flake = { depth: "far" | "mid" | "near"; left: string; fall: string; drift: string; at: string; rest: string };
+
+/** The sky, drawn once when the module loads from a seeded generator, so the
+ * server and the browser hold the same numbers and no flake jumps at
+ * hydration. The three depths are dealt in turn (five far, three mid, two
+ * near in every ten), so any leading run of the list is the same mix: that
+ * is what lets globals.css thin the fall on a narrow screen with
+ * `:nth-child`. Speeds are the old sheets' on a phone-tall screen, each
+ * flake a little off its neighbors so no two fall in step. */
+const FLAKES: Flake[] = (() => {
+  let seed = 723;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const deal = ["far", "mid", "far", "near", "far", "mid", "far", "near", "far", "mid"] as const;
+  const pace = { far: [104, 30, 26], mid: [68, 20, 38], near: [44, 14, 52] } as const;
+  return Array.from({ length: 110 }, (_, i) => {
+    const depth = deal[i % deal.length];
+    const [fall, spread, drift] = pace[depth];
+    const seconds = fall + rnd() * spread;
+    const phase = rnd();
+    return {
+      depth,
+      left: `${(rnd() * 100).toFixed(2)}%`,
+      fall: `${seconds.toFixed(1)}s`,
+      drift: `${((rnd() * 2 - 1) * drift).toFixed(0)}px`,
+      at: `-${(phase * seconds).toFixed(1)}s`,
+      rest: `${(phase * 100).toFixed(1)}%`,
+    };
+  });
+})();
+
+/** The snowfall (#723, redrawn by #740): each flake its own few pixels,
+ * falling the height of the screen and starting over. The first version was
+ * three sheets of flakes, each larger than the screen; a phone had to hold
+ * all three and blend them over the page on every frame of a scroll, and
+ * the scroll stuttered. A flake is one box with one animation, the fall
+ * and its sideways drift together: a separate sway on an inner box was
+ * measured waking the page's main thread several times a second, and the
+ * fall alone does not. The root layout renders it only in season. */
 export function WinterSnow() {
   return (
     <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
-      {["snow-far", "snow-mid", "snow-near"].map((layer) => (
-        <div key={layer} className={`snow-sway ${layer}`}>
-          <div className="snow-fall" />
-        </div>
+      {FLAKES.map((f, i) => (
+        <span
+          key={i}
+          className={`snow-flake snow-${f.depth}`}
+          style={{
+            left: f.left,
+            animationDuration: f.fall,
+            animationDelay: f.at,
+            ["--snow-drift" as string]: f.drift,
+            ["--snow-rest" as string]: f.rest,
+          }}
+        />
       ))}
     </div>
   );
