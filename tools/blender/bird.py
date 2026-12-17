@@ -63,11 +63,47 @@ MATERIALS = {
 }
 
 
-# How many flat facets go round the body and the head. These two numbers are
-# the bird's "resolution": raise them for a rounder bird, lower for a chunkier
-# one. The look stays faceted either way; nothing is smooth-shaded.
-BODY_SIDES = 14
-HEAD_SIDES = 12
+# The bird's "resolution": how many flat facets go round the body and the
+# head, and how many rings each stretch between two cross-sections is cut
+# into along the bird's length. Raise them for a rounder bird, lower for a
+# chunkier one. The look stays faceted either way; nothing is smooth-shaded.
+BODY_SIDES = 20
+HEAD_SIDES = 16
+LENGTH_STEPS = 2
+
+
+def refine(stations, steps):
+    """Cut each stretch between cross-sections into `steps`, along a smooth
+    curve through them (Catmull-Rom), so more rings means rounder, not just
+    more facets on the same corners. The two end points stay points."""
+    if steps <= 1:
+        return list(stations)
+    n = len(stations)
+    out = []
+    for i in range(n - 1):
+        p0 = stations[max(0, i - 1)]
+        p1, p2 = stations[i], stations[i + 1]
+        p3 = stations[min(n - 1, i + 2)]
+        for k in range(steps):
+            t = k / steps
+            if k == 0:
+                out.append(tuple(p1))
+                continue
+            point = []
+            for a, b, c, d in zip(p0, p1, p2, p3):
+                v = 0.5 * (
+                    2 * b
+                    + (c - a) * t
+                    + (2 * a - 5 * b + 4 * c - d) * t * t
+                    + (3 * b - a - 3 * c + d) * t * t * t
+                )
+                point.append(v)
+            # A radius never dips below nothing beside a pointed end.
+            point[2] = max(point[2], 0.01)
+            point[3] = max(point[3], 0.01)
+            out.append(tuple(round(v, 6) for v in point))
+    out.append(tuple(stations[-1]))
+    return out
 
 
 class Mesh:
@@ -92,7 +128,7 @@ class Mesh:
         a name, or a function of a face's centre (x, y, z) returning one.
         """
         rings = []
-        for y, z, rx, rz in stations:
+        for y, z, rx, rz in refine(stations, LENGTH_STEPS):
             if rx == 0 and rz == 0:
                 rings.append([(0.0, y, z)])
                 continue
