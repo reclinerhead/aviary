@@ -415,6 +415,8 @@ export function FeederScene({
             at === undefined ? "" : clockText(at),
             mode === "replay" && special !== null,
           );
+        } else if (change.kind === "move") {
+          stage.move(change.bird);
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.
