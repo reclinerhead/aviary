@@ -44,6 +44,7 @@ import {
   type FeederStep,
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
+import { LOOK_ENTRIES } from "@/lib/feederSpecies";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -56,6 +57,8 @@ export type FeederSceneProps = {
   demo: "off" | "busy" | "quiet";
   /** Seconds of empty live feeder before a replay starts by itself. */
   quietS: number;
+  /** The demo's cast is every species with a look, in turn (?cast=all). */
+  castAll?: boolean;
   /** Draw at this many rows and scale up unsmoothed; 0 draws smooth. */
   retroRows: number;
   /** Ask for each clip's enhanced sibling first. */
@@ -216,6 +219,7 @@ export function FeederScene({
   presentS,
   demo,
   quietS,
+  castAll = false,
   retroRows,
   enhanced,
   bed,
@@ -582,8 +586,8 @@ export function FeederScene({
     let client: ReturnType<typeof mqtt.connect> | null = null;
     const demoTimers: ReturnType<typeof setTimeout>[] = [];
 
-    function demoEvent(i: number, ts: number): BirdEvent {
-      const [species_sci, species_common] = DEMO_CAST[i % DEMO_CAST.length];
+    function demoEvent(i: number, ts: number, cast: [string, string][] = DEMO_CAST): BirdEvent {
+      const [species_sci, species_common] = cast[i % cast.length];
       return {
         ts,
         source: "demo",
@@ -598,6 +602,12 @@ export function FeederScene({
     }
 
     function runDemo() {
+      // ?cast=all walks the whole looks table, to see every generated look
+      // in the scene's own light (#727).
+      const cast: [string, string][] =
+        castAll && LOOK_ENTRIES.length
+          ? LOOK_ENTRIES.map((e) => [e.species_sci, e.species_common])
+          : DEMO_CAST;
       // A made-up morning to replay: three busy spells earlier today.
       const nowS = Math.floor(Date.now() / 1000);
       const earlier: BirdEvent[] = [];
@@ -613,7 +623,7 @@ export function FeederScene({
       let i = 0;
       const arrive = () => {
         if (dead) return;
-        hear(demoEvent(i++, Math.floor(Date.now() / 1000)), Date.now());
+        hear(demoEvent(i++, Math.floor(Date.now() / 1000), cast), Date.now());
         if (demo === "busy") demoTimers.push(setTimeout(arrive, i < 3 ? 6000 : 9000 + Math.random() * 7000));
       };
       // The quiet demo has one late arrival, to show the live alert.
@@ -704,7 +714,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, presentS, quietS, retroRows, enhanced, hour, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.

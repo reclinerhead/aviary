@@ -299,7 +299,7 @@ export class FeederStage {
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = this.model.clone(true);
-    const materials = this.dress(model, look.colors);
+    const materials = dressBird(model, look.colors, this.rim);
     root.add(model);
     const size = look.size ?? 1;
     root.scale.setScalar(size);
@@ -700,56 +700,6 @@ export class FeederStage {
     return p.facing * 0.95;
   }
 
-  private dress(model: THREE.Object3D, colors: Partial<Record<Region, string>>): THREE.Material[] {
-    const made = new Map<string, THREE.Material>();
-    model.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const from = mesh.material as THREE.MeshStandardMaterial;
-      const name = from.name;
-      let m = made.get(name);
-      if (!m) {
-        const color = (REGIONS as readonly string[]).includes(name)
-          ? colors[name as Region]
-          : undefined;
-        const lambert = new THREE.MeshLambertMaterial({
-          color: color ? new THREE.Color(color) : from.color.clone(),
-          flatShading: true,
-        });
-        lambert.name = name;
-        this.addRim(lambert);
-        m = lambert;
-        made.set(name, m);
-      }
-      mesh.material = m;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-    });
-    return [...made.values()];
-  }
-
-  /** Light the bird's edges: faces turned away from the viewer pick up the
-   * rim colour, the way backlit feathers glow. Added to the stock Lambert
-   * shader, so everything else about the material is three.js's own. */
-  private addRim(m: THREE.MeshLambertMaterial): void {
-    m.onBeforeCompile = (shader) => {
-      shader.uniforms.rimColor = this.rim.color;
-      shader.uniforms.rimStrength = this.rim.strength;
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          "#include <common>",
-          "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;",
-        )
-        .replace(
-          "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\n" +
-            "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
-            "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );",
-        );
-    };
-    m.customProgramCacheKey = () => "feeder-rim";
-  }
-
   private flat(color: string): THREE.MeshLambertMaterial {
     return new THREE.MeshLambertMaterial({ color, flatShading: true });
   }
@@ -822,6 +772,78 @@ export class FeederStage {
       g.add(cap);
     }
     return g;
+  }
+}
+
+/** The rim light's colour and strength, shared by every bird's material. */
+export type Rim = { color: { value: THREE.Color }; strength: { value: number } };
+
+/** Give a copy of the model one species' colours: a flat material per
+ * region, the model's own colour where the species names none. */
+export function dressBird(
+  model: THREE.Object3D,
+  colors: Partial<Record<Region, string>>,
+  rim: Rim,
+): THREE.Material[] {
+  const made = new Map<string, THREE.Material>();
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const from = mesh.material as THREE.MeshStandardMaterial;
+    const name = from.name;
+    let m = made.get(name);
+    if (!m) {
+      const color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : undefined;
+      const lambert = new THREE.MeshLambertMaterial({
+        color: color ? new THREE.Color(color) : from.color.clone(),
+        flatShading: true,
+      });
+      lambert.name = name;
+      addRim(lambert, rim);
+      m = lambert;
+      made.set(name, m);
+    }
+    mesh.material = m;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  });
+  return [...made.values()];
+}
+
+/** Light the bird's edges: faces turned away from the viewer pick up the
+ * rim colour, the way backlit feathers glow. Added to the stock Lambert
+ * shader, so everything else about the material is three.js's own. */
+function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.rimColor = rim.color;
+    shader.uniforms.rimStrength = rim.strength;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\n" +
+          "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
+          "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );",
+      );
+  };
+  m.customProgramCacheKey = () => "feeder-rim";
+}
+
+/** Fold a copy of the model's wings the way a perched bird holds them, and
+ * show or hide its crest: the still pose, for a picture of a look with no
+ * stage around it (the looks sheet, #727). The stage animates its own. */
+export function poseAtRest(model: THREE.Object3D, crest: boolean): void {
+  const part = (name: string) => model.getObjectByName(name);
+  const tuft = part("crest");
+  if (tuft) tuft.visible = crest;
+  for (const [side, sign] of [["L", 1], ["R", -1]] as const) {
+    const w1 = part(`wing_${side}_1`);
+    const w2 = part(`wing_${side}_2`);
+    if (!w1 || !w2) continue;
+    w1.rotation.order = "YXZ";
+    w1.rotation.set(FOLD_ROLL, sign * FOLD_YAW, 0);
+    w1.scale.set(FOLD_SCALE, 1, 1);
+    w2.rotation.set(0, sign * 0.12, 0);
   }
 }
 

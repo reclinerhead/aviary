@@ -14,6 +14,8 @@ import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 //                              to replay, and one live arrival after 45 s
 //   ?quiet=<seconds>           how long an empty feeder waits before it
 //                              replays the latest busy spell by itself
+//   ?demo=1&cast=all           the demo walks every species with a look
+//   /aviary/feeder/looks       every look beside its portrait, as a sheet
 //   ?present=<seconds>         how long a bird stays after it was last heard
 //   ?retro=<rows>              draw at that many rows, scaled up unsmoothed
 //   ?enh=1                     prefer each clip's enhanced sibling
@@ -57,6 +59,7 @@ export default async function FeederPage({
     <FeederScene
       title={title}
       demo={demo}
+      castAll={one("cast") === "all"}
       // The demo turns its cast over quickly, so leaving is on show too.
       presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : 45, 5, 3600)}
       quietS={numberIn(one("quiet"), QUIET_BEFORE_REPLAY_S, 5, 86400)}
