@@ -203,7 +203,7 @@ const FLAKES: Flake[] = (() => {
  * fall alone does not. The root layout renders it only in season. */
 export function WinterSnow() {
   return (
-    <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
+    <div className="snow-sky pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
       {FLAKES.map((f, i) => (
         <span
           key={i}

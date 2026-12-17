@@ -324,6 +324,7 @@ function Portrait({
         src={portraitUrl(sci, { thumb, v })}
         alt={alt}
         loading="lazy"
+        decoding="async"
         onError={() => setLost(true)}
         // Crop from the TOP for portrait-orientation sources: a bird's head
         // sits high in the frame, and a centered crop of a tall photo cuts

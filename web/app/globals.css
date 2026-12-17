@@ -193,8 +193,28 @@ body {
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-mono);
-  /* Faint topographic contours + a soft vignette: field-map atmosphere,
-     no images -- two repeating gradients doing all the work. */
+}
+/* Faint topographic contours + a soft vignette: field-map atmosphere, no
+   images -- two repeating gradients doing all the work. They are drawn on a
+   layer of their own, pinned to the screen, and not as the body's
+   background with `background-attachment: fixed`. Every iPhone browser
+   lays a fixed background out against the whole document instead of the
+   screen: on a long dashboard the contours stretched into near-vertical
+   streaks tens of thousands of pixels tall, and the phone drew them again
+   for every strip of page a scroll brought in. A pinned layer is drawn once
+   at screen size on every device and a scroll never touches it. `lvh` is
+   the screen with the browser's bars tucked away, so no bare strip shows
+   at the foot while they slide. */
+body::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 100vh;
+  height: 100lvh;
+  pointer-events: none;
   background-image:
     radial-gradient(ellipse 120% 90% at 50% -10%, rgba(107, 229, 133, 0.045), transparent 60%),
     repeating-radial-gradient(
@@ -211,7 +231,6 @@ body {
       rgba(59, 84, 67, 0.11) 47px,
       transparent 48px
     );
-  background-attachment: fixed;
 }
 
 /* Panel reveal on load: each .panel staggers in like instruments warming up. */
@@ -390,7 +409,7 @@ html[data-season="winter"] .winter-scene-small {
    components/Winter.tsx: the server and the browser must draw the same sky.
    Nothing here is larger than a flake. The sheets this replaced were each
    larger than the screen, and a phone blended three of them over the page
-   on every frame of a scroll. A narrow screen has less sky, so it draws
+   on every frame of a scroll. A narrower screen has less sky, so it draws
    fewer flakes: the list is dealt so any leading run is the same mix. */
 @keyframes snow-fall {
   from { transform: translate3d(0, -12px, 0); }
@@ -422,8 +441,10 @@ html[data-season="winter"] .winter-scene-small {
     display: none;
   }
 }
+/* No snow on a phone. Thirty small flakes did not bring back a smooth
+   scroll there, and the lit tree line carries the season without them. */
 @media (width < 48rem) {
-  .snow-flake:nth-child(n + 31) {
+  .snow-sky {
     display: none;
   }
 }
