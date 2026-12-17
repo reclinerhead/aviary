@@ -1,6 +1,7 @@
-// The question of the day (issue #719, phase 2 of epic #712): the pure half.
+// The question of the week (issue #719, phase 2 of epic #712; weekly since
+// #744): the pure half.
 //
-// One multiple-choice question a day per box, on the announcement strip: the
+// One multiple-choice question a week per box, on the announcement strip: the
 // same question and the same four birds in the same order on every device,
 // an answer recorded on the box, a friendly reveal, and a count that only
 // goes up. Everything here is a pure function over plain data; the store
@@ -13,8 +14,8 @@
 // entry's checked "wrong" list, and its reveal is the fact itself, read
 // from the fact pool. A "yard" question is built from the box's own record
 // (visits, first heard, last heard) with no model anywhere, and only when
-// the answer leads by a margin wide enough that a new detection during the
-// day cannot overturn it.
+// the answer leads by a margin wide enough that a new detection or two
+// cannot overturn it.
 //
 // The answer never reaches the browser before it is given: quizNotice()
 // copies the question and the four options and nothing else. The pool's
@@ -51,17 +52,17 @@ export const YARD_MIN_SPECIES = 12;
  * qualifying neighbours, so the choice is close without being unsafe. */
 export const YARD_NEIGHBOURS = 10;
 
-/** At most this many devices are recorded per day (a guard against a
+/** At most this many devices are recorded per question (a guard against a
  * stuffed log, not a tamper-proof score). */
 export const QUIZ_DEVICE_CAP = 50;
 /** The answer route's body cap. */
 export const QUIZ_BODY_MAX_BYTES = 1024;
 
 /** Holds the id of the question dismissed before answering (the fact's
- * idiom): tomorrow's question is a different id, so the cookie ends the
- * quiz for today only. */
+ * idiom): next week's question is a different id, so the cookie ends the
+ * quiz for this week only. It outlives the week by a day (#744). */
 export const QUIZ_DISMISS_COOKIE = "aviary_quiz_dismissed";
-export const QUIZ_DISMISS_MAX_AGE_S = 2 * 86_400;
+export const QUIZ_DISMISS_MAX_AGE_S = 8 * 86_400;
 /** The anonymous device id, set by the answer route on a first answer. */
 export const QUIZ_DEVICE_COOKIE = "aviary_quiz_device";
 export const QUIZ_DEVICE_MAX_AGE_S = 2 * 365 * 86_400;
@@ -70,8 +71,13 @@ export const QUIZ_DEVICE_MAX_AGE_S = 2 * 365 * 86_400;
 
 /** quiz.db's two tables. The DDL rides the first write in the same
  * transaction (the rules route's precedent, SPECIES_RULES_DDL). quiz_days
- * freezes the day's question when it is picked; quiz_answers is a log, not
- * a tally, so the scoring rule can still change later. */
+ * freezes a question when it is picked; quiz_answers is a log, not a tally,
+ * so the scoring rule can still change later.
+ *
+ * The quiz was daily until #744 and is weekly since. The tables and their
+ * "day" columns keep their names (no migration, and the rows written while
+ * it was daily stay valid): "day" now holds quizWeekKey, the first day of
+ * the question's week. */
 export const QUIZ_DDL =
   "CREATE TABLE IF NOT EXISTS quiz_days (" +
   " day TEXT PRIMARY KEY," +
@@ -169,13 +175,27 @@ export function localDayKey(d: Date): string {
   return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
 }
 
-/** "YYYY-MM" of a day key: the score's month. */
+/** Which day starts the quiz's week, as Date.getDay() counts: 0 is Sunday. */
+export const QUIZ_WEEK_STARTS = 0;
+
+/** The quiz's week (#744), named by its first day in the box's zone: the
+ * "YYYY-MM-DD" of the Sunday on or before "d". This is the value of the
+ * store's "day" columns and the pick's seed, so one question holds from
+ * Sunday through Saturday. Calendar arithmetic, never 7 * 86400 seconds:
+ * a week with a clock change in it is not 168 hours long. */
+export function quizWeekKey(d: Date): string {
+  const back = (d.getDay() - QUIZ_WEEK_STARTS + 7) % 7;
+  return localDayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - back));
+}
+
+/** "YYYY-MM" of a day key: the score's month. A week belongs to the month
+ * its first day falls in. */
 export function monthOf(day: string): string {
   return day.slice(0, 7);
 }
 
-/** The pick's seed: station and day, so every device on a box agrees and a
- * re-run of the same day picks the same question. */
+/** The pick's seed: station and week key, so every device on a box agrees
+ * and a re-run of the same week picks the same question. */
 export function quizSeed(station: string, day: string): string {
   return "quiz|" + station + "|" + day;
 }
@@ -183,7 +203,7 @@ export function quizSeed(station: string, day: string): string {
 // --- A small seeded generator -----------------------------------------------
 
 /** mulberry32 over an FNV-1a seed: tiny, stable across runtimes, and all a
- * daily draw needs. Not a security generator. */
+ * weekly draw needs. Not a security generator. */
 function rngOf(seed: string): () => number {
   let a = fnv1a(seed);
   return () => {
@@ -268,7 +288,7 @@ function wrongOf(entry: QuizPoolEntry): QuizBird[] {
   return out;
 }
 
-/** May this box be asked this entry today? It has a question, its answer is
+/** May this box be asked this entry now? It has a question, its answer is
  * on this box's life list, its fact is still in the fact pool, it keeps at
  * least three wrong answers, and it has never been asked here. */
 export function factEligible(
@@ -414,8 +434,8 @@ const bird = (r: QuizBird): QuizBird => ({
 });
 
 /**
- * Today's question for one box, or null when nothing is eligible (no quiz
- * that day, never a repeat). A pure function of the pool, the ids of the
+ * This week's question for one box, or null when nothing is eligible (no
+ * quiz that week, never a repeat). A pure function of the pool, the ids of the
  * facts still in the fact pool, the roster, the ids already asked on this
  * box, the clock and the seed.
  *
@@ -517,7 +537,7 @@ export function pickQuiz({
 
 // --- The frozen day ---------------------------------------------------------
 
-/** One quiz_days row, as stored. */
+/** One quiz_days row, as stored: one per week since #744. */
 export type QuizDayRow = {
   question_id: string;
   kind: string;
@@ -634,7 +654,7 @@ export function quizOptionPortraits(
 }
 
 /** The server's whole decision for one page load: no quiz when there is no
- * question today, when this device dismissed it, or when this device has
+ * question this week, when this device dismissed it, or when this device has
  * answered it (the fun fact takes the strip). */
 export function quizFor({
   question,
@@ -652,7 +672,7 @@ export function quizFor({
 // --- The answer route's pure parts ------------------------------------------
 
 /** The choice in a POST body (a scientific name), or null when the body is
- * not the shape asked for. Whether it is one of today's four is isOption's
+ * not the shape asked for. Whether it is one of this week's four is isOption's
  * question, not this one's. */
 export function parseAnswerPayload(body: unknown): string | null {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
@@ -668,7 +688,7 @@ export function isOption(q: Pick<QuizQuestion, "options">, choice: string): bool
 
 /** What to do with an answer. A device answers a question once: a second
  * answer replays the first one's result and stores nothing. A new device
- * past the day's cap still gets its reveal, and stores nothing either. */
+ * past the question's cap still gets its reveal, and stores nothing either. */
 export function answerPlan(
   existingChoice: string | null | undefined,
   devicesToday: number,
@@ -680,7 +700,7 @@ export function answerPlan(
 // --- The score --------------------------------------------------------------
 
 /** Right answers over all answers for one local month, for one device and
- * pooled for the station. A dismissed or unopened day has no row and so
+ * pooled for the station. A dismissed or unopened question has no row and so
  * counts for nothing. Derived from the log on every read, so the rule can
  * change later without losing a day. */
 export function quizTallies(

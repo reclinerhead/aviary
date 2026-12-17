@@ -1261,7 +1261,7 @@ export const NOTICE_DISMISS_PREFIX = "aviary.notice.dismissed.";
 const NOTICE_KIND_RANK: Record<AviaryNoticeKind, number> = {
   rare_return: 1,
   new_best: 3,
-  // The question of the day (#719): below every event, above the fun fact.
+  // The question of the week (#719): below every event, above the fun fact.
   // The epic said 8, which demo already held; a kind never renumbers its
   // neighbours.
   quiz: 7,
