@@ -25,6 +25,7 @@ import {
 } from "@/lib/bus";
 import {
   MAX_SINGERS,
+  songWaitMs,
   REPLAY_PRESENT_S,
   busyPeriods,
   replayCues,
@@ -269,6 +270,10 @@ export function FeederScene({
     let offered: BusyPeriod[] = [];
     /** When each bird next wants to sing, ms. Infinity: it is busy. */
     const due = new Map<string, number>();
+    /** Birds holding a clip they have not sung yet: a new arrival, or a
+     * bird heard again. Such a bird sings as soon as it is perched and
+     * free; only a bird with nothing new waits out an encore. */
+    const unsung = new Set<string>();
     /** When each clip's event reached this page, ms: the retry's zero. */
     const received = new Map<string, number>();
     const voices = new Map<string, Promise<Voice | null>>();
@@ -285,10 +290,13 @@ export function FeederScene({
         // then again now and then for as long as it stays: the bus sends
         // one event per visit, and a silent feeder is a dull one.
         onPerched: (sci) => {
-          due.set(sci, Date.now() + (due.has(sci) ? encore() : 500));
+          due.set(sci, Date.now() + songWaitMs(unsung.has(sci), encore()));
         },
         onGone: (sci) => {
-          if (!onStage().some((b) => b.species_sci === sci)) due.delete(sci);
+          if (!onStage().some((b) => b.species_sci === sci)) {
+            due.delete(sci);
+            unsung.delete(sci);
+          }
         },
       },
       retroRows,
@@ -305,11 +313,15 @@ export function FeederScene({
         if (change.kind === "arrive") {
           const sci = change.bird.species_sci;
           due.delete(sci);
+          unsung.add(sci);
           const at = mode === "replay" ? replayedAt.get(sci) : undefined;
           stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.
+          // A bird still flying in keeps its landing song (two microphones
+          // often hear one arrival, a moment apart).
+          unsung.add(change.bird.species_sci);
           due.set(change.bird.species_sci, Date.now());
         } else {
           stage.leave(change.species_sci);
@@ -360,6 +372,7 @@ export function FeederScene({
     function clearStage() {
       for (const b of onStage()) stage.leave(b.species_sci);
       due.clear();
+      unsung.clear();
       for (const source of playing) source.stop();
     }
 
@@ -531,6 +544,8 @@ export function FeederScene({
         song = { track: voice.track, durationS: voice.durationS, clock: () => (performance.now() - t0) / 1000 };
       }
       if (!stage.sing(sci, song)) due.set(sci, Date.now() + 1500);
+      // Sung, unless a newer visit came in while the clip was being fetched.
+      else if (onStage().find((b) => b.species_sci === sci)?.clip === bird.clip) unsung.delete(sci);
     }
 
     // The light follows the viewer's clock: golden mornings, blue dusk.
