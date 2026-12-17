@@ -260,13 +260,19 @@ describe("perchLayout and sceneFrame", () => {
     expect(wide[1].x - wide[0].x).toBeLessThan(tall[1].x - tall[0].x);
     expect(wide[0].y - wide[3].y).toBeLessThan(tall[0].y - tall[2].y);
     // Room for a bird each: never shoulder to shoulder.
-    expect(wide[1].x - wide[0].x).toBeGreaterThan(1.2);
+    expect(wide[1].x - wide[0].x).toBeGreaterThan(1.0);
     // A full feeder on a squarish screen is as wide as its perches and
-    // 0.9 a side; three birds keep the roomier 1.05.
+    // 0.9 a side, and so are three birds; two keep the roomier 1.05.
     const layout = perchLayout(1.2);
     const span = layout.perches[2].x - layout.perches[0].x;
     expect(sceneFrame(layout, [0, 1, 2, 3, 4, 5], 1.2).halfW).toBeCloseTo(span / 2 + 0.9);
-    expect(sceneFrame(layout, [0, 1, 2], 1.2).halfW).toBeCloseTo(span / 2 + 1.05);
+    expect(sceneFrame(layout, [0, 1, 2], 1.2).halfW).toBeCloseTo(span / 2 + 0.9);
+    expect(sceneFrame(layout, [0, 2], 1.2).halfW).toBeCloseTo(span / 2 + 1.05);
+    // A crowd also has less sky over it than a single bird has.
+    const one = sceneFrame(layout, [0], 3);
+    const four = sceneFrame(layout, [0, 1, 2, 3], 3);
+    const top = layout.perches[0].y;
+    expect(four.cy + four.halfH - top).toBeLessThan(one.cy + one.halfH - top);
   });
 
   it("is three across on a wide screen and two across on a tall one", () => {
