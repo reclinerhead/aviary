@@ -222,6 +222,12 @@ function dayText(ts: number, nowS: number): string {
   return day(ts) === day(nowS) ? "Today" : "Yesterday";
 }
 
+/** The viewer's own date and time for the live badge: "Thu, Dec 17, 11:48 AM". */
+function nowText(nowS: number): string {
+  const day = new Date(nowS * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  return `${day}, ${clockText(nowS)}`;
+}
+
 function periodTitle(p: BusyPeriod, nowS: number): string {
   const span = p.end - p.start < 120 ? clockText(p.start) : `${clockText(p.start)} to ${clockText(p.end)}`;
   return `${dayText(p.start, nowS)}, ${span}`;
@@ -1045,7 +1051,7 @@ export function FeederScene({
             className={`rounded-md px-4 py-2 font-mono text-base tracking-wide text-white shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)]" : "bg-[rgba(150,92,20,.94)]"}`}
             role="status"
           >
-            {live ? (demo === "off" ? "Live" : "Live (demo)") : `Replay: ${periodTitle(replaying, now)}`}
+            {live ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}` : `Replay: ${periodTitle(replaying, now)}`}
           </p>
           {!live && arrival && (
             <div className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`} role="alert">
