@@ -15,6 +15,14 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   BEAK_MAX_RAD,
   CAGE_SIZE,
+  PECK_EACH_S,
+  PECK_LEAN_S,
+  SEED_BACK_S,
+  SEED_KNOCK_CHANCE,
+  seedFlight,
+  swingStep,
+  type Swing,
+  type Vec3,
   CAGE_THICK,
   SUET_HOLDS,
   SUET_PERCH,
@@ -96,6 +104,16 @@ const CLING_PECK_BODY = 0.3;
 const CLING_PECK_HEAD = 0.5;
 // A bird put off the cage by a woodpecker waits this long (the woodpecker
 // is on its way in), then takes this long to flutter down to the shelf.
+// What sets the cage swinging (#768), as a push in radians a second for a
+// bird of size 1: landing on it, letting go, changing grip, one bout of
+// pecking; and how far a full gale leans it.
+const PUSH_LAND = 0.6;
+const PUSH_LEAVE = 0.5;
+const PUSH_GRIP = 0.4;
+const PUSH_PECK = 0.09;
+const WIND_LEAN = 0.16;
+// Seeds in the air at once (#767). More knocked than this simply stay put.
+const LOOSE_SEEDS = 10;
 const SHIFT_WAIT_S = 1.5;
 const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
@@ -181,6 +199,14 @@ type Actor = {
   hold: number;
   holdIn: number;
   roll: number;
+  /** Its feet from the cage's middle, as the cage sees them (so the bird
+   * swings with it), or null when it is not holding on; and the cage's
+   * swing, added to its roll. */
+  grip: { x: number; y: number } | null;
+  sway: number;
+  /** Seconds into this bout of pecking at which a seed goes over the edge,
+   * or -1. */
+  knockAt: number;
   /** A short flight from the cage down to a shelf perch, and seconds into
    * it (negative while waiting to go). */
   shift: Flight | null;
@@ -599,6 +625,9 @@ export class FeederStage {
       hold: 0,
       holdIn: 5 + rnd() * 5,
       roll: 0,
+      grip: null,
+      sway: 0,
+      knockAt: -1,
       shift: null,
       shiftT: 0,
       beak: 0,
@@ -643,6 +672,11 @@ export class FeederStage {
     }
     const rnd = rand01(a.seed ^ 0x9e3779b9);
     const from = a.root.position.clone();
+    if (a.grip) {
+      // Letting go of the cage sets it swinging.
+      this.pushCage(PUSH_LEAVE * a.size);
+      a.grip = null;
+    }
     const { away, near } = this.flightEnds(from, rnd);
     a.flight = { from, ctrl: near, to: away, durationS: FLY_OUT_S + rnd() * 0.5 };
     a.phase = nextPhase(a.phase, "depart");
@@ -732,7 +766,9 @@ export class FeederStage {
   /** Advance the scene by `dt` seconds and draw it. */
   step(dt: number): void {
     this.clock += dt;
+    this.swayCage(dt);
     for (const a of [...this.actors.values()]) this.animate(a, dt);
+    this.dropSeeds(dt);
     this.aim(dt);
     this.fallAndBlow(dt);
     this.placeThermometer(dt);
@@ -882,6 +918,10 @@ export class FeederStage {
       if (a.shift) {
         a.shiftT += dt;
         if (a.shiftT >= 0) {
+          if (a.grip) {
+            this.pushCage(PUSH_LEAVE * a.size);
+            a.grip = null;
+          }
           // Off the cage and down to the shelf: a flutter, not a flight.
           const u = clamp01(a.shiftT / a.shift.durationS);
           bezier(a.shift, smooth(u), a.root.position);
@@ -900,25 +940,39 @@ export class FeederStage {
         a.holdIn -= dt;
         if (a.holdIn <= 0 && a.peckT < 0 && a.phase === "perched" && !waiting) {
           const rnd = rand01(a.seed + Math.floor(this.clock * 613));
+          const was = SUET_HOLDS[a.hold] ?? SUET_HOLDS[0];
           a.hold = nextSuetHold(a.hold, rnd(), a.bird.species_sci.startsWith("Sitta "));
           a.holdIn = 6 + rnd() * 8;
+          // Its weight goes one way, the cage the other.
+          const to = SUET_HOLDS[a.hold] ?? SUET_HOLDS[0];
+          this.pushCage((to.dx < was.dx ? 1 : -1) * PUSH_GRIP * a.size);
         }
         const hold = SUET_HOLDS[a.hold] ?? SUET_HOLDS[0];
         const cage = this.layout.cage;
-        // A bigger bird's feet are the same place; its body is further out.
-        const tx = cage.x + hold.dx;
-        const ty = cage.y + hold.dy;
         const pos = a.root.position;
-        const far = Math.hypot(tx - pos.x, ty - pos.y) + Math.abs(hold.roll - a.roll) * 0.2;
+        if (!a.grip) {
+          // Just landed: take hold where it is, and the cage takes its weight.
+          const here = this.cageTurn(pos.x, pos.y, -this.swing.angle);
+          a.grip = { x: here.x - cage.x, y: here.y - cage.y };
+          this.pushCage(-PUSH_LAND * a.size);
+        }
+        // A bigger bird's feet are the same place; its body is further out.
+        const grip = a.grip;
+        const far = Math.hypot(hold.dx - grip.x, hold.dy - grip.y) + Math.abs(hold.roll - a.roll) * 0.2;
         scramble = Math.max(scramble, clamp01(far / 0.12));
-        pos.x = approach(pos.x, tx, 4.5, dt);
-        pos.y = approach(pos.y, ty, 4.5, dt);
+        grip.x = approach(grip.x, hold.dx, 4.5, dt);
+        grip.y = approach(grip.y, hold.dy, 4.5, dt);
+        // The bird rides the cage as it swings.
+        const at = this.cageTurn(cage.x + grip.x, cage.y + grip.y, this.swing.angle);
+        pos.x = at.x;
+        pos.y = at.y;
         pos.z = approach(pos.z, CAGE_Z + CAGE_THICK / 2 + 0.03, 7, dt);
         a.roll = approach(a.roll, hold.roll, 4.5, dt);
         a.yaw = lerpAngle(a.yaw, hold.facing * CLING_YAW, clamp01(dt * 6));
       } else {
         a.roll = approach(a.roll, 0, 9, dt);
       }
+      a.sway = onCage ? this.swing.angle : 0;
       a.cling = approach(a.cling, onCage ? 1 : 0, 9, dt);
       if (scramble > 0.05) {
         // Wings out for balance while it changes its grip.
@@ -951,9 +1005,24 @@ export class FeederStage {
             a.peckT = 0;
             a.pecks = 2 + Math.floor(rnd() * 3);
             a.peckIn = 3 + rnd() * 7;
+            if (onCage) {
+              // Jabbing at the cake rocks the cage a little.
+              a.knockAt = -1;
+              this.pushCage((rnd() < 0.5 ? 1 : -1) * PUSH_PECK * a.size);
+            } else {
+              // Now and then one of the pecks sends a seed over the edge.
+              a.knockAt =
+                !a.shift && rnd() < SEED_KNOCK_CHANCE
+                  ? PECK_LEAN_S + PECK_EACH_S * (Math.floor(rnd() * a.pecks) + 0.3)
+                  : -1;
+            }
           }
         } else {
           a.peckT += dt;
+          if (a.knockAt >= 0 && a.peckT >= a.knockAt) {
+            a.knockAt = -1;
+            this.knockSeed(a);
+          }
           const pose = peckPose(a.peckT, a.pecks);
           if (pose.done) a.peckT = -1;
           dipTo = pose.dip;
@@ -1012,7 +1081,7 @@ export class FeederStage {
     const beat = Math.sin(a.flap);
     const lag = Math.sin(a.flap - 1.0);
     // Yaw first, then the roll as the viewer sees it (a bird on the suet).
-    a.root.rotation.set(0, a.yaw, a.roll, "ZYX");
+    a.root.rotation.set(0, a.yaw, a.roll + a.sway, "ZYX");
     p.body.rotation.x = bodyPitch;
     p.body.position.y = a.bodyRestY + lift;
     p.body.scale.setScalar(1 + a.beak * 0.035);
@@ -1219,9 +1288,11 @@ export class FeederStage {
   private buildFeeder(): void {
     for (const o of [...this.feeder.children]) {
       this.feeder.remove(o);
-      const mesh = o as THREE.Mesh;
-      mesh.geometry?.dispose();
-      (mesh.material as THREE.Material | undefined)?.dispose();
+      o.traverse((part) => {
+        const mesh = part as THREE.Mesh;
+        mesh.geometry?.dispose();
+        (mesh.material as THREE.Material | undefined)?.dispose();
+      });
     }
     const wood = "#7a5a3c";
     const dark = "#5c432c";
@@ -1268,13 +1339,156 @@ export class FeederStage {
     if (seeds.instanceColor) seeds.instanceColor.needsUpdate = true;
     seeds.receiveShadow = true;
     this.feeder.add(seeds);
+    // Remember where each seed lies: a knocked one comes back to its place.
+    this.seeds = seeds;
+    this.seedHome = [];
+    this.seedOut.clear();
+    for (let i = 0; i < seeds.count; i++) {
+      const m = new THREE.Matrix4();
+      seeds.getMatrixAt(i, m);
+      this.seedHome.push(m);
+    }
     add(new THREE.BoxGeometry(1.0, 0.5, 0.6), wood, 0, top + 0.25, -0.22);
     add(new THREE.BoxGeometry(1.5, 0.07, 0.95), dark, 0, top - 0.02, -0.22);
     const roof = add(new THREE.ConeGeometry(1.05, 0.55, 4), "#8a3a2e", 0, top + 0.78, -0.22);
     roof.rotation.y = Math.PI / 4;
     const cap = add(new THREE.ConeGeometry(0.62, 0.33, 4), snow, 0, top + 0.93, -0.22);
     cap.rotation.y = Math.PI / 4;
+    // The cage's parts hang in a group of their own, pivoted where the
+    // chain meets the board, so the whole thing can swing (#768).
+    const before = this.feeder.children.length;
     this.buildCage(add, top - 0.055);
+    const hung = this.feeder.children.slice(before);
+    const pivot = new THREE.Group();
+    pivot.position.set(this.layout.cage.x, top - 0.055, CAGE_Z);
+    this.feeder.add(pivot);
+    pivot.updateMatrixWorld(true);
+    for (const part of hung) pivot.attach(part);
+    pivot.rotation.z = this.swing.angle;
+    this.cagePivot = pivot;
+  }
+
+  // --- The cage's swing (#768) and the seeds that fall (#767) ---------------
+
+  private cagePivot: THREE.Group | null = null;
+  private swing: Swing = { angle: 0, vel: 0 };
+
+  /** Give the cage a push, radians a second (positive toward screen right). */
+  private pushCage(push: number): void {
+    this.swing.vel += push;
+  }
+
+  /** The cage swings on its chain and settles; wind leans it and its gusts
+   * keep it moving a little. */
+  private swayCage(dt: number): void {
+    this.swing = swingStep(this.swing, dt, this.gust * WIND_LEAN);
+    if (this.cagePivot) this.cagePivot.rotation.z = this.swing.angle;
+  }
+
+  /** A point of the hanging cage turned by `angle` about the chain's top. */
+  private cageTurn(x: number, y: number, angle: number): { x: number; y: number } {
+    const px = this.layout.cage.x;
+    const py = this.cagePivot?.position.y ?? this.layout.cage.y + 0.43;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return { x: px + (x - px) * c - (y - py) * s, y: py + (x - px) * s + (y - py) * c };
+  }
+
+  private seeds: THREE.InstancedMesh | null = null;
+  private seedHome: THREE.Matrix4[] = [];
+  /** Seeds off the shelf: index to the clock time each is back. */
+  private seedOut = new Map<number, number>();
+  private loose: { mesh: THREE.InstancedMesh; from: Vec3[]; vel: Vec3[]; t: number[]; spin: number[] } | null = null;
+  private tmpMatrix = new THREE.Matrix4();
+  private tmpObject = new THREE.Object3D();
+
+  /** A peck sends the seed nearest the bird's beak over the shelf's edge. */
+  private knockSeed(a: Actor): void {
+    const seeds = this.seeds;
+    const k = a.bird.perch;
+    if (!seeds || k < 0 || k >= this.layout.perches.length) return;
+    if (!this.loose) {
+      const mesh = new THREE.InstancedMesh(
+        new THREE.IcosahedronGeometry(0.03, 0),
+        new THREE.MeshLambertMaterial({ flatShading: true }),
+        LOOSE_SEEDS,
+      );
+      mesh.frustumCulled = false;
+      const none = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (let i = 0; i < LOOSE_SEEDS; i++) mesh.setMatrixAt(i, none);
+      this.scene.add(mesh);
+      this.loose = {
+        mesh,
+        from: Array.from({ length: LOOSE_SEEDS }, () => ({ x: 0, y: 0, z: 0 })),
+        vel: Array.from({ length: LOOSE_SEEDS }, () => ({ x: 0, y: 0, z: 0 })),
+        t: new Array<number>(LOOSE_SEEDS).fill(-1),
+        spin: new Array<number>(LOOSE_SEEDS).fill(0),
+      };
+    }
+    const loose = this.loose;
+    const slot = loose.t.findIndex((t) => t < 0);
+    if (slot < 0) return;
+    const perch = this.layout.perches[k];
+    const beakX = perch.x + perch.facing * 0.14;
+    let pick = -1;
+    let best = Infinity;
+    for (let i = k * SEEDS_PER_PERCH; i < (k + 1) * SEEDS_PER_PERCH; i++) {
+      if (this.seedOut.has(i)) continue;
+      const d = Math.abs(this.seedHome[i].elements[12] - beakX);
+      if (d < best) {
+        best = d;
+        pick = i;
+      }
+    }
+    if (pick < 0) return;
+    const rnd = rand01(a.seed + Math.floor(this.clock * 431));
+    const home = this.seedHome[pick].elements;
+    loose.from[slot] = { x: home[12], y: home[13] + 0.02, z: home[14] };
+    // Flicked up and out toward the viewer, a little the way the bird faces.
+    loose.vel[slot] = { x: perch.facing * (0.1 + rnd() * 0.5), y: 0.7 + rnd() * 0.6, z: 0.75 + rnd() * 0.6 };
+    loose.t[slot] = 0;
+    loose.spin[slot] = 6 + rnd() * 10;
+    seeds.getColorAt(pick, this.tmpColor);
+    loose.mesh.setColorAt(slot, this.tmpColor);
+    if (loose.mesh.instanceColor) loose.mesh.instanceColor.needsUpdate = true;
+    seeds.setMatrixAt(pick, this.tmpMatrix.makeScale(0, 0, 0));
+    seeds.instanceMatrix.needsUpdate = true;
+    this.seedOut.set(pick, this.clock + SEED_BACK_S.min + rnd() * SEED_BACK_S.more);
+  }
+
+  /** Knocked seeds tumble down to the snow and are gone; the shelf gets
+   * each one back in its own time. */
+  private dropSeeds(dt: number): void {
+    const loose = this.loose;
+    if (loose) {
+      let moved = false;
+      const o = this.tmpObject;
+      for (let i = 0; i < LOOSE_SEEDS; i++) {
+        if (loose.t[i] < 0) continue;
+        moved = true;
+        loose.t[i] += dt;
+        const p = seedFlight(loose.from[i], loose.vel[i], loose.t[i]);
+        if (p.y <= 0.02) {
+          loose.t[i] = -1;
+          o.scale.set(0, 0, 0);
+        } else {
+          o.position.set(p.x, p.y, p.z);
+          o.rotation.set(loose.t[i] * loose.spin[i], loose.t[i] * loose.spin[i] * 0.7, 0);
+          o.scale.set(1.3, 0.6, 1.3);
+        }
+        o.updateMatrix();
+        loose.mesh.setMatrixAt(i, o.matrix);
+      }
+      if (moved) loose.mesh.instanceMatrix.needsUpdate = true;
+    }
+    const seeds = this.seeds;
+    if (!seeds || this.seedOut.size === 0) return;
+    for (const [i, backAt] of this.seedOut) {
+      if (this.clock < backAt) continue;
+      seeds.setMatrixAt(i, this.seedHome[i]);
+      seeds.instanceMatrix.needsUpdate = true;
+      this.seedOut.delete(i);
+    }
   }
 
   /** The suet cage (#762): a cake of suet in a green wire cage, on a chain

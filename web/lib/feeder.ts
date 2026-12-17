@@ -416,6 +416,55 @@ export const CAGE_UP = 1.27;
 export const CAGE_SIZE = 0.46;
 export const CAGE_THICK = 0.15;
 
+/** The cage on its chain, as a pendulum: its angle from hanging straight,
+ * radians (positive swings it toward screen right), and how fast that is
+ * changing. */
+export type Swing = { angle: number; vel: number };
+
+// How the cage swings (#768): a period of about a second and a half, dying
+// away over a few seconds, and never further than `max` whatever pushes it.
+export const SWING_STIFFNESS = 16;
+export const SWING_DAMPING = 1.25;
+export const SWING_MAX = 0.3;
+
+/** The swing `dt` seconds on. `lean` is the angle it would rest at (wind
+ * holds a cage off plumb); a push is given by adding to `vel` beforehand.
+ * Stable for any frame time a browser produces: long gaps are cut into
+ * short steps. */
+export function swingStep(swing: Swing, dt: number, lean = 0): Swing {
+  let { angle, vel } = swing;
+  let left = Math.min(Math.max(dt, 0), 0.25);
+  while (left > 1e-6) {
+    const h = Math.min(left, 1 / 120);
+    vel += (-SWING_STIFFNESS * (angle - lean) - SWING_DAMPING * vel) * h;
+    angle += vel * h;
+    left -= h;
+  }
+  if (Math.abs(angle) > SWING_MAX) {
+    angle = Math.sign(angle) * SWING_MAX;
+    vel = 0;
+  }
+  return { angle, vel };
+}
+
+// A seed knocked off the shelf (#767): how often a bout of pecking sends
+// one over the edge, how hard it falls (slower than life, so it can be
+// seen), and how long before the shelf has a seed there again, seconds.
+export const SEED_KNOCK_CHANCE = 0.3;
+export const SEED_GRAVITY = 5.5;
+export const SEED_BACK_S = { min: 45, more: 45 };
+
+export type Vec3 = { x: number; y: number; z: number };
+
+/** Where a knocked seed is `t` seconds after it left `from` at `vel`. */
+export function seedFlight(from: Vec3, vel: Vec3, t: number): Vec3 {
+  return {
+    x: from.x + vel.x * t,
+    y: from.y + vel.y * t - 0.5 * SEED_GRAVITY * t * t,
+    z: from.z + vel.z * t,
+  };
+}
+
 /** One way of holding on to the suet cage: where the feet are from the
  * cage's middle, which way the bird is turned (as `Perch.facing`), and how
  * far it is rolled over as the viewer sees it, radians (0 is upright,
@@ -550,10 +599,25 @@ export function focusFrame(
     const frame = sceneFrame(layout, [perch], aspect);
     return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
   }
+  const open = 1 - Math.min(0.7, Math.max(0, cardShare));
+  if (perch === SUET_PERCH) {
+    // A bird on the suet (#765) may be on the cage's edge or hanging under
+    // it: hold the cage, the name over it and a bird's length beside and
+    // beneath it, in the space left of the card.
+    const { x, y } = layout.cage;
+    const half = CAGE_SIZE / 2;
+    const reach = FOCUS_CLING_REACH * size;
+    const x0 = x - half - 0.08;
+    const x1 = x + half + reach;
+    const sy0 = y - half - reach;
+    const sy1 = y + half + 0.45;
+    const halfH = Math.max((sy1 - sy0) / 2, (x1 - x0) / 2 / (aspect * open));
+    const halfW = halfH * aspect;
+    return { cx: (x0 + x1) / 2 + halfW * (1 - open), cy: (sy0 + sy1) / 2, halfW, halfH };
+  }
   const p = layout.perches[perch] ?? layout.perches[0];
   const y0 = p.y - FOCUS_BELOW;
   const y1 = p.y + FOCUS_BIRD_TALL * size + FOCUS_ABOVE;
-  const open = 1 - Math.min(0.7, Math.max(0, cardShare));
   // Tall enough for the bird, and wide enough for it beside the card.
   const halfH = Math.max((y1 - y0) / 2, (FOCUS_BIRD_REACH * size) / (aspect * open));
   const halfW = halfH * aspect;
@@ -567,6 +631,8 @@ export function focusFrame(
  * scene units (measured on the model: it stands about 0.5 tall). */
 const FOCUS_BIRD_TALL = 0.62;
 const FOCUS_BIRD_REACH = 0.52;
+/** How far a clinging bird of size 1 reaches from the cage, tail and all. */
+const FOCUS_CLING_REACH = 0.62;
 /** Air over the tapped bird's head, and room under its feet for its name. */
 const FOCUS_ABOVE = 0.14;
 const FOCUS_BELOW = 0.3;
