@@ -120,6 +120,11 @@ const CLING_HEAD = 0.95;
 const CLING_TAIL = 0.42;
 const CLING_LEGS = -0.85;
 const CLING_YAW = 1.32;
+/** A bird on a shelf turned to another: nearly side on to the viewer, so
+ * the two plainly face each other (#788). */
+const ATTEND_YAW = 1.4;
+/** Its head cocked to listen, radians. */
+const ATTEND_TILT = 0.38;
 const CLING_PECK_BODY = 0.3;
 const CLING_PECK_HEAD = 0.5;
 // A bird put off the cage by a woodpecker waits this long (the woodpecker
@@ -255,6 +260,8 @@ type Actor = {
   shiftT: number;
   beak: number;
   song: Song | null;
+  /** The bird it has turned to listen to, or sing to (#788), or null. */
+  attend: string | null;
   seed: number;
   label: HTMLDivElement;
   materials: THREE.Material[];
@@ -669,6 +676,7 @@ export class FeederStage {
       shiftT: 0,
       beak: 0,
       song: null,
+      attend: null,
       seed,
       label,
       materials,
@@ -729,6 +737,28 @@ export class FeederStage {
     a.phase = "singing";
     a.song = song;
     return true;
+  }
+
+  /** Turn a bird to face another, to listen or to answer it (#788), or
+   * (null) let it face the way its perch does again. A bird turning to
+   * listen perks up with a little hop. */
+  attend(species_sci: string, toward: string | null): void {
+    const a = this.actors.get(species_sci);
+    if (!a || a.phase === "arriving" || a.phase === "leaving" || a.attend === toward) return;
+    a.attend = toward;
+    const shelf = a.bird.perch !== SUET_PERCH && !a.shift;
+    if (toward && shelf && a.hop >= 1 && a.peckT < 0) a.hop = 0;
+    // Listening, it looks at once, not when its next look comes round.
+    a.lookIn = 0;
+  }
+
+  /** Which way, along the feeder, the bird it attends to is: -1, 1, or 0
+   * when it attends to nobody still here. */
+  private attendSide(a: Actor): number {
+    if (!a.attend) return 0;
+    const b = this.actors.get(a.attend);
+    if (!b || b.phase === "leaving" || b.phase === "arriving") return 0;
+    return Math.sign(b.root.position.x - a.root.position.x) || 1;
   }
 
   /** Stop a bird's song where it is, without the end-of-song callback:
@@ -1000,7 +1030,12 @@ export class FeederStage {
           }
         }
       } else if (!onCage) {
-        a.yaw = this.perchYaw(a.bird.perch);
+        // Facing the way its perch does, or turned to another bird (#788).
+        // Turning right round is done with a hop.
+        const side = this.attendSide(a);
+        const want = side ? side * ATTEND_YAW : this.perchYaw(a.bird.perch);
+        if (Math.sign(want) !== Math.sign(a.yaw) && Math.abs(want - a.yaw) > 0.8 && a.hop >= 1 && a.peckT < 0) a.hop = 0;
+        a.yaw = lerpAngle(a.yaw, want, clamp01(dt * 9));
       }
       if (onCage) {
         // Work round the cake: upright, underneath on its back, head down.
@@ -1074,6 +1109,15 @@ export class FeederStage {
         a.headYawTo = (rnd() - 0.5) * 1.9;
         a.headTiltTo = (rnd() - 0.5) * 0.5;
         a.lookIn = 0.5 + rnd() * 2.4;
+        const side = this.attendSide(a);
+        if (side) {
+          // Listening: eyes on the other bird, head cocked one way and then
+          // the other, as if it were weighing up the song (#788).
+          const want = side * (onCage ? CLING_YAW : ATTEND_YAW);
+          a.headYawTo = Math.max(-1.1, Math.min(1.1, want - a.yaw)) + (rnd() - 0.5) * 0.2;
+          a.headTiltTo = (a.headTilt > 0 ? -1 : 1) * ATTEND_TILT * (0.7 + rnd() * 0.3);
+          a.lookIn = 0.9 + rnd() * 1.2;
+        }
       }
       // Between songs a bird eats: a few quick pecks at the seed on the
       // shelf, then it straightens and works the seed in its beak.
@@ -1081,6 +1125,8 @@ export class FeederStage {
       if (a.phase === "perched" && a.hop >= 1) {
         if (a.peckT < 0) {
           a.peckIn -= dt;
+          // Nobody eats in the middle of a conversation.
+          if (a.attend) a.peckIn = Math.max(a.peckIn, 0.6);
           if (a.peckIn <= 0) {
             const rnd = rand01(a.seed + Math.floor(this.clock * 977));
             a.peckT = 0;

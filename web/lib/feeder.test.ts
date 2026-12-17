@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { BirdEvent } from "./bus";
 import {
+  CHAT_CHANCE,
+  CHAT_DEMO_REST_MS,
+  CHAT_REST_MS,
+  chatNext,
+  chatOpens,
+  chatPauseMs,
+  chatReplies,
   BEAK_DEFAULTS,
   BUSY_DEFAULTS,
   REPLAY_DEFAULTS,
@@ -1083,5 +1090,47 @@ describe("a noisy clip's volume", () => {
     const noisy = clipGainCurve(track, undefined, { floor: gainFloorFor(0.08) });
     expect(clean[230] / clean[450]).toBeGreaterThan(5);
     expect(noisy[230] / noisy[450]).toBeLessThan(1.3);
+  });
+});
+
+describe("a conversation between birds", () => {
+  it("needs two or three birds, all settled", () => {
+    expect(chatOpens(1, 1, Infinity, 0)).toBe(false);
+    expect(chatOpens(2, 2, Infinity, 0)).toBe(true);
+    expect(chatOpens(3, 3, Infinity, 0)).toBe(true);
+    expect(chatOpens(4, 4, Infinity, 0)).toBe(false);
+    expect(chatOpens(3, 2, Infinity, 0)).toBe(false);
+  });
+  it("is occasional", () => {
+    expect(chatOpens(2, 2, Infinity, CHAT_CHANCE - 0.01)).toBe(true);
+    expect(chatOpens(2, 2, Infinity, CHAT_CHANCE)).toBe(false);
+    expect(chatOpens(2, 2, CHAT_REST_MS - 1, 0)).toBe(false);
+    expect(CHAT_CHANCE).toBeLessThanOrEqual(0.3);
+  });
+  it("always opens with the demo switch, after a short rest", () => {
+    expect(chatOpens(2, 2, CHAT_DEMO_REST_MS, 0.99, true)).toBe(true);
+    expect(chatOpens(2, 2, CHAT_DEMO_REST_MS - 1, 0, true)).toBe(false);
+    expect(chatOpens(4, 4, Infinity, 0, true)).toBe(false);
+  });
+  it("goes back and forth two or three times", () => {
+    expect(chatReplies(0)).toBe(2);
+    expect(chatReplies(0.99)).toBe(3);
+    expect(chatReplies(1)).toBe(3);
+  });
+  it("pauses a beat before each answer", () => {
+    expect(chatPauseMs(0)).toBe(600);
+    expect(chatPauseMs(1)).toBe(1500);
+  });
+  it("alternates between two birds", () => {
+    expect(chatNext(["a", "b"], ["a"])).toBe("b");
+    expect(chatNext(["a", "b"], ["a", "b"])).toBe("a");
+  });
+  it("goes round three birds", () => {
+    expect(chatNext(["a", "b", "c"], ["a"])).toBe("b");
+    expect(chatNext(["a", "b", "c"], ["a", "b"])).toBe("c");
+    expect(chatNext(["a", "b", "c"], ["a", "b", "c"])).toBe("a");
+  });
+  it("has nobody to answer a lone bird", () => {
+    expect(chatNext(["a"], ["a"])).toBeNull();
   });
 });

@@ -1051,6 +1051,65 @@ export function fillerPick(able: string[], last: string | null, r: number): stri
   return from[Math.min(from.length - 1, Math.floor(r * from.length))];
 }
 
+/** Conversations (#788): now and then, with two or three birds on the
+ * feeder, a song sets the others turning to face the singer, and they
+ * answer one another with their best recordings, back and forth. */
+export const CHAT_CHANCE = 0.25;
+/** No new conversation for this long after the last one ended, ms. */
+export const CHAT_REST_MS = 5 * 60 * 1000;
+/** With `?chat=1`, the rest is only long enough to see one end, ms. */
+export const CHAT_DEMO_REST_MS = 8000;
+/** Answers after the song that opened it: two or three. */
+export const CHAT_REPLIES = { min: 2, more: 2 };
+/** The beat between one song ending and the answer, seconds. */
+export const CHAT_PAUSE_S = { min: 0.6, more: 0.9 };
+export const CHAT_BIRDS = { min: 2, max: 3 };
+
+/** Whether a song just begun opens a conversation. `present` counts the
+ * birds on the feeder and `settled` those of them sitting on a perch or
+ * singing; `restMs` is how long since the last one ended. `always` is the
+ * demo switch. `r` is 0 to 1. */
+export function chatOpens(
+  present: number,
+  settled: number,
+  restMs: number,
+  r: number,
+  always = false,
+): boolean {
+  if (present < CHAT_BIRDS.min || present > CHAT_BIRDS.max || settled !== present) return false;
+  if (always) return restMs >= CHAT_DEMO_REST_MS;
+  return restMs >= CHAT_REST_MS && r < CHAT_CHANCE;
+}
+
+/** How many answers a conversation has. `r` is 0 to 1. */
+export function chatReplies(r: number): number {
+  return CHAT_REPLIES.min + Math.min(CHAT_REPLIES.more - 1, Math.floor(r * CHAT_REPLIES.more));
+}
+
+/** The pause before an answer, ms. `r` is 0 to 1. */
+export function chatPauseMs(r: number): number {
+  return (CHAT_PAUSE_S.min + CHAT_PAUSE_S.more * r) * 1000;
+}
+
+/** Who answers next: never the bird that just sang, and of the rest the
+ * one that has gone longest without singing, so three birds take turns
+ * round the circle rather than two of them leaving out the third. `sang`
+ * is who sang, oldest first. */
+export function chatNext(cast: string[], sang: string[]): string | null {
+  const last = sang[sang.length - 1];
+  let best: string | null = null;
+  let bestAt = Infinity;
+  for (const sci of cast) {
+    if (sci === last) continue;
+    const at = sang.lastIndexOf(sci);
+    if (at < bestAt) {
+      best = sci;
+      bestAt = at;
+    }
+  }
+  return best;
+}
+
 /** How long the "just arrived" alert over a replay stays up, and how long
  * it takes to fade, ms. */
 export const ARRIVAL_SHOW_MS = 10000;

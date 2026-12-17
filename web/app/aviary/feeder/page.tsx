@@ -25,6 +25,9 @@ import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 //   ?wx=<name>                 made-up weather instead of the real conditions: clear,
 //                              cloudy, snow, blizzard, rain, storm or fog
 //   ?temp=<degrees F>          show this temperature on the thermometer
+//   ?chat=1                    every song by two or three settled birds starts a
+//                              conversation (#788); with ?demo=1 two birds come
+//                              and stay, and a third joins them after 90 s
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -68,13 +71,15 @@ export default async function FeederPage({
   };
   const { title } = stationBrandingFromEnv();
   const demo = one("demo") === "1" ? "busy" : one("demo") === "quiet" ? "quiet" : "off";
+  const chat = one("chat") === "1";
   return (
     <FeederScene
       title={title}
       demo={demo}
       castAll={one("cast") === "all"}
       // The demo turns its cast over quickly, so leaving is on show too.
-      presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : 45, 5, 3600)}
+      // The conversation demo keeps its few birds for ten minutes.
+      presentS={numberIn(one("present"), demo === "off" ? PRESENT_S : chat ? 600 : 45, 5, 3600)}
       quietS={numberIn(one("quiet"), QUIET_BEFORE_REPLAY_S, 5, 86400)}
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}
       enhanced={one("enh") === "1"}
@@ -82,6 +87,7 @@ export default async function FeederPage({
       hour={hourIn(one("hour"))}
       wx={weatherIn(one("wx"))}
       temp={tempIn(one("temp"))}
+      chatDemo={chat}
       debug={one("debug") === "1"}
     />
   );
