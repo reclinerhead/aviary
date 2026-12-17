@@ -22,6 +22,11 @@ import {
   perchPan,
   expireBirds,
   hearBird,
+  SEED_GRAVITY,
+  SEED_KNOCK_CHANCE,
+  SWING_MAX,
+  seedFlight,
+  swingStep,
   CAGE_SIZE,
   SUET_HOLDS,
   SUET_PERCH,
@@ -920,5 +925,60 @@ describe("special visitors (#759)", () => {
     const period = specialPeriod(v);
     expect(period.events).toEqual([v.event]);
     expect(replayCues(period)).toHaveLength(1);
+  });
+});
+
+describe("the swinging cage (#768) and falling seeds (#767)", () => {
+  it("hangs still until it is pushed", () => {
+    const still = swingStep({ angle: 0, vel: 0 }, 1);
+    expect(still.angle).toBe(0);
+    expect(still.vel).toBe(0);
+  });
+
+  it("swings both ways after a push and settles within a few seconds", () => {
+    let s = { angle: 0, vel: 0.6 };
+    let high = 0;
+    let low = 0;
+    for (let i = 0; i < 60; i++) {
+      s = swingStep(s, 1 / 60);
+      high = Math.max(high, s.angle);
+      low = Math.min(low, s.angle);
+    }
+    expect(high).toBeGreaterThan(0.08);
+    expect(high).toBeLessThan(0.2);
+    expect(low).toBeLessThan(-0.02);
+    for (let i = 0; i < 60 * 7; i++) s = swingStep(s, 1 / 60);
+    expect(Math.abs(s.angle)).toBeLessThan(0.005);
+    expect(Math.abs(s.vel)).toBeLessThan(0.02);
+  });
+
+  it("never swings past its limit, and survives a long frame", () => {
+    let s = { angle: 0, vel: 50 };
+    for (let i = 0; i < 30; i++) {
+      s = swingStep(s, 1 / 60);
+      expect(Math.abs(s.angle)).toBeLessThanOrEqual(SWING_MAX);
+    }
+    const late = swingStep({ angle: 0.1, vel: 0 }, 5);
+    expect(Number.isFinite(late.angle)).toBe(true);
+    expect(Math.abs(late.angle)).toBeLessThanOrEqual(0.1);
+  });
+
+  it("leans with the wind", () => {
+    let s = { angle: 0, vel: 0 };
+    for (let i = 0; i < 60 * 10; i++) s = swingStep(s, 1 / 60, 0.1);
+    expect(s.angle).toBeCloseTo(0.1, 2);
+  });
+
+  it("drops a knocked seed in an arc: up a little, then down", () => {
+    const from = { x: 1, y: 3, z: 0.2 };
+    const vel = { x: 0.3, y: 0.9, z: 1 };
+    expect(seedFlight(from, vel, 0)).toEqual(from);
+    expect(seedFlight(from, vel, 0.1).y).toBeGreaterThan(3);
+    const later = seedFlight(from, vel, 1);
+    expect(later.y).toBeCloseTo(3 + 0.9 - SEED_GRAVITY / 2);
+    expect(later.x).toBeCloseTo(1.3);
+    expect(later.z).toBeCloseTo(1.2);
+    expect(SEED_KNOCK_CHANCE).toBeGreaterThan(0);
+    expect(SEED_KNOCK_CHANCE).toBeLessThan(0.5);
   });
 });

@@ -416,6 +416,55 @@ export const CAGE_UP = 1.27;
 export const CAGE_SIZE = 0.46;
 export const CAGE_THICK = 0.15;
 
+/** The cage on its chain, as a pendulum: its angle from hanging straight,
+ * radians (positive swings it toward screen right), and how fast that is
+ * changing. */
+export type Swing = { angle: number; vel: number };
+
+// How the cage swings (#768): a period of about a second and a half, dying
+// away over a few seconds, and never further than `max` whatever pushes it.
+export const SWING_STIFFNESS = 16;
+export const SWING_DAMPING = 1.25;
+export const SWING_MAX = 0.3;
+
+/** The swing `dt` seconds on. `lean` is the angle it would rest at (wind
+ * holds a cage off plumb); a push is given by adding to `vel` beforehand.
+ * Stable for any frame time a browser produces: long gaps are cut into
+ * short steps. */
+export function swingStep(swing: Swing, dt: number, lean = 0): Swing {
+  let { angle, vel } = swing;
+  let left = Math.min(Math.max(dt, 0), 0.25);
+  while (left > 1e-6) {
+    const h = Math.min(left, 1 / 120);
+    vel += (-SWING_STIFFNESS * (angle - lean) - SWING_DAMPING * vel) * h;
+    angle += vel * h;
+    left -= h;
+  }
+  if (Math.abs(angle) > SWING_MAX) {
+    angle = Math.sign(angle) * SWING_MAX;
+    vel = 0;
+  }
+  return { angle, vel };
+}
+
+// A seed knocked off the shelf (#767): how often a bout of pecking sends
+// one over the edge, how hard it falls (slower than life, so it can be
+// seen), and how long before the shelf has a seed there again, seconds.
+export const SEED_KNOCK_CHANCE = 0.3;
+export const SEED_GRAVITY = 5.5;
+export const SEED_BACK_S = { min: 45, more: 45 };
+
+export type Vec3 = { x: number; y: number; z: number };
+
+/** Where a knocked seed is `t` seconds after it left `from` at `vel`. */
+export function seedFlight(from: Vec3, vel: Vec3, t: number): Vec3 {
+  return {
+    x: from.x + vel.x * t,
+    y: from.y + vel.y * t - 0.5 * SEED_GRAVITY * t * t,
+    z: from.z + vel.z * t,
+  };
+}
+
 /** One way of holding on to the suet cage: where the feet are from the
  * cage's middle, which way the bird is turned (as `Perch.facing`), and how
  * far it is rolled over as the viewer sees it, radians (0 is upright,
