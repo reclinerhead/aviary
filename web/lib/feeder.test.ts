@@ -33,7 +33,15 @@ import {
   seedScatter,
   songWaitMs,
 } from "./feeder";
-import { REGIONS, speciesLook, lookFrom, PLAIN_LOOK, DRESSED_SPECIES, LOOK_ENTRIES } from "./feederSpecies";
+import {
+  REGIONS,
+  speciesLook,
+  lookFrom,
+  PLAIN_LOOK,
+  DRESSED_SPECIES,
+  LOOK_ENTRIES,
+  wingEdgeColor,
+} from "./feederSpecies";
 
 function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
   return {
@@ -546,3 +554,39 @@ describe("seedScatter", () => {
   });
 });
 
+
+describe("wingEdgeColor", () => {
+  const luma = (hex: string) =>
+    [1, 3, 5].reduce((sum, i, k) => sum + parseInt(hex.slice(i, i + 2), 16) * [0.2126, 0.7152, 0.0722][k], 0) / 255;
+
+  it("is the wing's colour brought most of the way to a warm white", () => {
+    const edge = wingEdgeColor("#7f8489");
+    expect(edge).toMatch(/^#[0-9a-f]{6}$/);
+    expect(luma(edge)).toBeGreaterThan(luma("#7f8489") + 0.2);
+    // A red wing's edges are still reddish, not grey.
+    const red = wingEdgeColor("#b03020");
+    expect(parseInt(red.slice(1, 3), 16)).toBeGreaterThan(parseInt(red.slice(5, 7), 16));
+  });
+
+  it("barely lifts a very dark wing", () => {
+    const edge = wingEdgeColor("#141414");
+    expect(luma(edge)).toBeGreaterThan(luma("#141414"));
+    expect(luma(edge)).toBeLessThan(0.35);
+  });
+
+  it("gives every species in the table a readable edge", () => {
+    for (const entry of LOOK_ENTRIES) {
+      const wing = entry.colors.wing;
+      // Paler than the wing, or on a white wing a shade darker.
+      expect(Math.abs(luma(wingEdgeColor(wing)) - luma(wing)), entry.species_sci).toBeGreaterThan(0.08);
+    }
+  });
+
+  it("shades a white wing, which cannot go paler", () => {
+    expect(luma(wingEdgeColor("#fafafa"))).toBeLessThan(luma("#fafafa") - 0.1);
+  });
+
+  it("falls back to the pale edge for a colour it cannot read", () => {
+    expect(wingEdgeColor("blue")).toBe("#f4f0e6");
+  });
+});

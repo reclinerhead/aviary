@@ -29,8 +29,10 @@ in code (web/components/FeederScene.tsx):
 Colour is by NAMED MATERIAL, one flat colour each. The names are the contract
 with web/lib/feederSpecies.ts, which recolours them per species: back,
 breast, belly, crown, cheek, throat, eye, beak, crest, wing, wingtip, tail,
-tailtip, leg. The colours here are only the plain bird's. (`glint`, the
-light in the eye, is the one material no species recolours.)
+tailtip, leg. The colours here are only the plain bird's. Two materials are
+not a species' choice: `glint`, the light in the eye, and `wingedge`, the
+pale edging on the wing feathers, which the scene works out from the
+species' wing colour.
 
 Blender is Z up and this bird faces -Y, so in the exported file (Y up) it
 faces +Z with its left wing toward +X.
@@ -57,6 +59,7 @@ MATERIALS = {
     "crest": (0.40, 0.31, 0.23),
     "wing": (0.36, 0.29, 0.22),
     "wingtip": (0.26, 0.21, 0.17),
+    "wingedge": (0.62, 0.55, 0.46),
     "tail": (0.33, 0.27, 0.21),
     "tailtip": (0.26, 0.21, 0.17),
     "leg": (0.32, 0.26, 0.22),
@@ -99,8 +102,8 @@ def refine(stations, steps):
                 )
                 point.append(v)
             # A radius never dips below nothing beside a pointed end.
-            point[2] = max(point[2], 0.01)
-            point[3] = max(point[3], 0.01)
+            for r in range(2, len(point)):
+                point[r] = max(point[r], 0.01)
             out.append(tuple(round(v, 6) for v in point))
     out.append(tuple(stations[-1]))
     return out
@@ -124,18 +127,23 @@ class Mesh:
         """A closed hull through cross-sections along Y, nose to tail.
 
         Each station is (y, z, rx, rz): an ellipse of `sides` points centred
-        at height z. A zero radius closes the hull to a point. `material` is
-        a name, or a function of a face's centre (x, y, z) returning one.
+        at height z. A fifth number makes it egg-shaped: rz is then the
+        radius above the centre and the fifth the radius below (a flatter
+        crown over a fuller chin). A zero radius closes the hull to a point.
+        `material` is a name, or a function of a face's centre (x, y, z)
+        returning one.
         """
         rings = []
-        for y, z, rx, rz in refine(stations, LENGTH_STEPS):
+        for y, z, rx, rz, *rest in refine(stations, LENGTH_STEPS):
+            down = rest[0] if rest else rz
             if rx == 0 and rz == 0:
                 rings.append([(0.0, y, z)])
                 continue
             ring = []
             for i in range(sides):
                 a = 2 * math.pi * (i + 0.5) / sides
-                ring.append((rx * math.sin(a), y, z + rz * math.cos(a)))
+                c = math.cos(a)
+                ring.append((rx * math.sin(a), y, z + (rz if c > 0 else down) * c))
             rings.append(ring)
         for a, b in zip(rings, rings[1:]):
             for i in range(sides):
@@ -149,7 +157,13 @@ class Mesh:
                 self._add(pts, material)
 
     def plate(self, outline, thickness, material):
-        """A thin slab: `outline` is (x, y) points, anticlockwise from above."""
+        """A thin slab: `outline` is (x, y) points, in either direction round."""
+        area = sum(
+            x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(outline, outline[1:] + outline[:1])
+        )
+        if area < 0:
+            # Wound so that every face looks outward, whichever way it came.
+            outline = outline[::-1]
         h = thickness / 2
         top = [(x, y, h) for x, y in outline]
         bottom = [(x, y, -h) for x, y in outline]
@@ -244,15 +258,17 @@ def body_mesh():
     m = Mesh()
     m.loft(
         [
-            (-0.40, 0.03, 0, 0),
-            (-0.36, 0.03, 0.09, 0.10),
-            (-0.29, 0.02, 0.17, 0.18),
-            (-0.18, 0.00, 0.235, 0.245),
-            (-0.05, -0.01, 0.26, 0.265),
-            (0.08, 0.00, 0.25, 0.25),
-            (0.20, 0.025, 0.205, 0.20),
-            (0.31, 0.055, 0.14, 0.13),
-            (0.41, 0.08, 0.075, 0.065),
+            # The shoulders stand high, so the head sits into the body with
+            # no neck showing, and the rump runs out long toward the tail.
+            (-0.40, 0.05, 0, 0),
+            (-0.36, 0.05, 0.10, 0.11),
+            (-0.29, 0.04, 0.18, 0.19),
+            (-0.18, 0.015, 0.235, 0.24),
+            (-0.05, -0.005, 0.25, 0.25),
+            (0.08, 0.00, 0.235, 0.23),
+            (0.20, 0.025, 0.19, 0.18),
+            (0.31, 0.055, 0.13, 0.12),
+            (0.41, 0.08, 0.07, 0.06),
             (0.49, 0.10, 0, 0),
         ],
         BODY_SIDES,
@@ -261,41 +277,52 @@ def body_mesh():
     return m
 
 
+# The skull's middle, local to the neck joint: forward of it and a little up.
+HEAD_Y, HEAD_Z = -0.09, 0.10
+# Where the face ends and the beak begins, ahead of the skull's middle.
+FACE_FRONT = 0.215
+
+
 def head_mesh():
-    # Local to the neck joint; the skull sits forward of and above it.
-    cy, cz, r = -0.09, 0.13, 0.19
+    """Not a ball: the crown is flatter than the chin is full, and the face
+    draws forward to the beak, the way a songbird's does."""
+    cy, cz = HEAD_Y, HEAD_Z
 
     def region(c):
         _, y, z = c
-        if z > cz + 0.035:
+        # The cap comes down to the eye, and the cheek between cap and
+        # throat narrows to nothing where the face meets the beak.
+        open_ = min(1.0, max(0.0, (y - (cy - FACE_FRONT)) / 0.14))
+        if z > cz - 0.02 + 0.04 * open_:
             return "crown"
-        if y < cy - 0.02 and z < cz - 0.04:
+        if y < cy - 0.02 and z < cz - 0.02 - 0.03 * open_:
             return "throat"
         return "cheek"
 
     m = Mesh()
     m.loft(
         [
-            (cy - r, cz - 0.01, 0, 0),
-            (cy - 0.165, cz - 0.005, 0.094, 0.096),
-            (cy - 0.11, cz, 0.155, 0.157),
-            (cy - 0.03, cz, 0.188, 0.19),
-            (cy + 0.06, cz, 0.18, 0.182),
-            (cy + 0.13, cz, 0.139, 0.142),
-            (cy + r, cz - 0.01, 0, 0),
+            (cy - FACE_FRONT, cz - 0.02, 0, 0, 0),
+            (cy - 0.19, cz - 0.02, 0.06, 0.05, 0.06),
+            (cy - 0.14, cz - 0.01, 0.125, 0.10, 0.12),
+            (cy - 0.06, cz, 0.175, 0.14, 0.165),
+            (cy + 0.03, cz, 0.185, 0.15, 0.175),
+            (cy + 0.11, cz - 0.005, 0.16, 0.135, 0.16),
+            (cy + 0.17, cz - 0.02, 0.10, 0.09, 0.11),
+            (cy + 0.20, cz - 0.02, 0, 0, 0),
         ],
         HEAD_SIDES,
         region,
     )
     for side in (1, -1):
-        m.gem((side * 0.155, cy - 0.085, cz + 0.035), (0.028, 0.038, 0.038), "eye")
-        m.gem((side * 0.178, cy - 0.098, cz + 0.05), (0.008, 0.011, 0.011), "glint")
+        m.gem((side * 0.142, cy - 0.095, cz + 0.035), (0.026, 0.034, 0.034), "eye")
+        m.gem((side * 0.163, cy - 0.106, cz + 0.048), (0.008, 0.010, 0.010), "glint")
     return m
 
 
 def beak_mesh(length, depth):
     """Half a beak, local to the gape hinge: a wedge running forward (-Y)."""
-    w, back = 0.062, 0.05
+    w, back = 0.048, 0.05
     tip = (0.0, -length, 0.0)
     left, right = (w, back, 0.0), (-w, back, 0.0)
     ridge = (0.0, back, depth)
@@ -327,29 +354,66 @@ def crest_mesh():
     return m
 
 
+def strip(mesh, x0, x1, y_in, y_out, width, thickness, material):
+    """A feather's pale edge: a narrow band along the span from (x0, y_in)
+    to (x1, y_out), a little thicker than the wing so it stands proud of
+    both faces."""
+    h = width / 2
+    mesh.plate(
+        [(x0, y_in - h), (x0, y_in + h), (x1, y_out + h), (x1, y_out - h)],
+        thickness,
+        material,
+    )
+
+
+# Where the flight feathers' pale edges run, as distances back from the
+# shoulder line, and where the covert row ends in its pale bar.
+FEATHER_LINES = (0.095, 0.15, 0.205)
+COVERT_EDGE = 0.02
+
+
 def wing_meshes():
     """The left wing, spread: an inner and an outer plate, each local to its
-    own joint (shoulder, wrist), spanning +X with the leading edge at -Y."""
+    own joint (shoulder, wrist), spanning +X with the leading edge at -Y.
+
+    Each plate is layered the way a wing is. Along the leading edge lies a
+    row of coverts, a step thicker, ending in a pale bar; behind it the
+    flight feathers, their pale edges running out along the span and
+    drawing together at the tip. Folded, those rows run the length of the
+    wing, which is how a perched bird's wing reads."""
     inner = Mesh()
     # The trailing edges are notched: a run of feather tips, not a board.
     inner.plate(
         [
-            (0.0, -0.11), (0.0, 0.25), (0.10, 0.27), (0.13, 0.235), (0.23, 0.26),
-            (0.26, 0.225), (0.36, 0.25), (0.40, 0.22), (0.40, -0.09),
+            (0.06, -0.11), (0.0, -0.05), (0.0, 0.19), (0.05, 0.25), (0.10, 0.265), (0.13, 0.24), (0.23, 0.255),
+            (0.26, 0.23), (0.36, 0.245), (0.40, 0.22), (0.40, -0.09),
         ],
         0.022,
         "wing",
     )
+    inner.plate(
+        [(0.06, -0.11), (0.0, -0.05), (0.0, COVERT_EDGE), (0.40, COVERT_EDGE), (0.40, -0.09)],
+        0.036,
+        "wing",
+    )
+    strip(inner, 0.0, 0.40, COVERT_EDGE + 0.012, COVERT_EDGE + 0.012, 0.024, 0.04, "wingedge")
+    for y in FEATHER_LINES:
+        strip(inner, 0.03, 0.40, y, y, 0.016, 0.03, "wingedge")
     outer = Mesh()
     outer.plate(
         [
-            (0.0, -0.09), (0.0, 0.22), (0.08, 0.25), (0.11, 0.21), (0.20, 0.245),
-            (0.23, 0.205), (0.32, 0.23), (0.35, 0.185), (0.43, 0.20), (0.45, 0.15),
+            (0.0, -0.09), (0.0, 0.22), (0.08, 0.245), (0.11, 0.215), (0.20, 0.24),
+            (0.23, 0.21), (0.32, 0.225), (0.35, 0.19), (0.43, 0.20), (0.45, 0.155),
             (0.52, 0.14), (0.53, 0.07), (0.30, -0.05),
         ],
         0.018,
         "wingtip",
     )
+    outer.plate([(0.0, -0.09), (0.0, COVERT_EDGE), (0.20, COVERT_EDGE - 0.01), (0.20, -0.064)], 0.032, "wing")
+    strip(outer, 0.0, 0.20, COVERT_EDGE + 0.012, COVERT_EDGE + 0.002, 0.024, 0.036, "wingedge")
+    for y in FEATHER_LINES:
+        # Toward the tip the edges close up, as the primaries do.
+        strip(outer, 0.0, 0.47, y, 0.075 + (y - 0.02) * 0.33, 0.016, 0.026, "wingedge")
     return inner, outer
 
 
@@ -384,15 +448,16 @@ def build():
     body = make_object("body", body_mesh(), (0, 0, 0.38), bird, mats)
 
     head = make_object("head", head_mesh(), (0, -0.25, 0.12), body, mats)
-    gape = (0, -0.09 - 0.19 + 0.025, 0.12)
-    make_object("beak_upper", beak_mesh(0.20, 0.05), gape, head, mats)
-    make_object("beak_lower", beak_mesh(0.17, -0.04), gape, head, mats)
-    make_object("crest", crest_mesh(), (0, 0.0, 0.31), head, mats)
+    # A short, stout beak, set where the face ends.
+    gape = (0, HEAD_Y - FACE_FRONT + 0.03, HEAD_Z - 0.02)
+    make_object("beak_upper", beak_mesh(0.12, 0.042), gape, head, mats)
+    make_object("beak_lower", beak_mesh(0.105, -0.03), gape, head, mats)
+    make_object("crest", crest_mesh(), (0, 0.0, HEAD_Z + 0.15), head, mats)
 
     make_object("tail", tail_mesh(), (0, 0.40, 0.09), body, mats)
 
     inner, outer = wing_meshes()
-    shoulder = (0.19, -0.13, 0.13)
+    shoulder = (0.25, -0.13, 0.14)
     wing_l = make_object("wing_L_1", inner, shoulder, body, mats)
     make_object("wing_L_2", outer, (0.40, 0, 0), wing_l, mats)
     wing_r = make_object(
