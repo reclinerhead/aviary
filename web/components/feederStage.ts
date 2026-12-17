@@ -15,14 +15,17 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   BEAK_MAX_RAD,
   beakAt,
+  focusFrame,
   nextPhase,
   peckPose,
   perchLayout,
   seedScatter,
   sceneFrame,
+  tappedBird,
   type BirdPhase,
   type FeederBird,
   type PerchLayout,
+  type TapTarget,
 } from "@/lib/feeder";
 import type { Sky } from "@/lib/feederSky";
 import {
@@ -594,6 +597,33 @@ export class FeederStage {
     return true;
   }
 
+  /** The bird the visitor tapped, held close until let go (#752). */
+  private focus: string | null = null;
+
+  /** Hold the camera on one bird, or (null) let it frame the feeder again.
+   * A bird that leaves lets go of the camera by itself. */
+  setFocus(species_sci: string | null): void {
+    this.focus = species_sci;
+  }
+
+  /** Which bird is at this point of the canvas, in CSS pixels from its top
+   * left: a bird on its perch, or null. */
+  pick(x: number, y: number): string | null {
+    const targets: TapTarget[] = [];
+    for (const [sci, a] of this.actors) {
+      if (a.phase === "arriving" || a.phase === "leaving") continue;
+      const p = a.root.position;
+      const tall = 0.42 * a.size;
+      this.tmp.set(p.x, p.y + tall, p.z).project(this.camera);
+      const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      this.tmp.set(p.x, p.y + tall + 0.5 * a.size, p.z).project(this.camera);
+      const top = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      targets.push({ id: sci, x: cx, y: cy, r: Math.abs(cy - top) });
+    }
+    return tappedBird(targets, x, y);
+  }
+
   phaseOf(species_sci: string): BirdPhase {
     return this.actors.get(species_sci)?.phase ?? "gone";
   }
@@ -960,7 +990,11 @@ export class FeederStage {
     const occupied = [...this.actors.values()]
       .filter((a) => a.phase !== "leaving" && a.t >= -0.8)
       .map((a) => a.bird.perch);
-    const want = sceneFrame(this.layout, occupied, this.aspect);
+    const held = this.focus ? this.actors.get(this.focus) : undefined;
+    const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
+    const want = close
+      ? focusFrame(this.layout, held.bird.perch, this.aspect)
+      : sceneFrame(this.layout, occupied, this.aspect);
     // Pull back to watch a bird come in or go, as far as the whole feeder
     // and a little more; past that it simply crosses the edge of the frame.
     const whole = sceneFrame(this.layout, [], this.aspect);
@@ -970,7 +1004,8 @@ export class FeederStage {
     let y0 = want.cy - want.halfH;
     let y1 = want.cy + want.halfH;
     for (const a of this.actors.values()) {
-      if (!a.flight || a.t < 0) continue;
+      // A bird being looked at closely is not left for one flying past.
+      if (close || !a.flight || a.t < 0) continue;
       const p = a.root.position;
       if (p.z > 3 || p.z < -12) continue;
       const x = Math.min(whole.cx + reach * this.aspect, Math.max(whole.cx - reach * this.aspect, p.x));

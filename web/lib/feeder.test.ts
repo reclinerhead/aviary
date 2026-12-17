@@ -32,8 +32,14 @@ import {
   peckPose,
   seedScatter,
   songWaitMs,
+  cardBlurb,
+  focusFrame,
+  FOCUS_WIDE_ASPECT,
+  tappedBird,
+  TAP_MIN_RADIUS,
 } from "./feeder";
 import {
+  cardColors,
   REGIONS,
   speciesLook,
   lookFrom,
@@ -603,5 +609,79 @@ describe("wingEdgeColor", () => {
 
   it("falls back to the pale edge for a colour it cannot read", () => {
     expect(wingEdgeColor("blue")).toBe("#f4f0e6");
+  });
+});
+
+describe("tapping a bird (#752)", () => {
+  const layout = perchLayout(16 / 9);
+
+  it("frames the tapped bird as a lone bird, held clear of its card", () => {
+    const alone = sceneFrame(layout, [0], 16 / 9);
+    const wide = focusFrame(layout, 0, 16 / 9);
+    // Card at the right: the camera looks right of the bird, so it sits left.
+    expect(wide.halfH).toBe(alone.halfH);
+    expect(wide.cx).toBeGreaterThan(alone.cx);
+    expect(wide.cy).toBe(alone.cy);
+    const tallLayout = perchLayout(9 / 19);
+    const tallAlone = sceneFrame(tallLayout, [0], 9 / 19);
+    const tall = focusFrame(tallLayout, 0, 9 / 19);
+    // Card at the bottom: the camera looks below the bird, so it sits high.
+    expect(tall.cy).toBeLessThan(tallAlone.cy);
+    expect(tall.cx).toBe(tallAlone.cx);
+    expect(FOCUS_WIDE_ASPECT).toBeCloseTo(23 / 20);
+  });
+
+  it("finds the bird under a finger, and nothing under a tap on the scenery", () => {
+    const birds = [
+      { id: "jay", x: 100, y: 200, r: 60 },
+      { id: "wren", x: 400, y: 200, r: 12 },
+    ];
+    expect(tappedBird(birds, 110, 240)).toBe("jay");
+    expect(tappedBird(birds, 250, 200)).toBeNull();
+    // A small, far bird still answers to a finger.
+    expect(tappedBird(birds, 400 + TAP_MIN_RADIUS - 1, 200)).toBe("wren");
+    expect(tappedBird(birds, 400 + TAP_MIN_RADIUS + 1, 200)).toBeNull();
+    expect(tappedBird([], 0, 0)).toBeNull();
+  });
+
+  it("gives the nearer of two birds that both hold the point", () => {
+    const birds = [
+      { id: "a", x: 100, y: 100, r: 80 },
+      { id: "b", x: 180, y: 100, r: 80 },
+    ];
+    expect(tappedBird(birds, 150, 100)).toBe("b");
+    expect(tappedBird(birds, 130, 100)).toBe("a");
+  });
+
+  it("cuts a description to whole sentences that fit the card", () => {
+    expect(cardBlurb(null)).toBe("");
+    expect(cardBlurb("  A small   bird. ")).toBe("A small bird.");
+    const long = "The first sentence is here. The second one follows it. " + "More words about the bird go on. ".repeat(20);
+    const cut = cardBlurb(long, 60);
+    expect(cut).toBe("The first sentence is here. The second one follows it.");
+    const one = cardBlurb("word ".repeat(100), 40);
+    expect(one.length).toBeLessThanOrEqual(41);
+    expect(one.endsWith("…")).toBe(true);
+  });
+
+  it("takes a card's colours from the bird's own", () => {
+    const cardinal = cardColors({ colors: { crown: "#c8321e", back: "#b02a1a", breast: "#d23c28", wing: "#8e2a20" } });
+    expect(cardinal.band).toBe("#c8321e");
+    expect(cardinal.ink).toBe("#ffffff");
+    const goldfinch = cardColors({ colors: { crown: "#141414", back: "#f2d21c", breast: "#f5d820" } });
+    expect(goldfinch.band).toBe("#141414");
+    expect(["#f2d21c", "#f5d820"]).toContain(goldfinch.trim);
+    // A pale band takes dark ink.
+    expect(cardColors({ colors: { crown: "#f0f0f0" } }).ink).toBe("#17212c");
+    // The plain bird gets the Aviary's own.
+    expect(cardColors(PLAIN_LOOK)).toEqual({ band: "#33475b", ink: "#ffffff", trim: "#d9a441" });
+  });
+
+  it("gives every species in the table a readable band", () => {
+    for (const entry of LOOK_ENTRIES) {
+      const c = cardColors(lookFrom(entry));
+      expect(c.band, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(c.trim, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/i);
+    }
   });
 });

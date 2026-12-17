@@ -11,10 +11,10 @@
 // publishes, and the page works the same against yesterday's listener.
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 // The browser build, for the reason lib/mqtt.browser.d.ts records.
 import mqtt from "mqtt/dist/mqtt.esm";
-import { clipUrl, enhancedClipUrl } from "@/lib/aviary";
+import { clipUrl, enhancedClipUrl, type RosterEntry } from "@/lib/aviary";
 import {
   AUDIO_EVENTS_TOPIC,
   audioEventFrom,
@@ -54,6 +54,7 @@ import {
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES } from "@/lib/feederSpecies";
+import { FeederCard } from "./FeederCard";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -260,9 +261,20 @@ export function FeederScene({
   const labelsRef = useRef<HTMLDivElement>(null);
   const soundRef = useRef<Sound | null>(null);
   /** The scene's two verbs, for the buttons: the effect below owns them. */
-  const controlsRef = useRef<{ goLive: () => void; replay: (p: BusyPeriod) => void; joinSongs: () => void } | null>(
-    null,
-  );
+  const controlsRef = useRef<{
+    goLive: () => void;
+    replay: (p: BusyPeriod) => void;
+    joinSongs: () => void;
+    /** The bird at a point of the canvas, if one is perched there. */
+    pick: (x: number, y: number) => { sci: string; common: string } | null;
+    focus: (sci: string | null) => void;
+    singNow: (sci: string) => void;
+  } | null>(null);
+  /** The bird whose card is up (#752), and whether it is still here. */
+  const [card, setCard] = useState<{ sci: string; common: string } | null>(null);
+  const [cardHere, setCardHere] = useState(true);
+  const cardRef = useRef<string | null>(null);
+  const [roster, setRoster] = useState<Record<string, RosterEntry>>({});
   const [listening, setListening] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liveCount, setLiveCount] = useState(0);
@@ -330,6 +342,8 @@ export function FeederScene({
           if (!onStage().some((b) => b.species_sci === sci)) {
             due.delete(sci);
             unsung.delete(sci);
+            // Its card stays up until it is closed, without the song button.
+            if (cardRef.current === sci) setCardHere(false);
           }
         },
       },
@@ -350,6 +364,7 @@ export function FeederScene({
           unsung.add(sci);
           // Fetch and listen to the clip while the bird flies in.
           void songOf(change.bird);
+          if (cardRef.current === sci) setCardHere(true);
           const at = mode === "replay" ? replayedAt.get(sci) : undefined;
           stage.arrive(change.bird, stagger * n++, at === undefined ? "" : clockText(at));
         } else if (change.kind === "heard") {
@@ -455,7 +470,22 @@ export function FeederScene({
       );
     }
 
-    controlsRef.current = { goLive, replay, joinSongs };
+    controlsRef.current = {
+      goLive,
+      replay,
+      joinSongs,
+      pick: (x, y) => {
+        const sci = stage.pick(x, y);
+        const bird = sci ? onStage().find((b) => b.species_sci === sci) : undefined;
+        return bird ? { sci: bird.species_sci, common: bird.species_common } : null;
+      },
+      focus: (sci) => stage.setFocus(sci),
+      // Asked for from its card: the bird sings as soon as it is free.
+      singNow: (sci) => {
+        if (due.get(sci) === Infinity || !onStage().some((b) => b.species_sci === sci)) return;
+        due.set(sci, Date.now());
+      },
+    };
 
     /** The clip's bytes, decoded. A live event's clip is asked for on the
      * retry schedule (Earl writes it a few seconds after publishing); a
@@ -546,18 +576,26 @@ export function FeederScene({
       return pick === "silent" ? null : saved[pick];
     }
 
+    /** The Aviary's record of every species: the saved best clips for the
+     * swap above, and what a tapped bird's card shows (#752). `today` is
+     * this viewer's own midnight, which the server cannot know. */
     function loadShowcase() {
-      fetch("/aviary/roster", { cache: "no-store" })
+      const midnight = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+      fetch(`/aviary/roster?today=${midnight}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
-        .then((body: { species?: { species_sci?: unknown; showcase?: { clip?: unknown }[] }[] } | null) => {
+        .then((body: { species?: RosterEntry[] } | null) => {
           if (dead || !body || !Array.isArray(body.species)) return;
+          const entries: Record<string, RosterEntry> = {};
           for (const row of body.species) {
-            if (typeof row.species_sci !== "string" || !Array.isArray(row.showcase)) continue;
+            if (typeof row?.species_sci !== "string") continue;
+            entries[row.species_sci] = row;
+            if (!Array.isArray(row.showcase)) continue;
             showcase.set(
               row.species_sci,
               row.showcase.map((slot) => slot.clip).filter((c): c is string => typeof c === "string"),
             );
           }
+          setRoster(entries);
         })
         .catch(() => {});
     }
@@ -790,9 +828,6 @@ export function FeederScene({
     let showcaseTimer: ReturnType<typeof setInterval> | null = null;
 
     function runLive() {
-      // Before the record, so the first birds on screen can use it.
-      loadShowcase();
-      showcaseTimer = setInterval(loadShowcase, SHOWCASE_REFRESH_MS);
       // The last day's record, asked for once: it opens the scene on
       // whoever is already here, and it is what the tiles are cut from.
       const since = Math.floor(Date.now() / 1000) - 86400;
@@ -862,6 +897,10 @@ export function FeederScene({
         setLoaded(true);
         stage.start();
         quietSince = Date.now();
+        // Before the record, so the first birds on screen can use it. The
+        // demo asks too: its birds are made up, but their cards are real.
+        loadShowcase();
+        showcaseTimer = setInterval(loadShowcase, SHOWCASE_REFRESH_MS);
         if (isDemo) runDemo();
         else runLive();
       })
@@ -917,12 +956,51 @@ export function FeederScene({
     [],
   );
 
+  function openCard(bird: { sci: string; common: string }) {
+    cardRef.current = bird.sci;
+    setCard(bird);
+    setCardHere(true);
+    setPicking(false);
+    controlsRef.current?.focus(bird.sci);
+  }
+
+  function closeCard() {
+    cardRef.current = null;
+    setCard(null);
+    controlsRef.current?.focus(null);
+  }
+
+  /** A tap on the scene: a bird opens its card, the scenery closes it. */
+  function tapScene(e: MouseEvent<HTMLCanvasElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const bird = controlsRef.current?.pick(e.clientX - box.left, e.clientY - box.top);
+    if (bird) openCard(bird);
+    else if (card) closeCard();
+  }
+
+  /** The hand cursor over a bird says it can be tapped. */
+  function overScene(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType !== "mouse") return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const bird = controlsRef.current?.pick(e.clientX - box.left, e.clientY - box.top);
+    e.currentTarget.style.cursor = bird ? "pointer" : "";
+  }
+
+  function singFromCard() {
+    if (!card) return;
+    // The tap that asks for the song is leave enough to turn the sound on.
+    if (!listening) toggleListening();
+    controlsRef.current?.singNow(card.sci);
+  }
+
   function watchLive() {
+    closeCard();
     setPicking(false);
     controlsRef.current?.goLive();
   }
 
   function watch(period: BusyPeriod) {
+    closeCard();
     setPicking(false);
     controlsRef.current?.replay(period);
   }
@@ -937,7 +1015,12 @@ export function FeederScene({
     // Above the site's seasonal snowfall (components/Winter.tsx, z-40): this
     // page's weather is the real weather, so its snow is its own.
     <main className="fixed inset-0 z-50 overflow-hidden bg-[#b9d3e6] select-none">
-      <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
+      <canvas
+        ref={canvasRef}
+        onClick={tapScene}
+        onPointerMove={overScene}
+        className="absolute inset-0 block h-full w-full"
+      />
       <div ref={labelsRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
       <div className="absolute top-3 left-3 flex items-center gap-2">
@@ -1057,6 +1140,24 @@ export function FeederScene({
 
       {debug && clipNote && (
         <p className="absolute bottom-20 left-2 font-mono text-[10px] text-[#22344a]">{clipNote}</p>
+      )}
+
+      {card && (
+        <FeederCard
+          species_sci={card.sci}
+          species_common={card.common}
+          entry={roster[card.sci] ?? null}
+          here={cardHere}
+          lastHeard={
+            cardHere
+              ? "Here now"
+              : roster[card.sci]?.last_ts
+                ? agoText(Math.max(0, now - (roster[card.sci].last_ts ?? now)))
+                : null
+          }
+          onSong={singFromCard}
+          onClose={closeCard}
+        />
       )}
     </main>
   );

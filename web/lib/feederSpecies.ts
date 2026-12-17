@@ -106,5 +106,37 @@ export function wingEdgeColor(wing: string): string {
   return "#" + from.map((c, i) => Math.round(c + (to[i] - c) * mix).toString(16).padStart(2, "0")).join("");
 }
 
+/** A species' card colours (#752), taken from its own plumage the way a
+ * trading card takes a team's: the crown for the band across the top, the
+ * brightest of its body colours for the trim, and ink that reads on the
+ * band. The plain bird gets the Aviary's slate and gold. */
+export type CardColors = { band: string; ink: string; trim: string };
+
+export function cardColors(look: SpeciesLook): CardColors {
+  const c = look.colors;
+  const band = c.crown ?? c.back ?? "#33475b";
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const luma = (hex: string) => {
+    const [r, g, b] = rgb(hex);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const vivid = (hex: string) => {
+    const [r, g, b] = rgb(hex);
+    return Math.max(r, g, b) - Math.min(r, g, b);
+  };
+  let trim = "#d9a441";
+  let best = 0.18;
+  for (const region of ["back", "breast", "wing", "belly", "cheek"] as const) {
+    const hex = c[region];
+    // The trim must stand apart from the band it borders.
+    if (!hex || Math.abs(luma(hex) - luma(band)) < 0.12) continue;
+    if (vivid(hex) > best) {
+      best = vivid(hex);
+      trim = hex;
+    }
+  }
+  return { band, ink: luma(band) > 0.55 ? "#17212c" : "#ffffff", trim };
+}
+
 /** Every species with its own look, for the demo's cast. */
 export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.species_sci);
