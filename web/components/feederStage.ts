@@ -16,7 +16,9 @@ import {
   BEAK_MAX_RAD,
   beakAt,
   nextPhase,
+  peckPose,
   perchLayout,
+  seedScatter,
   sceneFrame,
   type BirdPhase,
   type FeederBird,
@@ -47,6 +49,16 @@ const PERCH_Z = 0;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
 const FOLD_S = 0.4;
+// A full dip at the seed: how far the body tips forward, the head goes down
+// and the tail comes up, radians.
+const PECK_BODY = 0.95;
+const PECK_HEAD = 0.68;
+const PECK_TAIL = 0.3;
+// The shelf each row of birds stands on, and the seed scattered on it.
+const SHELF_DEPTH = 0.62;
+const SHELF_Z = 0.14;
+const SEEDS_PER_PERCH = 16;
+const SEED_COLORS = ["#2b2622", "#d9c08a", "#efe6d2"];
 // The folded wing: swept back along the body, rolled against its side, and
 // shortened, since rigid plates cannot tuck the way feathers do.
 const FOLD_YAW = 1.38;
@@ -95,6 +107,11 @@ type Actor = {
   lookIn: number;
   hopIn: number;
   hop: number;
+  /** Seconds until the next bout at the seed; seconds into this one, or -1. */
+  peckIn: number;
+  peckT: number;
+  pecks: number;
+  dip: number;
   beak: number;
   song: Song | null;
   seed: number;
@@ -362,6 +379,10 @@ export class FeederStage {
       lookIn: 1,
       hopIn: 4 + rnd() * 6,
       hop: 1,
+      peckIn: 2.5 + rnd() * 4,
+      peckT: -1,
+      pecks: 0,
+      dip: 0,
       beak: 0,
       song: null,
       seed,
@@ -573,8 +594,43 @@ export class FeederStage {
         a.headTiltTo = (rnd() - 0.5) * 0.5;
         a.lookIn = 0.5 + rnd() * 2.4;
       }
+      // Between songs a bird eats: a few quick pecks at the seed on the
+      // shelf, then it straightens and works the seed in its beak.
+      let dipTo = 0;
+      if (a.phase === "perched" && a.hop >= 1) {
+        if (a.peckT < 0) {
+          a.peckIn -= dt;
+          if (a.peckIn <= 0) {
+            const rnd = rand01(a.seed + Math.floor(this.clock * 977));
+            a.peckT = 0;
+            a.pecks = 2 + Math.floor(rnd() * 3);
+            a.peckIn = 3 + rnd() * 7;
+          }
+        } else {
+          a.peckT += dt;
+          const pose = peckPose(a.peckT, a.pecks);
+          if (pose.done) a.peckT = -1;
+          dipTo = pose.dip;
+          beakTo = pose.beak;
+          if (pose.dip > 0) {
+            // Eyes on the seed, and no hop mid-peck.
+            a.headYawTo = 0;
+            a.headTiltTo = 0;
+            a.lookIn = Math.max(a.lookIn, 0.25);
+            a.hopIn = Math.max(a.hopIn, 0.8);
+          }
+        }
+      } else {
+        // A song (or a hop) interrupts the meal.
+        a.peckT = -1;
+      }
+      a.dip = approach(a.dip, dipTo, 30, dt);
+      bodyPitch += a.dip * PECK_BODY;
+      headPitch += a.dip * PECK_HEAD;
+      tailPitch += a.dip * PECK_TAIL;
+      lift -= a.dip * 0.05;
       a.hopIn -= dt;
-      if (a.hopIn <= 0 && a.phase === "perched") {
+      if (a.hopIn <= 0 && a.phase === "perched" && a.peckT < 0) {
         a.hop = 0;
         a.hopIn = 5 + (a.seed % 7) + Math.sin(this.clock) * 2;
       }
@@ -596,7 +652,7 @@ export class FeederStage {
     // A landing, and now and then a restless bird, bounces on the perch.
     if (a.hop < 1) {
       a.hop = Math.min(1, a.hop + dt / 0.45);
-      lift = -Math.sin(a.hop * Math.PI * 2) * (1 - a.hop) * 0.09;
+      lift += -Math.sin(a.hop * Math.PI * 2) * (1 - a.hop) * 0.09;
     }
 
     a.fold = foldTo > a.fold ? Math.min(foldTo, a.fold + dt / FOLD_S) : Math.max(foldTo, a.fold - dt / 0.18);
@@ -730,10 +786,34 @@ export class FeederStage {
     };
     add(new THREE.BoxGeometry(0.2, top, 0.2), dark, 0, top / 2, -0.22);
     for (const y of ys) {
-      const rail = add(new THREE.CylinderGeometry(0.05, 0.05, span, 6), wood, 0, y - 0.05, PERCH_Z);
-      rail.rotation.z = Math.PI / 2;
+      // A shelf, not a rail: somewhere for the seed to lie (and the birds'
+      // shadows to fall).
+      add(new THREE.BoxGeometry(span, 0.06, SHELF_DEPTH), wood, 0, y - 0.03, PERCH_Z + SHELF_Z);
       add(new THREE.BoxGeometry(0.12, 0.12, 0.3), dark, 0, y - 0.05, -0.1);
     }
+    // Seed around every perch, thicker where a bird stands.
+    const perches = this.layout.perches;
+    const seeds = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.03, 0),
+      new THREE.MeshLambertMaterial({ flatShading: true }),
+      perches.length * SEEDS_PER_PERCH,
+    );
+    const at = new THREE.Object3D();
+    const tint = new THREE.Color();
+    perches.forEach((perch, k) => {
+      seedScatter(k * 7919 + 13, SEEDS_PER_PERCH).forEach((seed, i) => {
+        at.position.set(perch.x + seed.x, perch.y + 0.012, PERCH_Z + seed.z);
+        at.rotation.set(0, seed.turn, 0);
+        at.scale.set(1, 0.6, seed.kind === 0 ? 1.8 : 1.2);
+        at.updateMatrix();
+        seeds.setMatrixAt(k * SEEDS_PER_PERCH + i, at.matrix);
+        seeds.setColorAt(k * SEEDS_PER_PERCH + i, tint.set(SEED_COLORS[seed.kind]));
+      });
+    });
+    seeds.instanceMatrix.needsUpdate = true;
+    if (seeds.instanceColor) seeds.instanceColor.needsUpdate = true;
+    seeds.receiveShadow = true;
+    this.feeder.add(seeds);
     add(new THREE.BoxGeometry(1.0, 0.5, 0.6), wood, 0, top + 0.25, -0.22);
     add(new THREE.BoxGeometry(1.5, 0.07, 0.95), dark, 0, top - 0.02, -0.22);
     const roof = add(new THREE.ConeGeometry(1.05, 0.55, 4), "#8a3a2e", 0, top + 0.78, -0.22);

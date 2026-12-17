@@ -501,6 +501,78 @@ export function clipGainCurve(
   return out;
 }
 
+// --- Eating -------------------------------------------------------------------
+
+/** One bout at the seed: the bird leans in, pecks a few times, straightens
+ * and works the seed in its beak. Seconds for each part. */
+export const PECK_LEAN_S = 0.22;
+export const PECK_EACH_S = 0.36;
+export const PECK_RISE_S = 0.28;
+export const PECK_HUSK_S = 0.75;
+/** How far down the bird holds itself between pecks, of a full dip. */
+export const PECK_HOLD = 0.62;
+
+export type PeckPose = {
+  /** 0 upright, 1 beak on the seed. */
+  dip: number;
+  /** The beak's opening, 0 to 1: a snap at each peck, then husking. */
+  beak: number;
+  /** The bout is over. */
+  done: boolean;
+};
+
+export function peckBoutS(pecks: number): number {
+  return PECK_LEAN_S + Math.max(1, pecks) * PECK_EACH_S + PECK_RISE_S + PECK_HUSK_S;
+}
+
+/** The pose `tS` seconds into a bout of `pecks` pecks. Pecks are quick jabs
+ * from a held crouch, not a nod: a bird's head goes down fast and comes back
+ * part way. */
+export function peckPose(tS: number, pecks: number): PeckPose {
+  const n = Math.max(1, Math.floor(pecks));
+  const ease = (x: number) => {
+    const c = Math.min(1, Math.max(0, x));
+    return c * c * (3 - 2 * c);
+  };
+  if (tS < 0) return { dip: 0, beak: 0, done: false };
+  let t = tS;
+  if (t < PECK_LEAN_S) return { dip: PECK_HOLD * ease(t / PECK_LEAN_S), beak: 0, done: false };
+  t -= PECK_LEAN_S;
+  if (t < n * PECK_EACH_S) {
+    const u = (t % PECK_EACH_S) / PECK_EACH_S;
+    // Down in the first third, a touch, back to the crouch.
+    const jab = u < 0.3 ? ease(u / 0.3) : 1 - ease((u - 0.3) / 0.7);
+    return { dip: PECK_HOLD + (1 - PECK_HOLD) * jab, beak: jab > 0.8 ? 0.35 : 0, done: false };
+  }
+  t -= n * PECK_EACH_S;
+  if (t < PECK_RISE_S) return { dip: PECK_HOLD * (1 - ease(t / PECK_RISE_S)), beak: 0.12, done: false };
+  t -= PECK_RISE_S;
+  if (t < PECK_HUSK_S) {
+    return { dip: 0, beak: 0.3 * Math.abs(Math.sin((t / PECK_HUSK_S) * Math.PI * 3)), done: false };
+  }
+  return { dip: 0, beak: 0, done: true };
+}
+
+/** Where the seed lies on a row's shelf: `count` spots around each perch,
+ * seeded so the scatter never reshuffles. x along the shelf, z toward the
+ * viewer, both relative to the perch; kind picks the seed's colour. */
+export type Seed = { x: number; z: number; turn: number; kind: number };
+
+export function seedScatter(seed: number, count: number, reach = 0.55, depth = 0.36): Seed[] {
+  let state = (seed >>> 0) || 1;
+  const rnd = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const out: Seed[] = [];
+  for (let i = 0; i < count; i++) {
+    // Two draws averaged: thicker near the bird, thinning toward the ends.
+    const x = (rnd() + rnd() - 1) * reach;
+    out.push({ x, z: 0.04 + rnd() * depth, turn: rnd() * Math.PI, kind: Math.floor(rnd() * 3) });
+  }
+  return out;
+}
+
 /** How many birds may sing at once. Two voices overlap like a yard; more
  * than that and nobody can be told apart. */
 export const MAX_SINGERS = 2;
