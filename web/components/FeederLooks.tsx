@@ -6,7 +6,7 @@
 // so a hundred birds cost one context. three.js arrives with this route and
 // the feeder's, and no other.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MODEL_URL, dressBird, poseAtRest, type Rim } from "@/components/feederStage";
@@ -74,6 +74,12 @@ function drawLooks(
 
 function Card({ entry, shot }: { entry: LookEntry; shot: string | undefined }) {
   const [noPortrait, setNoPortrait] = useState(false);
+  const portrait = useRef<HTMLImageElement>(null);
+  // A portrait that failed before the page woke up never fires onError.
+  useEffect(() => {
+    const img = portrait.current;
+    if (img && img.complete && img.naturalWidth === 0) setNoPortrait(true);
+  }, []);
   const hand = entry.source === "hand";
   return (
     <article className="overflow-hidden rounded-lg border border-black/10 bg-white text-neutral-900 shadow-sm">
@@ -82,6 +88,7 @@ function Card({ entry, shot }: { entry: LookEntry; shot: string | undefined }) {
           {!noPortrait && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              ref={portrait}
               src={`/aviary/portrait/${encodeURIComponent(entry.species_sci)}?size=thumb`}
               alt={`${entry.species_common}, portrait`}
               loading="lazy"
