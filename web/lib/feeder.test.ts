@@ -16,7 +16,12 @@ import {
   birdsFromRecent,
   biquad,
   GAIN_DEFAULTS,
+  backgroundRatio,
   clipGainCurve,
+  CLEAN_RATIO,
+  gainFloorFor,
+  NOISY_FLOOR,
+  NOISY_RATIO,
   clipRetryAt,
   demoSong,
   perchPan,
@@ -1044,5 +1049,39 @@ describe("filling a quiet spell", () => {
   it("spreads over the birds able to", () => {
     expect(fillerPick(["a", "b", "c"], null, 0)).toBe("a");
     expect(fillerPick(["a", "b", "c"], null, 0.99)).toBe("c");
+  });
+});
+
+describe("a noisy clip's volume", () => {
+  // An envelope of `n` frames: background everywhere, notes on a tenth of them.
+  const envelope = (background: number, note: number, n = 900) =>
+    Float32Array.from({ length: n }, (_, i) => (i % 10 === 0 ? note : background));
+
+  it("measures the background beside the notes", () => {
+    expect(backgroundRatio(envelope(0.001, 0.1))).toBeCloseTo(0.01, 3);
+    expect(backgroundRatio(envelope(0.007, 0.1))).toBeCloseTo(0.07, 3);
+    expect(backgroundRatio(new Float32Array(100))).toBe(0);
+    expect(backgroundRatio(new Float32Array(0))).toBe(0);
+  });
+  it("dips fully between the notes of a clean clip", () => {
+    expect(gainFloorFor(0.01)).toBe(GAIN_DEFAULTS.floor);
+    expect(gainFloorFor(CLEAN_RATIO)).toBe(GAIN_DEFAULTS.floor);
+  });
+  it("stays nearly steady on a noisy clip", () => {
+    expect(gainFloorFor(NOISY_RATIO)).toBeCloseTo(NOISY_FLOOR, 6);
+    expect(gainFloorFor(0.09)).toBeCloseTo(NOISY_FLOOR, 6);
+    expect(gainFloorFor(1)).toBeCloseTo(NOISY_FLOOR, 6);
+  });
+  it("moves smoothly between the two", () => {
+    const mid = gainFloorFor((CLEAN_RATIO + NOISY_RATIO) / 2);
+    expect(mid).toBeGreaterThan(GAIN_DEFAULTS.floor);
+    expect(mid).toBeLessThan(NOISY_FLOOR);
+  });
+  it("leaves the curve of a noisy clip with little swing between notes", () => {
+    const track = Float32Array.from({ length: 600 }, (_, i) => (i >= 200 && i < 260 ? 1 : 0));
+    const clean = clipGainCurve(track);
+    const noisy = clipGainCurve(track, undefined, { floor: gainFloorFor(0.08) });
+    expect(clean[230] / clean[450]).toBeGreaterThan(5);
+    expect(noisy[230] / noisy[450]).toBeLessThan(1.3);
   });
 });
