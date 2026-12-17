@@ -15,6 +15,7 @@ import { PRESENT_S } from "@/lib/feeder";
 //   ?retro=<rows>              draw at that many rows, scaled up unsmoothed
 //   ?enh=1                     prefer each clip's enhanced sibling
 //   ?bed=<percent>             the ambient bed's level; 100 is default, 0 off
+//   ?hour=<0-24>               light the scene for that clock hour (16.5 is half past four)
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,11 @@ export function generateMetadata(): Metadata {
 function numberIn(raw: string | undefined, fallback: number, min: number, max: number): number {
   const n = Number(raw);
   return raw && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+}
+
+function hourIn(raw: string | undefined): number | null {
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n >= 0 && n <= 24 ? n : null;
 }
 
 export default async function FeederPage({
@@ -53,6 +59,7 @@ export default async function FeederPage({
       retroRows={one("retro") === undefined ? 0 : numberIn(one("retro"), 270, 120, 720)}
       enhanced={one("enh") === "1"}
       bed={numberIn(one("bed"), 100, 0, 400) / 100}
+      hour={hourIn(one("hour"))}
       debug={one("debug") === "1"}
     />
   );

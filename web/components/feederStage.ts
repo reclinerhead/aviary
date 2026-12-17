@@ -22,6 +22,7 @@ import {
   type FeederBird,
   type PerchLayout,
 } from "@/lib/feeder";
+import type { Sky } from "@/lib/feederSky";
 import { REGIONS, speciesLook, type Region } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
@@ -150,6 +151,12 @@ export class FeederStage {
   private last = 0;
   private clock = 0;
   private disposed = false;
+  private sun = new THREE.DirectionalLight("#fff0d8", 1.9);
+  private fill = new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.5);
+  private skyDome: THREE.Mesh;
+  private disc: THREE.Mesh;
+  /** Shared by every bird's materials: the glow on their edges. */
+  private rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.45 } };
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
 
@@ -164,12 +171,80 @@ export class FeederStage {
     canvas.style.imageRendering = retroRows ? "pixelated" : "auto";
     this.scene.background = new THREE.Color("#b9d3e6");
     this.scene.fog = new THREE.Fog("#cfdfea", 30, 90);
-    this.scene.add(new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.7));
-    const sun = new THREE.DirectionalLight("#fff0d8", 1.9);
-    sun.position.set(4, 7, 6);
-    this.scene.add(sun);
+    this.scene.add(this.fill);
+
+    // The sun casts the birds' shadows onto the feeder and each other. Its
+    // shadow box is fixed around the feeder: nothing else needs one.
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.sun.castShadow = true;
+    const map = Math.min(window.innerWidth, window.innerHeight) < 700 ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(map, map);
+    const box = this.sun.shadow.camera;
+    box.left = -7;
+    box.right = 7;
+    box.top = 7;
+    box.bottom = -7;
+    box.near = 1;
+    box.far = 80;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = 5;
+    this.sun.target.position.set(0, 3.2, 0);
+    this.sun.position.set(4, 10, 6);
+    this.scene.add(this.sun, this.sun.target);
+
+    // The sky is a sheet behind everything, shaded top to horizon, with
+    // the sun's (or moon's) disc on it. Neither takes fog or light.
+    const sheet = new THREE.PlaneGeometry(600, 240, 1, 1);
+    sheet.setAttribute("color", new THREE.BufferAttribute(new Float32Array(12), 3));
+    this.skyDome = new THREE.Mesh(
+      sheet,
+      new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }),
+    );
+    this.skyDome.position.set(0, 90, -120);
+    this.skyDome.renderOrder = -2;
+    this.disc = new THREE.Mesh(
+      new THREE.CircleGeometry(5, 24),
+      new THREE.MeshBasicMaterial({ color: "#fffbe8", fog: false, depthWrite: false }),
+    );
+    this.disc.renderOrder = -1;
+    this.scene.add(this.skyDome, this.disc);
+
     this.scene.add(this.backdrop());
     this.scene.add(this.feeder);
+  }
+
+  /** Light the scene for a time of day (lib/feederSky.ts). */
+  setSky(sky: Sky): void {
+    const [x, y, z] = sky.light;
+    this.sun.position.set(x * 40, 3.2 + y * 40, z * 40);
+    this.sun.color.set(sky.sunColor);
+    this.sun.intensity = sky.sunStrength;
+    this.fill.color.set(sky.fillSky);
+    this.fill.groundColor.set(sky.fillGround);
+    this.fill.intensity = sky.fillStrength;
+    this.rim.color.value.set(sky.rimColor);
+    this.rim.strength.value = sky.rimStrength;
+    (this.scene.fog as THREE.Fog).color.set(sky.fog);
+    (this.scene.background as THREE.Color).set(sky.skyLow);
+
+    const top = new THREE.Color(sky.skyTop);
+    const low = new THREE.Color(sky.skyLow);
+    const colors = this.skyDome.geometry.getAttribute("color") as THREE.BufferAttribute;
+    // A plane's vertices run top-left, top-right, bottom-left, bottom-right.
+    for (let i = 0; i < 4; i++) {
+      const c = i < 2 ? top : low;
+      colors.setXYZ(i, c.r, c.g, c.b);
+    }
+    colors.needsUpdate = true;
+
+    // The disc rides the same arc as the light, left to right, out past
+    // the firs. By night it is the moon, higher and smaller.
+    const height = sky.night ? 0.75 : Math.max(0, sky.elevation);
+    this.disc.position.set((sky.across - 0.5) * 150, 4 + height * 46, -118);
+    this.disc.scale.setScalar(sky.night ? 0.6 : 1);
+    (this.disc.material as THREE.MeshBasicMaterial).color.set(sky.discColor);
   }
 
   /** Fetch the model. Birds asked for before this resolves are not drawn. */
@@ -636,16 +711,42 @@ export class FeederStage {
         const color = (REGIONS as readonly string[]).includes(name)
           ? colors[name as Region]
           : undefined;
-        m = new THREE.MeshLambertMaterial({
+        const lambert = new THREE.MeshLambertMaterial({
           color: color ? new THREE.Color(color) : from.color.clone(),
           flatShading: true,
         });
-        m.name = name;
+        lambert.name = name;
+        this.addRim(lambert);
+        m = lambert;
         made.set(name, m);
       }
       mesh.material = m;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
     });
     return [...made.values()];
+  }
+
+  /** Light the bird's edges: faces turned away from the viewer pick up the
+   * rim colour, the way backlit feathers glow. Added to the stock Lambert
+   * shader, so everything else about the material is three.js's own. */
+  private addRim(m: THREE.MeshLambertMaterial): void {
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.rimColor = this.rim.color;
+      shader.uniforms.rimStrength = this.rim.strength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;",
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          "#include <emissivemap_fragment>\n" +
+            "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
+            "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );",
+        );
+    };
+    m.customProgramCacheKey = () => "feeder-rim";
   }
 
   private flat(color: string): THREE.MeshLambertMaterial {
@@ -671,6 +772,8 @@ export class FeederStage {
     const add = (geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
       const m = new THREE.Mesh(geometry, this.flat(color));
       m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
       this.feeder.add(m);
       return m;
     };
@@ -696,6 +799,7 @@ export class FeederStage {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), this.flat("#eef3f8"));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, 0, -60);
+    ground.receiveShadow = true;
     g.add(ground);
     for (let i = 0; i < 9; i++) {
       const hill = new THREE.Mesh(

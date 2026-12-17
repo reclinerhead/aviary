@@ -38,6 +38,7 @@ import {
   type FeederBird,
   type FeederStep,
 } from "@/lib/feeder";
+import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -52,6 +53,8 @@ export type FeederSceneProps = {
   enhanced: boolean;
   /** The ambient bed's level against its default; 0 is no bed. */
   bed: number;
+  /** Light the scene for this clock hour instead of the viewer's; null follows the clock. */
+  hour: number | null;
   debug: boolean;
 };
 
@@ -185,6 +188,7 @@ export function FeederScene({
   retroRows,
   enhanced,
   bed,
+  hour,
   debug,
 }: FeederSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -386,6 +390,12 @@ export function FeederScene({
       if (!stage.sing(sci, song)) due.set(sci, Date.now() + 1500);
     }
 
+    // The light follows the viewer's clock: golden mornings, blue dusk.
+    const light = () =>
+      stage.setSky(hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date())));
+    light();
+    const lighting = setInterval(light, 30000);
+
     const ticker = setInterval(() => {
       const nowS = Math.floor(Date.now() / 1000);
       setNow(nowS);
@@ -506,13 +516,14 @@ export function FeederScene({
     return () => {
       dead = true;
       clearInterval(ticker);
+      clearInterval(lighting);
       demoTimers.forEach(clearTimeout);
       watcher.disconnect();
       client?.end(true);
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, presentS, retroRows, enhanced, debug]);
+  }, [demo, presentS, retroRows, enhanced, hour, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
