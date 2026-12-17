@@ -25,7 +25,6 @@ import {
 } from "@/lib/bus";
 import {
   MAX_SINGERS,
-  PERCHES,
   REPLAY_PRESENT_S,
   busyPeriods,
   replayCues,
@@ -45,7 +44,6 @@ import {
   type FeederStep,
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
-import { DRESSED_SPECIES, dressedName } from "@/lib/feederSpecies";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -55,9 +53,7 @@ export type FeederSceneProps = {
   /** No bus and no clips: a made-up cast with made-up songs. "busy" keeps
    * birds coming; "quiet" is an empty feeder with one late arrival, for
    * looking at the earlier visits and the live alert. */
-  demo: "off" | "busy" | "quiet" | "cast";
-  /** With demo "cast": which page of the species table to seat (from 1). */
-  cast: number;
+  demo: "off" | "busy" | "quiet";
   /** Seconds of empty live feeder before a replay starts by itself. */
   quietS: number;
   /** Draw at this many rows and scale up unsmoothed; 0 draws smooth. */
@@ -219,7 +215,6 @@ export function FeederScene({
   title,
   presentS,
   demo,
-  cast,
   quietS,
   retroRows,
   enhanced,
@@ -589,10 +584,6 @@ export function FeederScene({
 
     function demoEvent(i: number, ts: number): BirdEvent {
       const [species_sci, species_common] = DEMO_CAST[i % DEMO_CAST.length];
-      return castEvent(species_sci, species_common, ts);
-    }
-
-    function castEvent(species_sci: string, species_common: string, ts: number): BirdEvent {
       return {
         ts,
         source: "demo",
@@ -604,19 +595,6 @@ export function FeederScene({
         wind_suspect: false,
         rms: null,
       };
-    }
-
-    // The review sheet (#727): one page of the species table, seated and
-    // staying, so a batch of looks can be checked against the portraits.
-    function runCast() {
-      const page = DRESSED_SPECIES.slice((cast - 1) * PERCHES, cast * PERCHES);
-      page.forEach((sci, k) => {
-        demoTimers.push(
-          setTimeout(() => {
-            if (!dead) hear(castEvent(sci, dressedName(sci), Math.floor(Date.now() / 1000)), Date.now());
-          }, 400 + k * 900),
-        );
-      });
     }
 
     function runDemo() {
@@ -704,8 +682,7 @@ export function FeederScene({
         setLoaded(true);
         stage.start();
         quietSince = Date.now();
-        if (demo === "cast") runCast();
-        else if (isDemo) runDemo();
+        if (isDemo) runDemo();
         else runLive();
       })
       .catch((err) => console.error("[feeder] model", err));
@@ -727,7 +704,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, cast, presentS, quietS, retroRows, enhanced, hour, debug]);
+  }, [demo, presentS, quietS, retroRows, enhanced, hour, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -797,7 +774,7 @@ export function FeederScene({
             className={`rounded-md px-4 py-2 font-mono text-base tracking-wide text-white shadow-lg sm:text-lg ${live ? "bg-[rgba(34,110,78,.92)]" : "bg-[rgba(150,92,20,.94)]"}`}
             role="status"
           >
-            {demo === "cast" ? `Species looks, page ${cast} of ${Math.max(1, Math.ceil(DRESSED_SPECIES.length / PERCHES))}` : live ? (demo === "off" ? "Live" : "Live (demo)") : `Replay: ${periodTitle(replaying, now)}`}
+            {live ? (demo === "off" ? "Live" : "Live (demo)") : `Replay: ${periodTitle(replaying, now)}`}
           </p>
           {!live && arrival && (
             <div className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`} role="alert">
@@ -828,9 +805,8 @@ export function FeederScene({
         </div>
       )}
 
-      {/* The one switch: two big buttons. (The review sheet has nothing
-          to switch between, and its labels need the room.) */}
-      {loaded && demo !== "cast" && (
+      {/* The one switch: two big buttons. */}
+      {loaded && (
         <nav className="absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3" aria-label="What to watch">
           <button
             type="button"
