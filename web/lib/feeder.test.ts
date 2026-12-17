@@ -1,0 +1,304 @@
+import { describe, expect, it } from "vitest";
+import type { BirdEvent } from "./bus";
+import {
+  BEAK_DEFAULTS,
+  CLIP_RETRY_MS,
+  ENVELOPE_FRAME_S,
+  PERCHES,
+  PRESENT_S,
+  bandEnvelope,
+  beakAt,
+  beakTrack,
+  birdsFromRecent,
+  biquad,
+  clipRetryAt,
+  demoSong,
+  expireBirds,
+  hearBird,
+  nextPhase,
+  perchLayout,
+  sceneFrame,
+  type FeederBird,
+} from "./feeder";
+import { REGIONS, speciesLook, PLAIN_LOOK, DRESSED_SPECIES } from "./feederSpecies";
+
+function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
+  return {
+    ts,
+    source: "cam",
+    kind: "detection",
+    species_sci: sci,
+    species_common: sci.toUpperCase(),
+    confidence: 0.9,
+    clip,
+    wind_suspect: false,
+    rms: null,
+  };
+}
+
+function fold(events: BirdEvent[], perches = PERCHES): FeederBird[] {
+  let birds: FeederBird[] = [];
+  for (const e of events) birds = hearBird(birds, e, perches).birds;
+  return birds;
+}
+
+describe("hearBird", () => {
+  it("lands a new species on the lowest free perch", () => {
+    const a = hearBird([], heard("jay", 100));
+    expect(a.changes).toEqual([{ kind: "arrive", bird: a.birds[0] }]);
+    expect(a.birds[0]).toMatchObject({ species_sci: "jay", perch: 0, arrived_ts: 100, last_heard_ts: 100 });
+    const b = hearBird(a.birds, heard("cardinal", 110));
+    expect(b.birds.map((x) => x.perch)).toEqual([0, 1]);
+  });
+
+  it("reuses a perch a departed bird left", () => {
+    const birds = fold([heard("a", 1), heard("b", 2), heard("c", 3)]).filter((b) => b.species_sci !== "b");
+    expect(hearBird(birds, heard("d", 4)).birds.at(-1)?.perch).toBe(1);
+  });
+
+  it("hears a present species again: same perch, new clock, new clip", () => {
+    const first = fold([heard("jay", 100)]);
+    const again = hearBird(first, heard("jay", 250));
+    expect(again.changes.map((c) => c.kind)).toEqual(["heard"]);
+    expect(again.birds).toHaveLength(1);
+    expect(again.birds[0]).toMatchObject({ perch: 0, arrived_ts: 100, last_heard_ts: 250, clip: "cam/250-jay.wav" });
+  });
+
+  it("keeps the old clip when the new visit's clip write failed", () => {
+    const again = hearBird(fold([heard("jay", 100)]), heard("jay", 250, null));
+    expect(again.birds[0].clip).toBe("cam/100-jay.wav");
+  });
+
+  it("treats the same or an older event as a no-op (hydration meeting the live topic)", () => {
+    const first = fold([heard("jay", 100)]);
+    expect(hearBird(first, heard("jay", 100)).changes).toEqual([]);
+    expect(hearBird(first, heard("jay", 90)).changes).toEqual([]);
+  });
+
+  it("gives up the bird heard longest ago when the feeder is full", () => {
+    const full = fold([heard("a", 10), heard("b", 5), heard("c", 20)], 3);
+    const step = hearBird(full, heard("d", 30), 3);
+    expect(step.changes.map((c) => c.kind)).toEqual(["leave", "arrive"]);
+    expect(step.changes[0]).toEqual({ kind: "leave", species_sci: "b" });
+    expect(step.birds.find((x) => x.species_sci === "d")?.perch).toBe(1);
+  });
+
+  it("never evicts for an event older than everyone present", () => {
+    const full = fold([heard("a", 10), heard("b", 15)], 2);
+    expect(hearBird(full, heard("c", 5), 2).changes).toEqual([]);
+  });
+});
+
+describe("expireBirds", () => {
+  it("keeps a bird for the presence window and not a second longer", () => {
+    const birds = fold([heard("jay", 1000), heard("cardinal", 1200)]);
+    expect(expireBirds(birds, 1000 + PRESENT_S - 1).changes).toEqual([]);
+    const step = expireBirds(birds, 1000 + PRESENT_S);
+    expect(step.changes).toEqual([{ kind: "leave", species_sci: "jay" }]);
+    expect(step.birds.map((b) => b.species_sci)).toEqual(["cardinal"]);
+  });
+
+  it("restarts the clock when the bird is heard again", () => {
+    const birds = fold([heard("jay", 1000), heard("jay", 1250)]);
+    expect(expireBirds(birds, 1400).birds).toHaveLength(1);
+    expect(expireBirds(birds, 1550).birds).toHaveLength(0);
+  });
+});
+
+describe("birdsFromRecent", () => {
+  it("opens on who was heard inside the window, whatever order the record came in", () => {
+    const now = 10_000;
+    const birds = birdsFromRecent(
+      [heard("jay", now - 30), heard("old", now - 900), heard("cardinal", now - 200), heard("jay", now - 250)],
+      now,
+    );
+    expect(birds.map((b) => [b.species_sci, b.perch, b.last_heard_ts])).toEqual([
+      ["jay", 0, now - 30],
+      ["cardinal", 1, now - 200],
+    ]);
+  });
+});
+
+describe("nextPhase", () => {
+  it("walks the life of a visit", () => {
+    let p = nextPhase("arriving", "landed");
+    expect(p).toBe("perched");
+    p = nextPhase(p, "sing");
+    expect(p).toBe("singing");
+    p = nextPhase(p, "song_over");
+    expect(p).toBe("perched");
+    p = nextPhase(p, "depart");
+    expect(p).toBe("leaving");
+    expect(nextPhase(p, "departed")).toBe("gone");
+  });
+
+  it("holds a song until the bird has landed", () => {
+    expect(nextPhase("arriving", "sing")).toBe("arriving");
+  });
+
+  it("lets a bird leave mid-song or mid-arrival, and never calls it back", () => {
+    expect(nextPhase("singing", "depart")).toBe("leaving");
+    expect(nextPhase("arriving", "depart")).toBe("leaving");
+    expect(nextPhase("leaving", "sing")).toBe("leaving");
+    expect(nextPhase("leaving", "landed")).toBe("leaving");
+    expect(nextPhase("gone", "sing")).toBe("gone");
+  });
+});
+
+describe("perchLayout and sceneFrame", () => {
+  it("is three across on a wide screen and two across on a tall one", () => {
+    expect(perchLayout(16 / 9)).toMatchObject({ cols: 3, rows: 2 });
+    expect(perchLayout(9 / 19.5)).toMatchObject({ cols: 2, rows: 3 });
+    expect(perchLayout(16 / 9).perches).toHaveLength(PERCHES);
+  });
+
+  it("fills the top row first and faces outer birds inward", () => {
+    const { perches } = perchLayout(16 / 9);
+    expect(perches[0].y).toBeGreaterThan(perches[3].y);
+    expect(perches[0].facing).toBe(1);
+    expect(perches[2].facing).toBe(-1);
+  });
+
+  it("frames one bird tighter than the whole feeder, at the screen's shape", () => {
+    const aspect = 16 / 9;
+    const layout = perchLayout(aspect);
+    const one = sceneFrame(layout, [0], aspect);
+    const empty = sceneFrame(layout, [], aspect);
+    expect(one.halfH).toBeLessThan(empty.halfH / 2);
+    expect(one.halfW / one.halfH).toBeCloseTo(aspect);
+    expect(one.cx).toBeCloseTo(layout.perches[0].x);
+  });
+
+  it("holds every occupied perch in view", () => {
+    const aspect = 0.5;
+    const layout = perchLayout(aspect);
+    const f = sceneFrame(layout, [0, 5], aspect);
+    for (const i of [0, 5]) {
+      expect(Math.abs(layout.perches[i].x - f.cx)).toBeLessThan(f.halfW);
+      expect(Math.abs(layout.perches[i].y - f.cy)).toBeLessThan(f.halfH);
+    }
+  });
+});
+
+describe("clipRetryAt", () => {
+  it("asks on a rising schedule and then stops", () => {
+    expect(clipRetryAt(0)).toBe(CLIP_RETRY_MS[0]);
+    for (let i = 1; i < CLIP_RETRY_MS.length; i++) {
+      expect(clipRetryAt(i)).toBeGreaterThan(clipRetryAt(i - 1) as number);
+    }
+    expect(clipRetryAt(CLIP_RETRY_MS.length)).toBeNull();
+    expect(clipRetryAt(-1)).toBeNull();
+  });
+});
+
+const RATE = 22050;
+
+function tone(hz: number, seconds: number, amp = 0.5): Float32Array {
+  const out = new Float32Array(Math.floor(RATE * seconds));
+  for (let i = 0; i < out.length; i++) out[i] = Math.sin((2 * Math.PI * hz * i) / RATE) * amp;
+  return out;
+}
+
+function rms(x: Float32Array): number {
+  let s = 0;
+  for (const v of x) s += v * v;
+  return Math.sqrt(s / x.length);
+}
+
+describe("the bird band", () => {
+  it("passes a whistle and drops a plane's rumble and a hiss above the band", () => {
+    const steady = (x: Float32Array) => rms(bandEnvelope(x, RATE).slice(10));
+    const whistle = steady(tone(4000, 0.5));
+    expect(whistle).toBeGreaterThan(0.3);
+    expect(steady(tone(150, 0.5))).toBeLessThan(whistle * 0.03);
+    expect(steady(tone(400, 0.5))).toBeLessThan(whistle * 0.15);
+  });
+
+  it("is a plain filter: a low-pass keeps the low tone", () => {
+    expect(rms(biquad(tone(200, 0.3), RATE, "lowpass", 2000))).toBeCloseTo(rms(tone(200, 0.3)), 1);
+    expect(rms(biquad(tone(200, 0.3), RATE, "highpass", 2000))).toBeLessThan(0.02);
+  });
+
+  it("gives one value per frame", () => {
+    expect(bandEnvelope(tone(3000, 1), RATE)).toHaveLength(Math.floor(RATE / Math.round(RATE * ENVELOPE_FRAME_S)));
+  });
+});
+
+describe("beakTrack", () => {
+  /** Quiet background with a loud stretch from frame `from` to `to`. */
+  function envelope(frames: number, from: number, to: number, loud = 1, quiet = 0.01): Float32Array {
+    const e = new Float32Array(frames).fill(quiet);
+    e.fill(loud, from, to);
+    return e;
+  }
+
+  it("stays shut in the background and opens on the note", () => {
+    const track = beakTrack(envelope(300, 100, 130));
+    expect(Math.max(...track.slice(0, 100))).toBe(0);
+    expect(track[129]).toBeGreaterThan(0.95);
+    expect(track[299]).toBeLessThan(0.01);
+  });
+
+  it("opens faster than it closes", () => {
+    const track = beakTrack(envelope(300, 100, 130));
+    expect(track[101]).toBeGreaterThan(0.5);
+    expect(track[131]).toBeGreaterThan(0.5);
+    expect(BEAK_DEFAULTS.attackS).toBeLessThan(BEAK_DEFAULTS.releaseS);
+  });
+
+  it("never leaves 0..1", () => {
+    const e = envelope(300, 100, 130);
+    e[110] = 50;
+    const track = beakTrack(e);
+    expect(Math.max(...track)).toBeLessThanOrEqual(1);
+    expect(Math.min(...track)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("follows a quiet recording as far as a loud one", () => {
+    const loud = beakTrack(envelope(300, 100, 130, 1, 0.01));
+    const faint = beakTrack(envelope(300, 100, 130, 0.02, 0.0002));
+    expect(faint[129]).toBeCloseTo(loud[129], 5);
+  });
+
+  it("keeps the beak shut on steady noise with no song in it", () => {
+    const e = new Float32Array(300);
+    for (let i = 0; i < e.length; i++) e[i] = 0.2 + 0.05 * Math.sin(i);
+    expect(Math.max(...beakTrack(e))).toBe(0);
+    expect(Math.max(...beakTrack(new Float32Array(300)))).toBe(0);
+  });
+
+  it("reads shut outside the clip", () => {
+    const track = beakTrack(envelope(300, 100, 130));
+    expect(beakAt(track, -1)).toBe(0);
+    expect(beakAt(track, 300 * ENVELOPE_FRAME_S + 1)).toBe(0);
+    expect(beakAt(track, 120 * ENVELOPE_FRAME_S)).toBe(track[120]);
+  });
+});
+
+describe("demoSong", () => {
+  it("is the same song for the same seed, and moves the beak", () => {
+    const a = demoSong(RATE, 7);
+    expect(demoSong(RATE, 7)).toEqual(a);
+    expect(demoSong(RATE, 8)).not.toEqual(a);
+    const track = beakTrack(bandEnvelope(a, RATE));
+    const open = track.filter((v) => v > 0.5).length / track.length;
+    expect(open).toBeGreaterThan(0.1);
+    expect(open).toBeLessThan(0.8);
+  });
+});
+
+describe("speciesLook", () => {
+  it("dresses a known species and leaves a stranger plain", () => {
+    expect(speciesLook("Cyanocitta cristata").crest).toBe(true);
+    expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
+  });
+
+  it("only names regions the model has, in colours three.js can read", () => {
+    for (const sci of DRESSED_SPECIES) {
+      for (const [region, color] of Object.entries(speciesLook(sci).colors)) {
+        expect(REGIONS).toContain(region);
+        expect(color).toMatch(/^#[0-9a-f]{6}$/);
+      }
+    }
+  });
+});
