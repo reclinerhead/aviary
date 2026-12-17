@@ -1024,12 +1024,13 @@ describe("taps on the scenery (#769, #770)", () => {
 });
 
 describe("filling a quiet spell", () => {
-  it("waits ten to eighteen seconds of silence", () => {
-    expect(fillerGapMs(0)).toBe(10000);
-    expect(fillerGapMs(1)).toBe(18000);
+  it("waits six to twelve seconds of silence", () => {
+    expect(fillerGapMs(0)).toBe(6000);
+    expect(fillerGapMs(1)).toBe(12000);
   });
-  it("is softer than a real song", () => {
+  it("is a little softer than a real song", () => {
     expect(FILL_LEVEL).toBeLessThan(1);
+    expect(FILL_LEVEL).toBeGreaterThan(0.8);
   });
   it("picks nobody when nobody can", () => {
     expect(fillerPick([], null, 0.5)).toBeNull();

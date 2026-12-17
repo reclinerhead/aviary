@@ -1006,10 +1006,10 @@ export function songWaitMs(unsung: boolean, encoreMs: number): number {
 /** How long the feeder may be silent, with birds on it, before one of
  * them fills in with a saved best recording, seconds. Varied so the
  * fillers do not tick like a clock. */
-export const FILL_GAP_S = { min: 10, more: 8 };
+export const FILL_GAP_S = { min: 6, more: 6 };
 
-/** A filler song's loudness beside a real one's. */
-export const FILL_LEVEL = 0.55;
+/** A filler song's loudness beside a real one's: nearly as loud (#779). */
+export const FILL_LEVEL = 0.88;
 
 /** The silence to wait before the next filler, ms. `r` is 0 to 1. */
 export function fillerGapMs(r: number): number {

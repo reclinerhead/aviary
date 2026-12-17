@@ -787,8 +787,8 @@ export function FeederScene({
     }
 
     /** A song to fill a quiet spell (#775). With birds on the feeder and
-     * nothing heard for ten seconds or more, one of them sings one of its
-     * species' saved best recordings, more softly than a real song. Only
+     * nothing heard for six seconds or more, one of them sings one of its
+     * species' saved best recordings, a little more softly than a real song. Only
      * with the sound on, one at a time, and never the same bird twice
      * running when another could. A newly heard song cuts it short. */
     let silentSince = Date.now();
