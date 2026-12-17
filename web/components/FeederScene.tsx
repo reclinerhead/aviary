@@ -30,6 +30,11 @@ import {
   type BirdEvent,
 } from "@/lib/bus";
 import {
+  ARRIVAL_FADE_MS,
+  ARRIVAL_SHOW_MS,
+  FILL_LEVEL,
+  fillerGapMs,
+  fillerPick,
   MAX_SINGERS,
   songWaitMs,
   REPLAY_PRESENT_S,
@@ -329,6 +334,12 @@ export function FeederScene({
   const [picking, setPicking] = useState(false);
   /** A bird that arrived for real while a replay was on screen. */
   const [arrival, setArrival] = useState<string | null>(null);
+  // The "just arrived" alert shows for ten seconds, then fades (#776).
+  useEffect(() => {
+    if (arrival === null) return;
+    const gone = setTimeout(() => setArrival(null), ARRIVAL_SHOW_MS + ARRIVAL_FADE_MS);
+    return () => clearTimeout(gone);
+  }, [arrival]);
   const [night, setNight] = useState(false);
 
   useEffect(() => {
@@ -719,11 +730,12 @@ export function FeederScene({
      * started, which the next press cuts short. */
     let lastSource: AudioBufferSourceNode | null = null;
     let cardSource: AudioBufferSourceNode | null = null;
+    let lastGain: GainNode | null = null;
 
     /** Play a clip from `fromS` seconds in, up for the notes and down
      * between them, from where its bird sits. Returns the audio clock's
      * time at which the clip's own zero falls. */
-    function playVoice(sound: Sound, voice: Voice, pan: number, fromS: number): number {
+    function playVoice(sound: Sound, voice: Voice, pan: number, fromS: number, level = 1): number {
       const buffer = sound.ctx.createBuffer(1, voice.samples.length, voice.sampleRate);
       buffer.getChannelData(0).set(voice.samples);
       const source = sound.ctx.createBufferSource();
@@ -733,7 +745,7 @@ export function FeederScene({
       // Joined partway through, the volume curve is taken from that point,
       // with a short rise so the clip does not click in.
       const first = Math.min(voice.curve.length - 2, Math.floor((fromS / voice.durationS) * voice.curve.length));
-      const curve = voice.curve.slice(Math.max(0, first)).map((v) => v * voice.gain);
+      const curve = voice.curve.slice(Math.max(0, first)).map((v) => v * voice.gain * level);
       if (fromS > 0) for (let i = 0; i < Math.min(4, curve.length); i++) curve[i] *= i / 4;
       gain.gain.setValueAtTime(0, sound.ctx.currentTime);
       gain.gain.setValueCurveAtTime(curve, start, Math.max(0.05, voice.durationS - fromS));
@@ -742,6 +754,7 @@ export function FeederScene({
       source.connect(gain).connect(panner).connect(sound.master);
       source.start(start, fromS);
       lastSource = source;
+      lastGain = gain;
       playing.add(source);
       source.onended = () => playing.delete(source);
       return start - fromS;
@@ -759,15 +772,9 @@ export function FeederScene({
       muted.clear();
     }
 
-    /** The card's "Best song" (#772): the species' saved best recordings,
-     * best first, one per press and round again. Clips the noise check
-     * faults are left out. The bird, if it is here and free, sings along;
-     * if it has flown the recording is simply heard. A species with no
-     * saved recording fit to play sings its own clip, as the card's button
-     * always did. */
-    async function singBest(sci: string, press: number) {
-      const rels = showcase.get(sci) ?? [];
-      const saved = await Promise.all(
+    /** A species' saved best clips, fetched and judged once each. */
+    function savedVoices(rels: string[]): Promise<(Voice | null)[]> {
+      return Promise.all(
         rels.map((rel) => {
           let voice = voices.get(rel);
           if (!voice) {
@@ -777,6 +784,102 @@ export function FeederScene({
           return voice;
         }),
       );
+    }
+
+    /** A song to fill a quiet spell (#775). With birds on the feeder and
+     * nothing heard for ten seconds or more, one of them sings one of its
+     * species' saved best recordings, more softly than a real song. Only
+     * with the sound on, one at a time, and never the same bird twice
+     * running when another could. A newly heard song cuts it short. */
+    let silentSince = Date.now();
+    let fillGapMs = fillerGapMs(Math.random());
+    let fillLast: string | null = null;
+    let filling = false;
+    let filler: { sci: string; source: AudioBufferSourceNode; gain: GainNode } | null = null;
+    const fillTurn = new Map<string, number>();
+
+    /** True when nobody is about to sing anyway. */
+    function fillRoom(): boolean {
+      if (stage.singers > 0 || playing.size > 0) return false;
+      for (const b of onStage()) {
+        if (stage.phaseOf(b.species_sci) === "arriving") return false;
+        const at = due.get(b.species_sci);
+        if (at !== undefined && at !== Infinity && at < Date.now() + 3000) return false;
+      }
+      return true;
+    }
+
+    async function fill() {
+      const sound = soundRef.current;
+      if (!sound || sound.ctx.state !== "running") return;
+      const able = onStage()
+        .map((b) => b.species_sci)
+        .filter((sci) => stage.phaseOf(sci) === "perched" && (showcase.get(sci)?.length ?? 0) > 0);
+      const sci = fillerPick(able, fillLast, Math.random());
+      if (sci === null) return;
+      filling = true;
+      try {
+        const rels = showcase.get(sci) ?? [];
+        const saved = await savedVoices(rels);
+        const order = bestOrder(saved.map((v) => (v ? v.fault : "missing")));
+        const turn = fillTurn.get(sci) ?? 0;
+        const voice = order.length ? saved[order[turn % order.length]] : null;
+        const bird = onStage().find((b) => b.species_sci === sci);
+        // A species with nothing fit to play is not asked again.
+        if (!voice) showcase.set(sci, []);
+        if (dead || !voice || !bird || !fillRoom() || sound.ctx.state !== "running") return;
+        const pan = perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch);
+        const t0 = playVoice(sound, voice, pan, 0, FILL_LEVEL);
+        const source = lastSource;
+        const gain = lastGain;
+        const song = { track: voice.track, durationS: voice.durationS, clock: () => sound.ctx.currentTime - t0 };
+        if (!source || !gain) return;
+        if (!stage.sing(sci, song)) {
+          source.stop();
+          return;
+        }
+        filler = { sci, source, gain };
+        source.addEventListener("ended", () => {
+          if (filler?.source === source) filler = null;
+        });
+        fillTurn.set(sci, turn + 1);
+        fillLast = sci;
+        if (debug) console.info("[feeder] fill", sci, rels[order[turn % order.length]]);
+      } finally {
+        filling = false;
+      }
+    }
+
+    /** A real song is starting: the filler fades out and its bird closes
+     * its beak. */
+    function cutFiller() {
+      if (!filler) return;
+      const { sci, source, gain } = filler;
+      filler = null;
+      const sound = soundRef.current;
+      try {
+        if (sound) {
+          const now = sound.ctx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setTargetAtTime(0, now, 0.06);
+          source.stop(now + 0.35);
+        } else source.stop();
+      } catch {
+        // Already ended.
+      }
+      stage.hush(sci);
+      if (debug) console.info("[feeder] fill cut", sci);
+    }
+
+    /** The card's "Best song" (#772): the species' saved best recordings,
+     * best first, one per press and round again. Clips the noise check
+     * faults are left out. The bird, if it is here and free, sings along;
+     * if it has flown the recording is simply heard. A species with no
+     * saved recording fit to play sings its own clip, as the card's button
+     * always did. */
+    async function singBest(sci: string, press: number) {
+      const rels = showcase.get(sci) ?? [];
+      const saved = await savedVoices(rels);
       if (dead) return;
       const order = bestOrder(saved.map((v) => (v ? v.fault : "missing")));
       const bird = onStage().find((b) => b.species_sci === sci);
@@ -787,6 +890,7 @@ export function FeederScene({
       }
       if (debug) console.info("[feeder] best", rels[order[press % order.length]], `${(press % order.length) + 1} of ${order.length}`);
       // One recording at a time from the card.
+      cutFiller();
       try {
         cardSource?.stop();
       } catch {
@@ -832,6 +936,8 @@ export function FeederScene({
         }
         return;
       }
+      // A song not yet heard takes the air from a filler, its own included.
+      if (unsung.has(sci)) cutFiller();
       if (stage.phaseOf(sci) !== "perched" || stage.singers >= MAX_SINGERS) {
         due.set(sci, Date.now() + 1500);
         return;
@@ -914,8 +1020,11 @@ export function FeederScene({
         // Nobody for a good while: show the most recent busy spell.
         replay(offered[0]);
       }
+      // A bird heard again while it sings a filler drops it for the new song.
+      if (filler && unsung.has(filler.sci) && (due.get(filler.sci) ?? Infinity) <= Date.now()) cutFiller();
       // Two voices may overlap, the second starting a beat after the first.
       const singing = stage.singers;
+      if (singing > 0 || playing.size > 0) silentSince = Date.now();
       if (singing >= MAX_SINGERS) return;
       if (singing > 0 && Date.now() - lastSongAt < SINGER_STAGGER_MS) return;
       let next: FeederBird | null = null;
@@ -928,6 +1037,11 @@ export function FeederScene({
       if (next) {
         lastSongAt = Date.now();
         void sing(next);
+      } else if (!filling && Date.now() - silentSince > fillGapMs && fillRoom()) {
+        // Too quiet for too long: one of the birds fills in (#775).
+        silentSince = Date.now();
+        fillGapMs = fillerGapMs(Math.random());
+        void fill();
       }
     }, 400);
 
@@ -1239,10 +1353,23 @@ export function FeederScene({
                 : `Replay: ${periodTitle(replaying, now)}`}
           </p>
           {!live && arrival && (
-            <div className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`} role="alert">
+            <div
+              key={arrival}
+              className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`}
+              style={{ animation: `feeder-alert-out ${ARRIVAL_FADE_MS}ms ease-in ${ARRIVAL_SHOW_MS}ms forwards` }}
+              role="alert"
+            >
               <p className="font-display text-xl sm:text-2xl">A {arrival} just arrived!</p>
               <button type="button" onClick={watchLive} className={`${button} bg-[rgba(34,110,78,1)]`}>
                 Watch live
+              </button>
+              <button
+                type="button"
+                onClick={() => setArrival(null)}
+                aria-label="Close"
+                className="min-h-12 min-w-12 cursor-pointer rounded-md bg-white/15 text-2xl leading-none text-white hover:bg-white/25"
+              >
+                ✕
               </button>
             </div>
           )}

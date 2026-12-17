@@ -522,3 +522,10 @@ html[data-season="winter"] .winter-scene-small {
     overflow: hidden;
   }
 }
+
+/* The feeder's "just arrived" alert fading out. */
+@keyframes feeder-alert-out {
+  to {
+    opacity: 0;
+  }
+}
