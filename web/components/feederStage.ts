@@ -1,0 +1,832 @@
+// The feeder scene's drawing (#725): three.js, and nothing React. The stage
+// is told who arrives, who sings and who leaves (components/FeederScene.tsx
+// decides that from the bus, with lib/feeder.ts); it owns how that looks.
+//
+// The bird is tools/blender/bird.py's rigid parts, animated here in code by
+// turning each part about its joint: there is no armature and no keyframe
+// anywhere. The model faces +Z with its left wing toward +X, wings spread.
+//
+// The look is low-poly and flat-shaded, drawn smooth at the screen's own
+// resolution. `retroRows` is the issue's other idea, kept behind ?retro: the
+// scene renders at that many rows and the canvas is scaled up unsmoothed.
+
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  BEAK_MAX_RAD,
+  beakAt,
+  nextPhase,
+  perchLayout,
+  sceneFrame,
+  type BirdPhase,
+  type FeederBird,
+  type PerchLayout,
+} from "@/lib/feeder";
+import type { Sky } from "@/lib/feederSky";
+import { REGIONS, speciesLook, type Region } from "@/lib/feederSpecies";
+
+export const MODEL_URL = "/models/songbird.glb";
+
+/** A song as the stage sees it: how open the beak is, frame by frame, and a
+ * clock saying how far into it we are (the audio's own clock when the sound
+ * is on, so beak and sound cannot drift). */
+export type Song = {
+  track: Float32Array;
+  durationS: number;
+  clock: () => number;
+};
+
+export type StageEvents = {
+  /** A bird has landed, or finished a song: it is free to sing. */
+  onPerched?: (species_sci: string) => void;
+  onGone?: (species_sci: string) => void;
+};
+
+const FOV = 26;
+const PERCH_Z = 0;
+const FLY_IN_S = 2.7;
+const FLY_OUT_S = 2.3;
+const FOLD_S = 0.4;
+// The folded wing: swept back along the body, rolled against its side, and
+// shortened, since rigid plates cannot tuck the way feathers do.
+const FOLD_YAW = 1.38;
+const FOLD_ROLL = -1.28;
+const FOLD_SCALE = 0.72;
+
+type Parts = {
+  body: THREE.Object3D;
+  head: THREE.Object3D;
+  beakUpper: THREE.Object3D;
+  beakLower: THREE.Object3D;
+  crest: THREE.Object3D;
+  tail: THREE.Object3D;
+  wingL1: THREE.Object3D;
+  wingL2: THREE.Object3D;
+  wingR1: THREE.Object3D;
+  wingR2: THREE.Object3D;
+  legL: THREE.Object3D;
+  legR: THREE.Object3D;
+};
+
+type Flight = {
+  from: THREE.Vector3;
+  ctrl: THREE.Vector3;
+  to: THREE.Vector3;
+  durationS: number;
+};
+
+type Actor = {
+  bird: FeederBird;
+  root: THREE.Group;
+  parts: Parts;
+  bodyRestY: number;
+  size: number;
+  phase: BirdPhase;
+  /** Seconds in the current phase; negative while waiting to take off. */
+  t: number;
+  flight: Flight | null;
+  fold: number;
+  flap: number;
+  yaw: number;
+  headYaw: number;
+  headYawTo: number;
+  headTilt: number;
+  headTiltTo: number;
+  lookIn: number;
+  hopIn: number;
+  hop: number;
+  beak: number;
+  song: Song | null;
+  seed: number;
+  label: HTMLDivElement;
+  materials: THREE.Material[];
+};
+
+function rand01(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function hash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+/** Move `a` toward `b` at `rate` per second, whatever the frame time. */
+const approach = (a: number, b: number, rate: number, dt: number) =>
+  a + (b - a) * (1 - Math.exp(-rate * dt));
+
+function bezier(f: Flight, u: number, out: THREE.Vector3): THREE.Vector3 {
+  const a = (1 - u) * (1 - u);
+  const b = 2 * (1 - u) * u;
+  const c = u * u;
+  return out.set(
+    a * f.from.x + b * f.ctrl.x + c * f.to.x,
+    a * f.from.y + b * f.ctrl.y + c * f.to.y,
+    a * f.from.z + b * f.ctrl.z + c * f.to.z,
+  );
+}
+
+export class FeederStage {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
+  private feeder = new THREE.Group();
+  private model: THREE.Object3D | null = null;
+  private actors = new Map<string, Actor>();
+  private layout: PerchLayout = perchLayout(1.6);
+  private aspect = 1.6;
+  private width = 1;
+  private height = 1;
+  private frame = { cx: 0, cy: 3, halfH: 4 };
+  private framed = false;
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private disposed = false;
+  private sun = new THREE.DirectionalLight("#fff0d8", 1.9);
+  private fill = new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.5);
+  private skyDome: THREE.Mesh;
+  private disc: THREE.Mesh;
+  /** Shared by every bird's materials: the glow on their edges. */
+  private rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.45 } };
+  private tmp = new THREE.Vector3();
+  private tmp2 = new THREE.Vector3();
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private labels: HTMLElement,
+    private events: StageEvents = {},
+    /** Rows to draw at before scaling up, for the pixelated look; 0 is off. */
+    private retroRows = 0,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: retroRows === 0 });
+    canvas.style.imageRendering = retroRows ? "pixelated" : "auto";
+    this.scene.background = new THREE.Color("#b9d3e6");
+    this.scene.fog = new THREE.Fog("#cfdfea", 30, 90);
+    this.scene.add(this.fill);
+
+    // The sun casts the birds' shadows onto the feeder and each other. Its
+    // shadow box is fixed around the feeder: nothing else needs one.
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.sun.castShadow = true;
+    const map = Math.min(window.innerWidth, window.innerHeight) < 700 ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(map, map);
+    const box = this.sun.shadow.camera;
+    box.left = -7;
+    box.right = 7;
+    box.top = 7;
+    box.bottom = -7;
+    box.near = 1;
+    box.far = 80;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = 5;
+    this.sun.target.position.set(0, 3.2, 0);
+    this.sun.position.set(4, 10, 6);
+    this.scene.add(this.sun, this.sun.target);
+
+    // The sky is a sheet behind everything, shaded top to horizon, with
+    // the sun's (or moon's) disc on it. Neither takes fog or light.
+    const sheet = new THREE.PlaneGeometry(600, 240, 1, 1);
+    sheet.setAttribute("color", new THREE.BufferAttribute(new Float32Array(12), 3));
+    this.skyDome = new THREE.Mesh(
+      sheet,
+      new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }),
+    );
+    this.skyDome.position.set(0, 90, -120);
+    this.skyDome.renderOrder = -2;
+    this.disc = new THREE.Mesh(
+      new THREE.CircleGeometry(5, 24),
+      new THREE.MeshBasicMaterial({ color: "#fffbe8", fog: false, depthWrite: false }),
+    );
+    this.disc.renderOrder = -1;
+    this.scene.add(this.skyDome, this.disc);
+
+    this.scene.add(this.backdrop());
+    this.scene.add(this.feeder);
+  }
+
+  /** Light the scene for a time of day (lib/feederSky.ts). */
+  setSky(sky: Sky): void {
+    const [x, y, z] = sky.light;
+    this.sun.position.set(x * 40, 3.2 + y * 40, z * 40);
+    this.sun.color.set(sky.sunColor);
+    this.sun.intensity = sky.sunStrength;
+    this.fill.color.set(sky.fillSky);
+    this.fill.groundColor.set(sky.fillGround);
+    this.fill.intensity = sky.fillStrength;
+    this.rim.color.value.set(sky.rimColor);
+    this.rim.strength.value = sky.rimStrength;
+    (this.scene.fog as THREE.Fog).color.set(sky.fog);
+    (this.scene.background as THREE.Color).set(sky.skyLow);
+
+    const top = new THREE.Color(sky.skyTop);
+    const low = new THREE.Color(sky.skyLow);
+    const colors = this.skyDome.geometry.getAttribute("color") as THREE.BufferAttribute;
+    // A plane's vertices run top-left, top-right, bottom-left, bottom-right.
+    for (let i = 0; i < 4; i++) {
+      const c = i < 2 ? top : low;
+      colors.setXYZ(i, c.r, c.g, c.b);
+    }
+    colors.needsUpdate = true;
+
+    // The disc rides the same arc as the light, left to right, out past
+    // the firs. By night it is the moon, higher and smaller.
+    const height = sky.night ? 0.75 : Math.max(0, sky.elevation);
+    this.disc.position.set((sky.across - 0.5) * 150, 4 + height * 46, -118);
+    this.disc.scale.setScalar(sky.night ? 0.6 : 1);
+    (this.disc.material as THREE.MeshBasicMaterial).color.set(sky.discColor);
+  }
+
+  /** Fetch the model. Birds asked for before this resolves are not drawn. */
+  async load(url: string = MODEL_URL): Promise<void> {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
+  }
+
+  get ready(): boolean {
+    return this.model !== null;
+  }
+
+  resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.width = width;
+    this.height = height;
+    this.aspect = width / height;
+    if (this.retroRows) {
+      const rows = Math.min(this.retroRows, height);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(Math.max(1, Math.round(rows * this.aspect)), rows, false);
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setSize(width, height, false);
+    }
+    this.camera.aspect = this.aspect;
+    this.camera.updateProjectionMatrix();
+    const cols = this.layout.cols;
+    this.layout = perchLayout(this.aspect);
+    this.buildFeeder();
+    // A turned phone re-seats everyone: perches keep their index, not their place.
+    for (const a of this.actors.values()) {
+      const p = this.perchPoint(a.bird.perch, new THREE.Vector3());
+      if (a.phase === "arriving" && a.flight) a.flight.to.copy(p);
+      else if (a.phase !== "leaving") {
+        a.root.position.copy(p);
+        a.yaw = this.perchYaw(a.bird.perch);
+      }
+    }
+    if (cols !== this.layout.cols) this.framed = false;
+  }
+
+  // --- Who is on stage ------------------------------------------------------
+
+  /** A bird flies in to its perch, after `delayS` (so a full feeder at page
+   * load arrives as a flock, not as one frame of birds appearing). */
+  arrive(bird: FeederBird, delayS = 0): void {
+    if (!this.model) return;
+    this.remove(bird.species_sci);
+    const look = speciesLook(bird.species_sci);
+    const seed = hash(`${bird.species_sci}|${bird.arrived_ts}`);
+    const rnd = rand01(seed);
+    const root = new THREE.Group();
+    const model = this.model.clone(true);
+    const materials = this.dress(model, look.colors);
+    root.add(model);
+    const size = look.size ?? 1;
+    root.scale.setScalar(size);
+    const part = (name: string) => {
+      const o = model.getObjectByName(name);
+      if (!o) throw new Error(`songbird.glb has no part "${name}"`);
+      return o;
+    };
+    const parts: Parts = {
+      body: part("body"),
+      head: part("head"),
+      beakUpper: part("beak_upper"),
+      beakLower: part("beak_lower"),
+      crest: part("crest"),
+      tail: part("tail"),
+      wingL1: part("wing_L_1"),
+      wingL2: part("wing_L_2"),
+      wingR1: part("wing_R_1"),
+      wingR2: part("wing_R_2"),
+      legL: part("leg_L"),
+      legR: part("leg_R"),
+    };
+    parts.crest.visible = Boolean(look.crest);
+    for (const w of [parts.wingL1, parts.wingR1]) w.rotation.order = "YXZ";
+
+    const to = this.perchPoint(bird.perch, new THREE.Vector3());
+    const { away: from, near: ctrl } = this.flightEnds(to, rnd);
+    root.position.copy(from);
+    root.visible = false;
+    this.scene.add(root);
+
+    const label = document.createElement("div");
+    label.textContent = bird.species_common;
+    label.style.cssText =
+      "position:absolute;left:0;top:0;white-space:nowrap;opacity:0;" +
+      "transition:opacity .6s;font-family:var(--font-mono),monospace;" +
+      "font-size:clamp(11px,1.6vmin,15px);letter-spacing:.06em;" +
+      "text-transform:uppercase;color:#fff;padding:.25em .6em;" +
+      "background:rgba(24,34,48,.62);border-radius:2px;pointer-events:none;" +
+      "will-change:transform";
+    this.labels.appendChild(label);
+
+    this.actors.set(bird.species_sci, {
+      bird,
+      root,
+      parts,
+      bodyRestY: parts.body.position.y,
+      size,
+      phase: "arriving",
+      t: -delayS,
+      flight: { from, ctrl, to, durationS: FLY_IN_S + rnd() * 0.5 },
+      fold: 0,
+      flap: rnd() * 6,
+      yaw: 0,
+      headYaw: 0,
+      headYawTo: 0,
+      headTilt: 0,
+      headTiltTo: 0,
+      lookIn: 1,
+      hopIn: 4 + rnd() * 6,
+      hop: 1,
+      beak: 0,
+      song: null,
+      seed,
+      label,
+      materials,
+    });
+  }
+
+  /** The bird heard again keeps its perch; only its record moves on. */
+  heard(bird: FeederBird): void {
+    const a = this.actors.get(bird.species_sci);
+    if (a) a.bird = bird;
+  }
+
+  leave(species_sci: string): void {
+    const a = this.actors.get(species_sci);
+    if (!a || a.phase === "leaving") return;
+    if (a.t < 0 && a.phase === "arriving") {
+      // Never took off: nothing to fly away.
+      this.remove(species_sci);
+      this.events.onGone?.(species_sci);
+      return;
+    }
+    const rnd = rand01(a.seed ^ 0x9e3779b9);
+    const from = a.root.position.clone();
+    const { away, near } = this.flightEnds(from, rnd);
+    a.flight = { from, ctrl: near, to: away, durationS: FLY_OUT_S + rnd() * 0.5 };
+    a.phase = nextPhase(a.phase, "depart");
+    a.t = 0;
+    a.song = null;
+    a.label.style.opacity = "0";
+  }
+
+  /** Start a perched bird singing. False if it cannot sing right now. */
+  sing(species_sci: string, song: Song): boolean {
+    const a = this.actors.get(species_sci);
+    if (!a || nextPhase(a.phase, "sing") !== "singing") return false;
+    a.phase = "singing";
+    a.song = song;
+    return true;
+  }
+
+  phaseOf(species_sci: string): BirdPhase {
+    return this.actors.get(species_sci)?.phase ?? "gone";
+  }
+
+  get singers(): number {
+    let n = 0;
+    for (const a of this.actors.values()) if (a.phase === "singing") n++;
+    return n;
+  }
+
+  private remove(species_sci: string): void {
+    const a = this.actors.get(species_sci);
+    if (!a) return;
+    this.scene.remove(a.root);
+    a.label.remove();
+    for (const m of a.materials) m.dispose();
+    this.actors.delete(species_sci);
+  }
+
+  // --- The loop -------------------------------------------------------------
+
+  start(): void {
+    const tick = (ms: number) => {
+      if (this.disposed) return;
+      const dt = this.last ? Math.min(0.05, (ms - this.last) / 1000) : 0.016;
+      this.last = ms;
+      this.step(dt);
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.last = 0;
+  }
+
+  /** Advance the scene by `dt` seconds and draw it. */
+  step(dt: number): void {
+    this.clock += dt;
+    for (const a of [...this.actors.values()]) this.animate(a, dt);
+    this.aim(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.placeLabels();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.stop();
+    for (const sci of [...this.actors.keys()]) this.remove(sci);
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
+    });
+    this.renderer.dispose();
+  }
+
+  /** The far end of a flight to or from `perch`, and the point the path
+   * bends through beside the perch. Birds come and go at every angle to
+   * the viewer: across the screen from either side, small out of the
+   * distance beyond the feeder, or in past the viewer's shoulder. */
+  private flightEnds(
+    perch: THREE.Vector3,
+    rnd: () => number,
+  ): { away: THREE.Vector3; near: THREE.Vector3 } {
+    const side = rnd() < 0.5 ? -1 : 1;
+    const way = rnd();
+    const away = new THREE.Vector3();
+    const near = new THREE.Vector3();
+    if (way < 0.4) {
+      // Across the screen.
+      away.set(side * (11 + rnd() * 4), perch.y + 2.5 + rnd() * 3.5, 0.5 + rnd() * 2.5);
+      near.set(perch.x + side * (2.2 + rnd()), perch.y + 1.6 + rnd() * 0.7, 0.9);
+    } else if (way < 0.72) {
+      // Out of the distance, over the firs and the feeder's roof.
+      away.set(side * (3 + rnd() * 9), perch.y + 5 + rnd() * 4, -32 - rnd() * 14);
+      near.set(perch.x + side * (1.2 + rnd()), perch.y + 3.2 + rnd() * 0.8, 1.8);
+    } else {
+      // From behind the viewer, close past one shoulder.
+      const behind = this.camera.position.z + 2.5;
+      away.set(perch.x + side * (2.5 + rnd() * 3), perch.y + 1.2 + rnd() * 1.8, behind);
+      near.set(perch.x + side * (1.4 + rnd()), perch.y + 1.5 + rnd() * 0.6, 2.6);
+    }
+    return { away, near };
+  }
+
+  // --- One bird, one frame --------------------------------------------------
+
+  private animate(a: Actor, dt: number): void {
+    a.t += dt;
+    if (a.t < 0) return;
+    a.root.visible = true;
+    const p = a.parts;
+    // Everything below sets a POSE: targets for this frame, written at the end.
+    let bodyPitch = 0;
+    let headPitch = 0;
+    let tailPitch = 0;
+    let legSwing = 0;
+    let flapAmp = 0;
+    let flapHz = 9;
+    let foldTo = 0;
+    let lift = 0;
+    let beakTo = 0;
+    let glide = 0;
+
+    if ((a.phase === "arriving" || a.phase === "leaving") && a.flight) {
+      const f = a.flight;
+      const raw = clamp01(a.t / f.durationS);
+      const arriving = a.phase === "arriving";
+      // Arrivals brake into the perch; departures gather speed.
+      const u = arriving ? 1 - Math.pow(1 - raw, 2.4) : Math.pow(raw, 2.2);
+      bezier(f, u, a.root.position);
+      const ahead = bezier(f, Math.min(1, u + 0.02), this.tmp);
+      const behind = bezier(f, Math.max(0, u - 0.02), this.tmp2);
+      const heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
+      const climb = (ahead.y - behind.y) / Math.max(0.001, ahead.distanceTo(behind));
+      if (arriving) {
+        const flare = smooth(clamp01((raw - 0.5) / 0.5));
+        a.yaw = lerpAngle(heading, this.perchYaw(a.bird.perch), flare);
+        bodyPitch = lerp(-climb * 0.6 - 0.1, -0.85, flare);
+        headPitch = lerp(0.1, 0.6, flare);
+        tailPitch = lerp(0, -0.5, flare);
+        legSwing = lerp(1.25, -0.35, flare);
+        flapAmp = lerp(0.95, 1.2, flare);
+        flapHz = lerp(7, 11, flare);
+        // Mid-approach the bird sets its wings and glides.
+        glide = smooth(clamp01((raw - 0.22) / 0.12)) * (1 - smooth(clamp01((raw - 0.52) / 0.14)));
+        if (raw >= 1) {
+          a.phase = nextPhase(a.phase, "landed");
+          a.t = 0;
+          a.flight = null;
+          a.hop = 0;
+          a.label.style.opacity = "1";
+          this.events.onPerched?.(a.bird.species_sci);
+        }
+      } else {
+        const launch = smooth(clamp01(raw / 0.25));
+        a.yaw = lerpAngle(a.yaw, heading, clamp01(dt * 8));
+        bodyPitch = lerp(-0.7, -climb * 0.6 - 0.1, launch);
+        headPitch = lerp(0.5, 0.1, launch);
+        legSwing = lerp(0, 1.25, launch);
+        flapAmp = lerp(1.25, 0.95, launch);
+        flapHz = lerp(12, 7.5, launch);
+        glide = smooth(clamp01((raw - 0.6) / 0.15)) * (1 - smooth(clamp01((raw - 0.85) / 0.1))) * 0.8;
+        if (raw >= 1) {
+          const sci = a.bird.species_sci;
+          this.remove(sci);
+          this.events.onGone?.(sci);
+          return;
+        }
+      }
+    } else {
+      // On the perch: folded, breathing, looking about.
+      foldTo = 1;
+      a.yaw = this.perchYaw(a.bird.perch);
+      bodyPitch = -0.5 + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
+      headPitch = 0.42;
+      tailPitch = 0.22;
+      a.lookIn -= dt;
+      if (a.lookIn <= 0) {
+        // Birds do not pan their heads; they snap between looks.
+        const rnd = rand01(a.seed + Math.floor(this.clock * 1000));
+        a.headYawTo = (rnd() - 0.5) * 1.9;
+        a.headTiltTo = (rnd() - 0.5) * 0.5;
+        a.lookIn = 0.5 + rnd() * 2.4;
+      }
+      a.hopIn -= dt;
+      if (a.hopIn <= 0 && a.phase === "perched") {
+        a.hop = 0;
+        a.hopIn = 5 + (a.seed % 7) + Math.sin(this.clock) * 2;
+      }
+      if (a.phase === "singing" && a.song) {
+        const at = a.song.clock();
+        beakTo = beakAt(a.song.track, at);
+        headPitch -= 0.28 + beakTo * 0.12;
+        bodyPitch -= 0.08;
+        tailPitch -= beakTo * 0.3;
+        a.headYawTo *= 0.3;
+        if (at >= a.song.durationS) {
+          a.song = null;
+          a.phase = nextPhase(a.phase, "song_over");
+          this.events.onPerched?.(a.bird.species_sci);
+        }
+      }
+    }
+
+    // A landing, and now and then a restless bird, bounces on the perch.
+    if (a.hop < 1) {
+      a.hop = Math.min(1, a.hop + dt / 0.45);
+      lift = -Math.sin(a.hop * Math.PI * 2) * (1 - a.hop) * 0.09;
+    }
+
+    a.fold = foldTo > a.fold ? Math.min(foldTo, a.fold + dt / FOLD_S) : Math.max(foldTo, a.fold - dt / 0.18);
+    a.flap += dt * flapHz * Math.PI * 2;
+    a.beak = beakTo;
+    a.headYaw = approach(a.headYaw, foldTo ? a.headYawTo : 0, 16, dt);
+    a.headTilt = approach(a.headTilt, foldTo ? a.headTiltTo : 0, 16, dt);
+
+    const k = smooth(a.fold);
+    const open = 1 - k;
+    const beat = Math.sin(a.flap);
+    const lag = Math.sin(a.flap - 1.0);
+    a.root.rotation.y = a.yaw;
+    p.body.rotation.x = bodyPitch;
+    p.body.position.y = a.bodyRestY + lift;
+    p.body.scale.setScalar(1 + a.beak * 0.035);
+    p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");
+    p.tail.rotation.x = tailPitch;
+    p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
+    p.crest.rotation.x = -a.beak * 0.25 - (a.phase === "arriving" ? 0.3 : 0);
+    p.legL.rotation.x = legSwing;
+    p.legR.rotation.x = legSwing;
+    const scale = lerp(1, FOLD_SCALE, k);
+    for (const [w1, w2, sign] of [
+      [p.wingL1, p.wingL2, 1],
+      [p.wingR1, p.wingR2, -1],
+    ] as const) {
+      w1.rotation.y = sign * FOLD_YAW * k;
+      w1.rotation.x = FOLD_ROLL * k;
+      w1.rotation.z = sign * lerp(beat * flapAmp + 0.12, 0.22 + beat * 0.04, glide) * open;
+      w2.rotation.z = sign * lerp(lag * flapAmp * 0.75, 0.1, glide) * open;
+      w2.rotation.y = sign * 0.12 * k;
+      w1.scale.set(scale, 1, 1);
+    }
+  }
+
+  // --- The camera -----------------------------------------------------------
+
+  private aim(dt: number): void {
+    const occupied = [...this.actors.values()]
+      .filter((a) => a.phase !== "leaving" && a.t >= -0.8)
+      .map((a) => a.bird.perch);
+    const want = sceneFrame(this.layout, occupied, this.aspect);
+    // Pull back to watch a bird come in or go, as far as the whole feeder
+    // and a little more; past that it simply crosses the edge of the frame.
+    const whole = sceneFrame(this.layout, [], this.aspect);
+    const reach = whole.halfH * 1.25;
+    let x0 = want.cx - want.halfW;
+    let x1 = want.cx + want.halfW;
+    let y0 = want.cy - want.halfH;
+    let y1 = want.cy + want.halfH;
+    for (const a of this.actors.values()) {
+      if (!a.flight || a.t < 0) continue;
+      const p = a.root.position;
+      if (p.z > 3 || p.z < -12) continue;
+      const x = Math.min(whole.cx + reach * this.aspect, Math.max(whole.cx - reach * this.aspect, p.x));
+      const y = Math.min(whole.cy + reach, Math.max(whole.cy - reach, p.y));
+      x0 = Math.min(x0, x - 0.9);
+      x1 = Math.max(x1, x + 0.9);
+      y0 = Math.min(y0, y - 0.5);
+      y1 = Math.max(y1, y + 1.3);
+    }
+    want.cx = (x0 + x1) / 2;
+    want.cy = (y0 + y1) / 2;
+    want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / this.aspect);
+    if (!this.framed) {
+      this.frame = { cx: want.cx, cy: want.cy, halfH: want.halfH };
+      this.framed = true;
+    } else {
+      this.frame.cx = approach(this.frame.cx, want.cx, 2.2, dt);
+      this.frame.cy = approach(this.frame.cy, want.cy, 2.2, dt);
+      this.frame.halfH = approach(this.frame.halfH, want.halfH, 2.2, dt);
+    }
+    const distance = this.frame.halfH / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    this.camera.position.set(this.frame.cx, this.frame.cy, distance);
+    this.camera.lookAt(this.frame.cx, this.frame.cy, 0);
+  }
+
+  private placeLabels(): void {
+    for (const a of this.actors.values()) {
+      if (a.phase === "arriving" || a.phase === "leaving") continue;
+      const perch = this.layout.perches[a.bird.perch];
+      this.tmp.set(perch.x, perch.y - 0.2, PERCH_Z + 0.1).project(this.camera);
+      const x = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      a.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,0)`;
+    }
+  }
+
+  // --- The set --------------------------------------------------------------
+
+  private perchPoint(index: number, out: THREE.Vector3): THREE.Vector3 {
+    const p = this.layout.perches[index] ?? this.layout.perches[0];
+    return out.set(p.x, p.y, PERCH_Z);
+  }
+
+  /** Three-quarters toward the viewer, turned the way the perch faces. */
+  private perchYaw(index: number): number {
+    const p = this.layout.perches[index] ?? this.layout.perches[0];
+    return p.facing * 0.95;
+  }
+
+  private dress(model: THREE.Object3D, colors: Partial<Record<Region, string>>): THREE.Material[] {
+    const made = new Map<string, THREE.Material>();
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const from = mesh.material as THREE.MeshStandardMaterial;
+      const name = from.name;
+      let m = made.get(name);
+      if (!m) {
+        const color = (REGIONS as readonly string[]).includes(name)
+          ? colors[name as Region]
+          : undefined;
+        const lambert = new THREE.MeshLambertMaterial({
+          color: color ? new THREE.Color(color) : from.color.clone(),
+          flatShading: true,
+        });
+        lambert.name = name;
+        this.addRim(lambert);
+        m = lambert;
+        made.set(name, m);
+      }
+      mesh.material = m;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    });
+    return [...made.values()];
+  }
+
+  /** Light the bird's edges: faces turned away from the viewer pick up the
+   * rim colour, the way backlit feathers glow. Added to the stock Lambert
+   * shader, so everything else about the material is three.js's own. */
+  private addRim(m: THREE.MeshLambertMaterial): void {
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.rimColor = this.rim.color;
+      shader.uniforms.rimStrength = this.rim.strength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;",
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          "#include <emissivemap_fragment>\n" +
+            "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
+            "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );",
+        );
+    };
+    m.customProgramCacheKey = () => "feeder-rim";
+  }
+
+  private flat(color: string): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ color, flatShading: true });
+  }
+
+  /** The feeder station: a post, a rail for each row of perches, a roofed
+   * seed box on top. Rebuilt when the screen's shape changes the rows. */
+  private buildFeeder(): void {
+    for (const o of [...this.feeder.children]) {
+      this.feeder.remove(o);
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+    }
+    const wood = "#7a5a3c";
+    const dark = "#5c432c";
+    const snow = "#f4f7fb";
+    const xs = this.layout.perches.map((p) => p.x);
+    const ys = [...new Set(this.layout.perches.map((p) => p.y))];
+    const span = Math.max(...xs) - Math.min(...xs) + 1.5;
+    const top = Math.max(...ys) + 1.75;
+    const add = (geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(geometry, this.flat(color));
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.feeder.add(m);
+      return m;
+    };
+    add(new THREE.BoxGeometry(0.2, top, 0.2), dark, 0, top / 2, -0.22);
+    for (const y of ys) {
+      const rail = add(new THREE.CylinderGeometry(0.05, 0.05, span, 6), wood, 0, y - 0.05, PERCH_Z);
+      rail.rotation.z = Math.PI / 2;
+      add(new THREE.BoxGeometry(0.12, 0.12, 0.3), dark, 0, y - 0.05, -0.1);
+    }
+    add(new THREE.BoxGeometry(1.0, 0.5, 0.6), wood, 0, top + 0.25, -0.22);
+    add(new THREE.BoxGeometry(1.5, 0.07, 0.95), dark, 0, top - 0.02, -0.22);
+    const roof = add(new THREE.ConeGeometry(1.05, 0.55, 4), "#8a3a2e", 0, top + 0.78, -0.22);
+    roof.rotation.y = Math.PI / 4;
+    const cap = add(new THREE.ConeGeometry(0.62, 0.33, 4), snow, 0, top + 0.93, -0.22);
+    cap.rotation.y = Math.PI / 4;
+  }
+
+  /** Snow, a line of firs and a far ridge. Plain on purpose (the owner's
+   * own yard photo is a later phase), and seeded so it never reshuffles. */
+  private backdrop(): THREE.Group {
+    const g = new THREE.Group();
+    const rnd = rand01(725);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), this.flat("#eef3f8"));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, 0, -60);
+    ground.receiveShadow = true;
+    g.add(ground);
+    for (let i = 0; i < 9; i++) {
+      const hill = new THREE.Mesh(
+        new THREE.ConeGeometry(14 + rnd() * 10, 5 + rnd() * 5, 5),
+        this.flat(i % 2 ? "#dfe8f1" : "#d3dfeb"),
+      );
+      hill.position.set(-70 + i * 17 + rnd() * 6, 1.5, -62 - rnd() * 10);
+      g.add(hill);
+    }
+    for (let i = 0; i < 26; i++) {
+      const h = 3.5 + rnd() * 4.5;
+      const x = -46 + i * 3.7 + rnd() * 2;
+      const z = -16 - rnd() * 22;
+      const fir = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 5), this.flat(rnd() < 0.5 ? "#2f5d4a" : "#3a6b55"));
+      fir.position.set(x, h / 2 + 0.3, z);
+      g.add(fir);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.16, h * 0.42, 5), this.flat("#f4f7fb"));
+      cap.position.set(x, h * 0.84 + 0.3, z);
+      g.add(cap);
+    }
+    return g;
+  }
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}

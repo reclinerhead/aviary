@@ -1,0 +1,458 @@
+// The feeder scene's pure pieces (#725): who is at the feeder, where each
+// bird sits, how a clip becomes a beak, and when to ask for the clip. No
+// three.js, no Web Audio and no DOM in here, so all of it is under vitest;
+// the drawing lives in components/feederStage.ts.
+
+import type { BirdEvent } from "./bus";
+
+// --- Who is at the feeder ---------------------------------------------------
+
+/** A bird stays in the scene this long after it was last heard. The bus
+ * carries one event per visit OPENING, so "heard again" means a new visit. */
+export const PRESENT_S = 300;
+
+/** How many birds the feeder holds. One perch each; see perchLayout. */
+export const PERCHES = 6;
+
+export type FeederBird = {
+  species_sci: string;
+  species_common: string;
+  perch: number;
+  /** Epoch seconds, like every ts in the audio namespace. */
+  arrived_ts: number;
+  last_heard_ts: number;
+  /** The newest visit's clip, relative to MERLE_EARL_CLIPS, if it has one. */
+  clip: string | null;
+};
+
+export type FeederChange =
+  | { kind: "arrive"; bird: FeederBird }
+  | { kind: "heard"; bird: FeederBird }
+  | { kind: "leave"; species_sci: string };
+
+export type FeederStep = { birds: FeederBird[]; changes: FeederChange[] };
+
+/** One detection lands on the scene. A species already here is heard again
+ * (its clock restarts and it takes the newer clip); a new one takes the
+ * lowest free perch. A full feeder gives up the bird heard longest ago.
+ * An event no newer than what the bird already has changes nothing, which
+ * makes hydration and the live topic delivering the same moment a no-op. */
+export function hearBird(
+  birds: readonly FeederBird[],
+  event: BirdEvent,
+  perches: number = PERCHES,
+): FeederStep {
+  const here = birds.find((b) => b.species_sci === event.species_sci);
+  if (here) {
+    if (event.ts <= here.last_heard_ts) return { birds: [...birds], changes: [] };
+    const bird = { ...here, last_heard_ts: event.ts, clip: event.clip ?? here.clip };
+    return {
+      birds: birds.map((b) => (b === here ? bird : b)),
+      changes: [{ kind: "heard", bird }],
+    };
+  }
+  const changes: FeederChange[] = [];
+  let rest = [...birds];
+  if (rest.length >= perches) {
+    const oldest = rest.reduce((a, b) => (b.last_heard_ts < a.last_heard_ts ? b : a));
+    // A stale event never evicts a bird heard more recently than it.
+    if (event.ts <= oldest.last_heard_ts) return { birds: rest, changes: [] };
+    rest = rest.filter((b) => b !== oldest);
+    changes.push({ kind: "leave", species_sci: oldest.species_sci });
+  }
+  const taken = new Set(rest.map((b) => b.perch));
+  let perch = 0;
+  while (taken.has(perch)) perch++;
+  const bird: FeederBird = {
+    species_sci: event.species_sci,
+    species_common: event.species_common,
+    perch,
+    arrived_ts: event.ts,
+    last_heard_ts: event.ts,
+    clip: event.clip,
+  };
+  changes.push({ kind: "arrive", bird });
+  return { birds: [...rest, bird], changes };
+}
+
+/** Birds not heard for `presentS` leave. */
+export function expireBirds(
+  birds: readonly FeederBird[],
+  now: number,
+  presentS: number = PRESENT_S,
+): FeederStep {
+  const stay = birds.filter((b) => now - b.last_heard_ts < presentS);
+  return {
+    birds: stay,
+    changes: birds
+      .filter((b) => !stay.includes(b))
+      .map((b) => ({ kind: "leave" as const, species_sci: b.species_sci })),
+  };
+}
+
+/** The scene as it should open: the recent record (any order) replayed
+ * oldest first, then everything already gone taken out. */
+export function birdsFromRecent(
+  events: readonly BirdEvent[],
+  now: number,
+  presentS: number = PRESENT_S,
+  perches: number = PERCHES,
+): FeederBird[] {
+  let birds: FeederBird[] = [];
+  const fresh = events
+    .filter((e) => now - e.ts < presentS)
+    .sort((a, b) => a.ts - b.ts);
+  for (const e of fresh) birds = hearBird(birds, e, perches).birds;
+  return birds;
+}
+
+// --- What one bird is doing -------------------------------------------------
+
+export type BirdPhase = "arriving" | "perched" | "singing" | "leaving" | "gone";
+
+export type BirdSignal = "landed" | "sing" | "song_over" | "depart" | "departed";
+
+/** The bird's state machine. A bird in the air cannot sing (the stage holds
+ * the song until it lands), and nothing calls back a bird that is leaving. */
+export function nextPhase(phase: BirdPhase, signal: BirdSignal): BirdPhase {
+  switch (phase) {
+    case "arriving":
+      if (signal === "landed") return "perched";
+      if (signal === "depart") return "leaving";
+      return phase;
+    case "perched":
+      if (signal === "sing") return "singing";
+      if (signal === "depart") return "leaving";
+      return phase;
+    case "singing":
+      if (signal === "song_over") return "perched";
+      if (signal === "depart") return "leaving";
+      return phase;
+    case "leaving":
+      return signal === "departed" ? "gone" : phase;
+    case "gone":
+      return phase;
+  }
+}
+
+// --- Where the birds sit ----------------------------------------------------
+
+export type Perch = {
+  x: number;
+  y: number;
+  /** Which way the bird turns: 1 faces screen right, -1 screen left. */
+  facing: 1 | -1;
+};
+
+export type PerchLayout = { perches: Perch[]; cols: number; rows: number };
+
+const PERCH_DX = 1.9;
+const PERCH_DY = 1.75;
+const PERCH_BASE_Y = 1.7;
+
+/** The perches for a viewport: three across on a wide screen, two across
+ * (and three deep) on a tall one, so a phone held upright still gets big
+ * birds. A perch keeps its index across the two, top row first. */
+export function perchLayout(aspect: number, perches: number = PERCHES): PerchLayout {
+  const cols = aspect >= 1.15 ? 3 : 2;
+  const rows = Math.ceil(perches / cols);
+  const out: Perch[] = [];
+  for (let i = 0; i < perches; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = (col - (cols - 1) / 2) * PERCH_DX;
+    out.push({
+      x,
+      y: PERCH_BASE_Y + (rows - 1 - row) * PERCH_DY,
+      // Outer birds face in; a middle bird alternates by row.
+      facing: x < 0 ? 1 : x > 0 ? -1 : row % 2 === 0 ? -1 : 1,
+    });
+  }
+  return { perches: out, cols, rows };
+}
+
+export type Frame = { cx: number; cy: number; halfW: number; halfH: number };
+
+/** What the camera should hold in view: the occupied perches with room for
+ * a bird on each, or the whole feeder when nobody is home. Few birds means
+ * a tight frame, which is what makes one blue jay fill the screen. */
+export function sceneFrame(
+  layout: PerchLayout,
+  occupied: readonly number[],
+  aspect: number,
+): Frame {
+  const all = occupied.length === 0;
+  const use = layout.perches.filter((_, i) => all || occupied.includes(i));
+  const side = all ? 1.0 : 1.05;
+  const x0 = Math.min(...use.map((p) => p.x)) - side;
+  const x1 = Math.max(...use.map((p) => p.x)) + side;
+  const y0 = Math.min(...use.map((p) => p.y)) - (all ? 1.2 : 0.55);
+  const y1 = Math.max(...use.map((p) => p.y)) + (all ? 1.9 : 1.45);
+  // Grow the short side so the box matches the screen's shape.
+  let halfW = (x1 - x0) / 2;
+  let halfH = (y1 - y0) / 2;
+  if (halfW / halfH < aspect) halfW = halfH * aspect;
+  else halfH = halfW / aspect;
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, halfW, halfH };
+}
+
+// --- The clip ---------------------------------------------------------------
+
+/** When to ask for a detection's clip, in ms after the event reaches the
+ * browser. Earl writes the clip a few seconds AFTER publishing, because it
+ * includes the window that follows the detection, so the first asks are
+ * expected to miss. Null means stop asking: the clip write failed. */
+export const CLIP_RETRY_MS = [1500, 3000, 4500, 6000, 8000, 11000, 15000, 20000];
+
+export function clipRetryAt(attempt: number): number | null {
+  return attempt >= 0 && attempt < CLIP_RETRY_MS.length ? CLIP_RETRY_MS[attempt] : null;
+}
+
+// --- From sound to beak -----------------------------------------------------
+
+/** The bird band, roughly what listener/clip_vocal_fill scores. Planes,
+ * traffic and wind rumble sit below it. */
+export const BAND_LOW_HZ = 1500;
+export const BAND_HIGH_HZ = 8000;
+
+/** One envelope value per animation frame. */
+export const ENVELOPE_FRAME_S = 1 / 60;
+
+/** A second-order Butterworth section (the RBJ cookbook's), run over a
+ * whole buffer. Offline on purpose: the envelope is computed once per clip,
+ * so the beak moves the same with the sound on or off. */
+export function biquad(
+  samples: Float32Array,
+  sampleRate: number,
+  type: "highpass" | "lowpass",
+  hz: number,
+): Float32Array {
+  const w = (2 * Math.PI * Math.min(hz, sampleRate * 0.45)) / sampleRate;
+  const cos = Math.cos(w);
+  const alpha = Math.sin(w) / Math.SQRT2;
+  const a0 = 1 + alpha;
+  const edge = type === "highpass" ? (1 + cos) / 2 : (1 - cos) / 2;
+  const b0 = edge / a0;
+  const b1 = ((type === "highpass" ? -2 : 2) * edge) / a0;
+  const b2 = edge / a0;
+  const a1 = (-2 * cos) / a0;
+  const a2 = (1 - alpha) / a0;
+  const out = new Float32Array(samples.length);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i];
+    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+    out[i] = y;
+  }
+  return out;
+}
+
+/** Loudness inside the bird band: the RMS of each frame after the
+ * band-pass. */
+export function bandEnvelope(
+  samples: Float32Array,
+  sampleRate: number,
+  frameS: number = ENVELOPE_FRAME_S,
+): Float32Array {
+  const band = biquad(
+    biquad(samples, sampleRate, "highpass", BAND_LOW_HZ),
+    sampleRate,
+    "lowpass",
+    BAND_HIGH_HZ,
+  );
+  const hop = Math.max(1, Math.round(sampleRate * frameS));
+  const frames = Math.floor(band.length / hop);
+  const out = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let sum = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) sum += band[i] * band[i];
+    out[f] = Math.sqrt(sum / hop);
+  }
+  return out;
+}
+
+function percentile(values: Float32Array, p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = Float32Array.from(values).sort();
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+export type BeakOptions = {
+  /** The clip's background level is this percentile of its envelope... */
+  floorPercentile: number;
+  /** ...and the beak stays shut until the sound is this many times it. */
+  floorRatio: number;
+  /** The level that opens the beak fully. */
+  ceilingPercentile: number;
+  /** A clip whose loud and quiet differ by less than this has no song in
+   * it to follow (steady wind, a plane), and the beak stays shut. */
+  minContrast: number;
+  /** Seconds for the beak to open, and to close. Opening is faster. */
+  attackS: number;
+  releaseS: number;
+};
+
+export const BEAK_DEFAULTS: BeakOptions = {
+  floorPercentile: 0.35,
+  floorRatio: 1.8,
+  ceilingPercentile: 0.97,
+  minContrast: 2.5,
+  attackS: 0.02,
+  releaseS: 0.09,
+};
+
+/** How far open the beak is on each frame, 0 to 1. The floor and ceiling
+ * come from the clip itself, so a quiet recording of a distant bird moves
+ * the beak as much as a loud one at the feeder. */
+export function beakTrack(
+  envelope: Float32Array,
+  frameS: number = ENVELOPE_FRAME_S,
+  options: Partial<BeakOptions> = {},
+): Float32Array {
+  const o = { ...BEAK_DEFAULTS, ...options };
+  const out = new Float32Array(envelope.length);
+  const background = percentile(envelope, o.floorPercentile);
+  const ceiling = percentile(envelope, o.ceilingPercentile);
+  if (ceiling <= 0 || ceiling < background * o.minContrast) return out;
+  const floor = background * o.floorRatio;
+  const up = 1 - Math.exp(-frameS / o.attackS);
+  const down = 1 - Math.exp(-frameS / o.releaseS);
+  let open = 0;
+  for (let i = 0; i < envelope.length; i++) {
+    const raw = (envelope[i] - floor) / (ceiling - floor);
+    // The square root lifts quiet notes: a half-loud note is a mostly open beak.
+    const target = Math.sqrt(Math.min(1, Math.max(0, raw)));
+    open += (target - open) * (target > open ? up : down);
+    out[i] = open;
+  }
+  return out;
+}
+
+/** The beak's opening at a moment of playback; shut outside the clip. */
+export function beakAt(track: Float32Array, seconds: number, frameS: number = ENVELOPE_FRAME_S): number {
+  const i = Math.floor(seconds / frameS);
+  return i >= 0 && i < track.length ? track[i] : 0;
+}
+
+export type GainOptions = {
+  /** How much of the clip is left between notes, 0 to 1. Not zero: a clip
+   * cut to silence between notes sounds gated; a little room tone left in
+   * sounds like a recording. */
+  floor: number;
+  /** Seconds the clip stays up after a note, and opens before one. */
+  holdS: number;
+  leadS: number;
+  /** Seconds of fade at each end, so the recording's hiss never snaps on. */
+  fadeS: number;
+  /** The level for a clip with no song found in it. */
+  flat: number;
+};
+
+export const GAIN_DEFAULTS: GainOptions = {
+  floor: 0.16,
+  holdS: 0.3,
+  leadS: 0.06,
+  fadeS: 0.35,
+  flat: 0.4,
+};
+
+/** The clip's volume, frame by frame, from the same track that moves the
+ * beak: up for the notes, down between them, faded at both ends. This is
+ * what keeps a yard recording's background hiss from switching on and off
+ * with every song. */
+export function clipGainCurve(
+  track: Float32Array,
+  frameS: number = ENVELOPE_FRAME_S,
+  options: Partial<GainOptions> = {},
+): Float32Array {
+  const o = { ...GAIN_DEFAULTS, ...options };
+  const n = track.length;
+  const out = new Float32Array(n);
+  let sings = false;
+  for (let i = 0; i < n && !sings; i++) sings = track[i] > 0.05;
+  const lead = Math.round(o.leadS / frameS);
+  const fall = 1 - Math.exp(-frameS / o.holdS);
+  const rise = 1 - Math.exp(-frameS / 0.03);
+  let level = 0;
+  for (let i = 0; i < n; i++) {
+    let want = o.flat;
+    if (sings) {
+      // Look a little ahead, so a note's first instant is not clipped.
+      let peak = 0;
+      for (let j = i, end = Math.min(n, i + lead + 1); j < end; j++) peak = Math.max(peak, track[j]);
+      want = Math.min(1, peak * 2.5);
+    }
+    level += (want - level) * (want > level ? rise : fall);
+    out[i] = sings ? o.floor + (1 - o.floor) * level : o.flat;
+  }
+  const fade = Math.min(Math.floor(n / 2), Math.round(o.fadeS / frameS));
+  for (let i = 0; i < fade; i++) {
+    const k = (i + 0.5) / fade;
+    out[i] *= k;
+    out[n - 1 - i] *= k;
+  }
+  return out;
+}
+
+/** How many birds may sing at once. Two voices overlap like a yard; more
+ * than that and nobody can be told apart. */
+export const MAX_SINGERS = 2;
+
+/** A second singer waits at least this long after the first begins, ms. */
+export const SINGER_STAGGER_MS = 1400;
+
+/** Where a perch sits in the stereo field, -1 (left) to 1, held well short
+ * of hard left and right. */
+export function perchPan(layout: PerchLayout, perch: number): number {
+  const xs = layout.perches.map((p) => p.x);
+  const reach = Math.max(...xs.map(Math.abs));
+  const x = layout.perches[perch]?.x ?? 0;
+  return reach > 0 ? (x / reach) * 0.65 : 0;
+}
+
+/** The lower beak's swing, radians, fully open. */
+export const BEAK_MAX_RAD = 0.62;
+
+// --- The demo ---------------------------------------------------------------
+
+/** A made-up song for the demo: a few phrases of rising and falling
+ * whistles over hiss, so the whole sound-to-beak path runs with no
+ * microphone. Deterministic for a seed. */
+export function demoSong(sampleRate: number, seed: number, seconds = 4): Float32Array {
+  let s = (seed >>> 0) || 1;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const out = new Float32Array(Math.floor(sampleRate * seconds));
+  for (let i = 0; i < out.length; i++) out[i] = (rand() - 0.5) * 0.01;
+  const base = 2200 + rand() * 2600;
+  const noteS = 0.07 + rand() * 0.12;
+  const gapS = 0.04 + rand() * 0.1;
+  const sweep = (rand() - 0.5) * 2400;
+  let t = 0.25;
+  let phase = 0;
+  while (t < seconds - 0.4) {
+    const notes = 2 + Math.floor(rand() * 4);
+    for (let n = 0; n < notes && t < seconds - 0.4; n++) {
+      const start = Math.floor(t * sampleRate);
+      const len = Math.floor(noteS * sampleRate);
+      const pitch = base * (1 + (n % 2) * 0.18);
+      for (let i = 0; i < len && start + i < out.length; i++) {
+        const u = i / len;
+        phase += (2 * Math.PI * (pitch + sweep * u)) / sampleRate;
+        out[start + i] += Math.sin(phase) * Math.sin(Math.PI * u) * 0.35;
+      }
+      t += noteS + gapS;
+    }
+    t += 0.35 + rand() * 0.5;
+  }
+  return out;
+}
