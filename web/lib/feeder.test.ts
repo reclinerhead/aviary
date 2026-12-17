@@ -27,6 +27,10 @@ import {
   sceneFrame,
   type FeederBird,
   FRESH_SONG_MS,
+  PECK_HOLD,
+  peckBoutS,
+  peckPose,
+  seedScatter,
   songWaitMs,
 } from "./feeder";
 import { REGIONS, speciesLook, lookFrom, PLAIN_LOOK, DRESSED_SPECIES, LOOK_ENTRIES } from "./feederSpecies";
@@ -485,3 +489,60 @@ describe("songWaitMs", () => {
     expect(songWaitMs(false, 60000)).toBe(60000);
   });
 });
+
+describe("peckPose", () => {
+  it("starts and ends upright with the beak shut", () => {
+    expect(peckPose(0, 3)).toEqual({ dip: 0, beak: 0, done: false });
+    expect(peckPose(peckBoutS(3) + 0.01, 3)).toEqual({ dip: 0, beak: 0, done: true });
+  });
+
+  it("touches the seed once per peck and holds a crouch between", () => {
+    const pecks = 3;
+    let touches = 0;
+    let down = false;
+    let lowest = 1;
+    for (let t = 0; t < peckBoutS(pecks); t += 0.005) {
+      const { dip } = peckPose(t, pecks);
+      expect(dip).toBeGreaterThanOrEqual(0);
+      expect(dip).toBeLessThanOrEqual(1);
+      if (dip > 0.97 && !down) touches++;
+      down = dip > 0.97;
+      if (t > 0.3 && t < 0.22 + pecks * 0.36) lowest = Math.min(lowest, dip);
+    }
+    expect(touches).toBe(pecks);
+    expect(lowest).toBeGreaterThanOrEqual(PECK_HOLD - 0.01);
+  });
+
+  it("moves without a jump from frame to frame", () => {
+    let prev = peckPose(0, 4).dip;
+    for (let t = 0.004; t < peckBoutS(4); t += 0.004) {
+      const { dip } = peckPose(t, 4);
+      expect(Math.abs(dip - prev)).toBeLessThan(0.06);
+      prev = dip;
+    }
+  });
+
+  it("works the seed in its beak after straightening", () => {
+    const t = peckBoutS(2) - 0.4;
+    const pose = peckPose(t, 2);
+    expect(pose.dip).toBe(0);
+    let opened = 0;
+    for (let x = peckBoutS(2) - 0.75; x < peckBoutS(2); x += 0.01) opened = Math.max(opened, peckPose(x, 2).beak);
+    expect(opened).toBeGreaterThan(0.2);
+  });
+});
+
+describe("seedScatter", () => {
+  it("is the same every time for a seed and stays on the shelf", () => {
+    const a = seedScatter(7, 40);
+    expect(seedScatter(7, 40)).toEqual(a);
+    expect(seedScatter(8, 40)).not.toEqual(a);
+    for (const s of a) {
+      expect(Math.abs(s.x)).toBeLessThanOrEqual(0.55);
+      expect(s.z).toBeGreaterThanOrEqual(0.04);
+      expect(s.z).toBeLessThanOrEqual(0.4);
+      expect([0, 1, 2]).toContain(s.kind);
+    }
+  });
+});
+
