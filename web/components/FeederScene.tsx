@@ -46,6 +46,13 @@ import {
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
 import { chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
+import {
+  bedForWind,
+  sampleWeather,
+  sceneWeather,
+  type WeatherSample,
+} from "@/lib/feederWeather";
+import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES } from "@/lib/feederSpecies";
 import { FeederStage, type Song } from "./feederStage";
 
@@ -69,6 +76,10 @@ export type FeederSceneProps = {
   bed: number;
   /** Light the scene for this clock hour instead of the viewer's; null follows the clock. */
   hour: number | null;
+  /** Made-up weather instead of the real conditions (?wx=); null is real. */
+  wx: WeatherSample | null;
+  /** Show this temperature instead of the real one (?temp=), degrees F. */
+  temp: number | null;
   debug: boolean;
 };
 
@@ -90,13 +101,13 @@ type Voice = {
 /** How often the species' saved best clips are asked for again, ms. */
 const SHOWCASE_REFRESH_MS = 30 * 60 * 1000;
 
-type Sound = { ctx: AudioContext; master: GainNode };
+type Sound = { ctx: AudioContext; master: GainNode; bed?: { gain: GainNode; level: number } };
 
 /** The sound of the yard, always there while the sound is on: a low wind
  * that swells and settles, under a thin layer of air. Generated here, so
  * there is no file to ship. Its job is continuity: a clip's own background
  * arrives into something rather than into silence. */
-function startBed(sound: Sound, level: number): void {
+function startBed(sound: Sound, level: number, blowing: number): void {
   const { ctx, master } = sound;
   const seconds = 6;
   const buffer = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
@@ -120,8 +131,9 @@ function startBed(sound: Sound, level: number): void {
 
   const out = ctx.createGain();
   out.gain.setValueAtTime(0, ctx.currentTime);
-  out.gain.linearRampToValueAtTime(level, ctx.currentTime + 2.5);
+  out.gain.linearRampToValueAtTime(level * bedForWind(blowing), ctx.currentTime + 2.5);
   out.connect(master);
+  sound.bed = { gain: out, level };
 
   const wind = ctx.createBiquadFilter();
   wind.type = "bandpass";
@@ -238,8 +250,12 @@ export function FeederScene({
   enhanced,
   bed,
   hour,
+  wx,
+  temp,
   debug,
 }: FeederSceneProps) {
+  /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
+  const windRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
   const soundRef = useRef<Sound | null>(null);
@@ -635,7 +651,27 @@ export function FeederScene({
       setNight(sky.night);
     };
     light();
-    const lighting = setInterval(light, 30000);
+
+    // The weather is the real weather (#737): the weather post's retained
+    // reading, looked at again on the same beat as the light, so a reading
+    // that goes stale stops being shown.
+    let current: CurrentWeather | null = null;
+    const weather = () => {
+      const nowS = Math.floor(Date.now() / 1000);
+      let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather("snow") : sceneWeather(current, nowS);
+      if (temp !== null) w = { ...w, tempF: temp };
+      stage.setWeather(w);
+      windRef.current = w.wind;
+      const sound = soundRef.current;
+      if (sound?.bed) {
+        sound.bed.gain.gain.setTargetAtTime(sound.bed.level * bedForWind(w.wind), sound.ctx.currentTime, 2);
+      }
+    };
+    weather();
+    const lighting = setInterval(() => {
+      light();
+      weather();
+    }, 30000);
     const tiles = setInterval(refreshPeriods, 60000);
 
     const ticker = setInterval(() => {
@@ -775,15 +811,23 @@ export function FeederScene({
         busUrl(window.location.hostname, process.env.NEXT_PUBLIC_MERLE_MQTT_WS),
         { reconnectPeriod: 3000 },
       );
-      client.on("connect", () => client?.subscribe(AUDIO_EVENTS_TOPIC));
+      client.on("connect", () => client?.subscribe([AUDIO_EVENTS_TOPIC, WEATHER_CURRENT_TOPIC]));
       // Mandatory: an unhandled mqtt.js "error" throws and wedges reconnect.
       client.on("error", (err) => console.debug("[bus] error", err?.message ?? err));
-      client.on("message", (_topic, payload) => {
+      client.on("message", (topic, payload) => {
+        if (topic === WEATHER_CURRENT_TOPIC) {
+          // A stray payload changes nothing: the last good reading stands.
+          current = parseCurrent(payload.toString()) ?? current;
+          weather();
+          return;
+        }
         const event = parseAudioEvent(payload.toString());
         if (event?.kind === "detection") hear(event, Date.now());
       });
     }
 
+    // The scene is whole without its thermometer, so it never waits on it.
+    stage.loadThermometer().catch((err) => console.debug("[feeder] thermometer", err));
     stage
       .load()
       .then(() => {
@@ -814,7 +858,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -825,7 +869,7 @@ export function FeederScene({
       master.connect(ctx.destination);
       sound = { ctx, master };
       soundRef.current = sound;
-      if (bed > 0) startBed(sound, 0.11 * bed);
+      if (bed > 0) startBed(sound, 0.11 * bed, windRef.current);
     }
     const on = !listening;
     sound.master.gain.setValueAtTime(on ? 1 : 0, sound.ctx.currentTime);
@@ -858,7 +902,9 @@ export function FeederScene({
   const live = replaying === null;
 
   return (
-    <main className="fixed inset-0 overflow-hidden bg-[#b9d3e6] select-none">
+    // Above the site's seasonal snowfall (components/Winter.tsx, z-40): this
+    // page's weather is the real weather, so its snow is its own.
+    <main className="fixed inset-0 z-50 overflow-hidden bg-[#b9d3e6] select-none">
       <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
       <div ref={labelsRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
@@ -898,7 +944,7 @@ export function FeederScene({
       )}
 
       {loaded && live && liveCount === 0 && !picking && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-24 flex justify-center px-3">
+        <div className="pointer-events-none absolute inset-x-0 bottom-80 flex justify-center px-3 sm:bottom-24">
           <div className={`${panel} flex max-w-2xl flex-col items-center gap-2 px-6 py-4 text-center`}>
             <p className="font-display text-3xl sm:text-4xl">
               {night ? "The feeder is asleep" : "Nothing in the yard right now"}
