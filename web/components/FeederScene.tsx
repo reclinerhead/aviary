@@ -48,6 +48,7 @@ import {
   replayCues,
   type BusyPeriod,
   SINGER_STAGGER_MS,
+  SUET_PERCH,
   bandEnvelope,
   beakTrack,
   birdsFromRecent,
@@ -63,6 +64,8 @@ import {
 } from "@/lib/feeder";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
+import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
+import { playClink, playDrip, playTick, Rain } from "./feederAmbient";
 import {
   bedForWind,
   sampleWeather,
@@ -117,10 +120,13 @@ type Voice = {
   fault: ClipFault;
 };
 
+/** The page's beat, seconds: songs are started and rain is scheduled on it. */
+const TICK_S = 0.4;
+
 /** How often the species' saved best clips are asked for again, ms. */
 const SHOWCASE_REFRESH_MS = 30 * 60 * 1000;
 
-type Sound = { ctx: AudioContext; master: GainNode; bed?: { gain: GainNode; level: number } };
+type Sound = { ctx: AudioContext; master: GainNode; bed?: { gain: GainNode; level: number }; rain?: Rain };
 
 /** The sound of the yard, always there while the sound is on: a low wind
  * that swells and settles, under a thin layer of air. Generated here, so
@@ -382,6 +388,11 @@ export function FeederScene({
      * when its own clip has a backup alarm in it (#735). */
     const showcase = new Map<string, string[]>();
     const playing = new Set<AudioBufferSourceNode>();
+    /** When the suet cage's chain last clinked, ms (#782). */
+    let clinkAt = 0;
+    /** The rain for the ear, 0 to 1, and when it last stopped, ms. */
+    let raining = 0;
+    let rainEndedAt = wx === "drips" ? Date.now() : -Infinity;
     let lastSongAt = 0;
     // A special visitor is alone on stage for its replay: it sings again soon.
     const encore = () =>
@@ -401,6 +412,22 @@ export function FeederScene({
         // one event per visit, and a silent feeder is a dull one.
         onPerched: (sci) => {
           due.set(sci, Date.now() + songWaitMs(unsung.has(sci), encore()));
+        },
+        onSound: (made) => {
+          // The small sounds (#782), only once the sound is on.
+          const sound = soundRef.current;
+          if (!sound || sound.ctx.state !== "running") return;
+          const layout = perchLayout(view.clientWidth / Math.max(1, view.clientHeight));
+          if (made.kind === "tick") {
+            playTick(sound.ctx, sound.master, made.what, perchPan(layout, made.perch));
+            if (debug) console.info("[feeder] sound", made.what);
+            return;
+          }
+          const level = clinkLevel(made.push);
+          if (level <= 0 || performance.now() - clinkAt < CLINK_GAP_MS) return;
+          clinkAt = performance.now();
+          playClink(sound.ctx, sound.master, level, perchPan(layout, SUET_PERCH));
+          if (debug) console.info("[feeder] sound clink", level.toFixed(2));
         },
         onGone: (sci) => {
           if (!onStage().some((b) => b.species_sci === sci)) {
@@ -985,6 +1012,9 @@ export function FeederScene({
       if (temp !== null) w = { ...w, tempF: temp };
       stage.setWeather(w);
       setTempF(w.tempF);
+      const rain = rainLevel(w);
+      if (raining > 0 && rain === 0) rainEndedAt = Date.now();
+      raining = rain;
       windRef.current = w.wind;
       const sound = soundRef.current;
       if (sound?.bed) {
@@ -1001,6 +1031,13 @@ export function FeederScene({
     const ticker = setInterval(() => {
       const nowS = Math.floor(Date.now() / 1000);
       setNow(nowS);
+      // Rain, and the roof board's drips after it (#782). `?wx=drips`
+      // keeps them at their first rate for as long as the page is open.
+      const heard = soundRef.current;
+      if (heard && heard.ctx.state === "running" && (heard.rain || raining > 0 || rainEndedAt > 0)) {
+        heard.rain ??= new Rain(heard.ctx, heard.master);
+        heard.rain.run(TICK_S, raining, wx === "drips" ? 0 : (Date.now() - rainEndedAt) / 1000);
+      }
       const gone = expireBirds(live, nowS, presentS);
       if (gone.changes.length) applyLive(gone);
       if (mode === "replay") {
@@ -1043,7 +1080,7 @@ export function FeederScene({
         fillGapMs = fillerGapMs(Math.random());
         void fill();
       }
-    }, 400);
+    }, TICK_S * 1000);
 
     let client: ReturnType<typeof mqtt.connect> | null = null;
     const demoTimers: ReturnType<typeof setTimeout>[] = [];
@@ -1187,7 +1224,7 @@ export function FeederScene({
       .catch((err) => console.error("[feeder] model", err));
 
     if (debug) {
-      (window as unknown as Record<string, unknown>).__feeder = { stage, hear };
+      (window as unknown as Record<string, unknown>).__feeder = { stage, hear, sounds: { playTick, playClink, playDrip, Rain } };
     }
 
     return () => {

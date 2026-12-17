@@ -214,7 +214,9 @@ export function isFreezing(weather: SceneWeather): boolean {
 // --- Looking at it -----------------------------------------------------------
 
 /** Made-up weather by name, for the demo and for `?wx=` on the live page. */
-export const WEATHER_SAMPLES = ["clear", "cloudy", "snow", "blizzard", "rain", "storm", "fog"] as const;
+/** "drips" is the weather just after rain: nothing falling, and the page
+ * lets the roof board drip for as long as it is asked for (#782). */
+export const WEATHER_SAMPLES = ["clear", "cloudy", "snow", "blizzard", "rain", "storm", "fog", "drips"] as const;
 export type WeatherSample = (typeof WEATHER_SAMPLES)[number];
 
 export function sampleWeather(name: WeatherSample, tempF: number | null = null): SceneWeather {
@@ -226,6 +228,7 @@ export function sampleWeather(name: WeatherSample, tempF: number | null = null):
     rain: { ...FAIR, falling: "rain", amount: 0.6, cloud: 1, wind: 0.3, windAcross: -1, tempF: 41 },
     storm: { ...FAIR, falling: "rain", amount: 1, cloud: 1, wind: 0.8, windAcross: -1, tempF: 58 },
     fog: { ...FAIR, haze: 0.9, cloud: 0.7, wind: 0.05, tempF: 35 },
+    drips: { ...FAIR, cloud: 0.8, wind: 0.1, haze: 0.2, tempF: 44 },
   };
   const w = base[name];
   return tempF === null ? w : { ...w, tempF };

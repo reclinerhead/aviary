@@ -74,7 +74,14 @@ export type StageEvents = {
   /** A bird has landed, or finished a song: it is free to sing. */
   onPerched?: (species_sci: string) => void;
   onGone?: (species_sci: string) => void;
+  /** Something on stage made a small sound (#782): the cage was pushed
+   * this hard, or a beak or a seed ticked at this perch. */
+  onSound?: (sound: StageSound) => void;
 };
+
+export type StageSound =
+  | { kind: "clink"; push: number }
+  | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number };
 
 const FOV = 26;
 const PERCH_Z = 0;
@@ -224,6 +231,8 @@ type Actor = {
   /** Seconds into this bout of pecking at which a seed goes over the edge,
    * or -1. */
   knockAt: number;
+  /** The beak is down on the seed: one tick per jab (#782). */
+  struck: boolean;
   /** A short flight from the cage down to a shelf perch, and seconds into
    * it (negative while waiting to go). */
   shift: Flight | null;
@@ -633,6 +642,7 @@ export class FeederStage {
       sway: 0,
       flutter: 0,
       knockAt: -1,
+      struck: false,
       shift: null,
       shiftT: 0,
       beak: 0,
@@ -1073,6 +1083,12 @@ export class FeederStage {
           }
           const pose = peckPose(a.peckT, a.pecks);
           if (pose.done) a.peckT = -1;
+          // The beak touches at the bottom of each jab.
+          const touch = pose.dip > 0.95;
+          if (touch && !a.struck) {
+            this.events.onSound?.({ kind: "tick", what: onCage ? "suet" : "peck", perch: a.bird.perch });
+          }
+          a.struck = touch;
           dipTo = pose.dip;
           beakTo = pose.beak;
           if (pose.dip > 0) {
@@ -1419,6 +1435,7 @@ export class FeederStage {
 
   /** Give the cage a push, radians a second (positive toward screen right). */
   private pushCage(push: number): void {
+    this.events.onSound?.({ kind: "clink", push });
     // However often it is pushed, it never whips.
     this.swing.vel = Math.max(-1.4, Math.min(1.4, this.swing.vel + push));
   }
@@ -1673,6 +1690,7 @@ export class FeederStage {
     const slot = loose.t.findIndex((t) => t < 0);
     if (slot < 0) return;
     const home = this.seedHome[pick].elements;
+    this.events.onSound?.({ kind: "tick", what: "seed", perch: Math.floor(pick / SEEDS_PER_PERCH) });
     loose.from[slot] = { x: home[12], y: home[13] + 0.02, z: home[14] };
     loose.vel[slot] = { x: way * (0.1 + rnd() * 0.5), y: 0.7 + rnd() * 0.6, z: 0.75 + rnd() * 0.6 };
     loose.t[slot] = 0;
