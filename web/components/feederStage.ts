@@ -19,8 +19,12 @@ import {
   PECK_LEAN_S,
   SEED_BACK_S,
   SEED_KNOCK_CHANCE,
+  TAP_PUSH_BIG,
   seedFlight,
+  snowBack,
   swingStep,
+  tapPush,
+  TAP_MIN_RADIUS,
   type Swing,
   type Vec3,
   CAGE_THICK,
@@ -47,7 +51,6 @@ import {
   columnHeight,
   discThrough,
   isFreezing,
-  readingText,
   skyUnder,
   visibility,
   type SceneWeather,
@@ -114,6 +117,16 @@ const PUSH_PECK = 0.09;
 const WIND_LEAN = 0.16;
 // Seeds in the air at once (#767). More knocked than this simply stay put.
 const LOOSE_SEEDS = 10;
+// A bird shaken off the cage by a hard tap (#769) hovers beside it this
+// long, this far out, then takes hold again.
+const FLUTTER_S = 1.4;
+const FLUTTER_OUT = 0.3;
+// A tap on a shelf (#771) knocks off up to this many seeds within this
+// reach of the finger.
+const TAP_SEEDS = 3;
+const TAP_SEED_REACH = 0.24;
+// The clumps of snow that fall from the thermometer (#770).
+const SNOW_CLUMPS = 9;
 const SHIFT_WAIT_S = 1.5;
 const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
@@ -204,6 +217,8 @@ type Actor = {
    * swing, added to its roll. */
   grip: { x: number; y: number } | null;
   sway: number;
+  /** Seconds left of hovering beside the cage after being shaken off. */
+  flutter: number;
   /** Seconds into this bout of pecking at which a seed goes over the edge,
    * or -1. */
   knockAt: number;
@@ -290,7 +305,6 @@ export class FeederStage {
     snowcap: THREE.Object3D;
     scale: ThermometerScale;
     shown: number;
-    label: HTMLDivElement;
   } | null = null;
 
   constructor(
@@ -367,11 +381,6 @@ export class FeederStage {
     const t = this.thermo;
     if (t) {
       t.snowcap.visible = isFreezing(weather) || weather.falling === "snow";
-      t.label.textContent = weather.tempF === null ? "" : readingText(weather.tempF);
-      t.label.setAttribute(
-        "aria-label",
-        weather.tempF === null ? "" : `Temperature outside: ${Math.round(weather.tempF)} degrees Fahrenheit`,
-      );
     }
   }
 
@@ -473,16 +482,9 @@ export class FeederStage {
     }
     mount.visible = false;
     this.scene.add(root, mount);
-    const label = document.createElement("div");
-    label.setAttribute("role", "img");
-    // Large and plain: the scale itself is too fine to read across a room.
-    label.style.cssText =
-      "position:absolute;left:16px;bottom:20px;opacity:0;transition:opacity .8s;" +
-      "font-family:var(--font-mono),monospace;font-weight:600;" +
-      "font-size:clamp(24px,4.4vmin,40px);line-height:1;color:#fff;padding:.28em .5em;" +
-      "background:rgba(24,34,48,.72);border-radius:4px;pointer-events:none";
-    this.labels.appendChild(label);
-    this.thermo = { root, mount, column, snowcap, scale: scale as ThermometerScale, shown: NaN, label };
+    // The reading in plain figures is the page's to show, in its Live badge
+    // (#773): the scale itself is too fine to read across a room.
+    this.thermo = { root, mount, column, snowcap, scale: scale as ThermometerScale, shown: NaN };
     this.hangThermometer();
     this.setWeather(this.weather);
   }
@@ -627,6 +629,7 @@ export class FeederStage {
       roll: 0,
       grip: null,
       sway: 0,
+      flutter: 0,
       knockAt: -1,
       shift: null,
       shiftT: 0,
@@ -722,7 +725,19 @@ export class FeederStage {
       const top = (-this.tmp.y * 0.5 + 0.5) * this.height;
       targets.push({ id: sci, x: cx, y: cy, r: Math.abs(cy - top) });
     }
-    return tappedBird(targets, x, y);
+    const sci = tappedBird(targets, x, y);
+    // A bird on the suet shares its patch of screen with the cage. The tap
+    // is the cage's when it lands on the cage and nearer its middle than
+    // the bird's (#769).
+    if (sci && this.actors.get(sci)?.grip && this.touching(x, y) === "cage") {
+      const bird = targets.find((t) => t.id === sci);
+      const c = this.cageTurn(this.layout.cage.x, this.layout.cage.y, this.swing.angle);
+      this.tmp.set(c.x, c.y, CAGE_Z).project(this.camera);
+      const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      if (bird && Math.hypot(cx - x, cy - y) < Math.hypot(bird.x - x, bird.y - y)) return null;
+    }
+    return sci;
   }
 
   phaseOf(species_sci: string): BirdPhase {
@@ -769,6 +784,7 @@ export class FeederStage {
     this.swayCage(dt);
     for (const a of [...this.actors.values()]) this.animate(a, dt);
     this.dropSeeds(dt);
+    this.settleThermometer(dt);
     this.aim(dt);
     this.fallAndBlow(dt);
     this.placeThermometer(dt);
@@ -780,7 +796,6 @@ export class FeederStage {
     this.disposed = true;
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
-    this.thermo?.label.remove();
     (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -915,6 +930,7 @@ export class FeederStage {
       const waiting = a.shift !== null && a.shiftT < 0;
       const onCage = waiting || (a.bird.perch === SUET_PERCH && !a.shift);
       let scramble = 0;
+      let clear = 0;
       if (a.shift) {
         a.shiftT += dt;
         if (a.shiftT >= 0) {
@@ -962,8 +978,22 @@ export class FeederStage {
         scramble = Math.max(scramble, clamp01(far / 0.12));
         grip.x = approach(grip.x, hold.dx, 4.5, dt);
         grip.y = approach(grip.y, hold.dy, 4.5, dt);
-        // The bird rides the cage as it swings.
-        const at = this.cageTurn(cage.x + grip.x, cage.y + grip.y, this.swing.angle);
+        // Shaken off by a hard tap, it lets go and hovers just clear of the
+        // cage, which swings on without it, then takes hold again.
+        let off = 0;
+        if (a.flutter > 0) {
+          a.flutter -= dt;
+          off = smooth(clamp01(Math.min(a.flutter / 0.3, (FLUTTER_S - a.flutter) / 0.2)));
+          scramble = Math.max(scramble, off);
+          a.peckT = -1;
+          a.holdIn = Math.max(a.holdIn, 2);
+        }
+        const reach = Math.hypot(grip.x, grip.y) || 1;
+        const outX = (grip.x / reach) * FLUTTER_OUT * off;
+        const outY = (grip.y / reach) * FLUTTER_OUT * off + 0.08 * off;
+        clear = off;
+        // Otherwise the bird rides the cage as it swings.
+        const at = this.cageTurn(cage.x + grip.x + outX, cage.y + grip.y + outY, this.swing.angle * (1 - off));
         pos.x = at.x;
         pos.y = at.y;
         pos.z = approach(pos.z, CAGE_Z + CAGE_THICK / 2 + 0.03, 7, dt);
@@ -972,7 +1002,7 @@ export class FeederStage {
       } else {
         a.roll = approach(a.roll, 0, 9, dt);
       }
-      a.sway = onCage ? this.swing.angle : 0;
+      a.sway = onCage ? this.swing.angle * (1 - clear) : 0;
       a.cling = approach(a.cling, onCage ? 1 : 0, 9, dt);
       if (scramble > 0.05) {
         // Wings out for balance while it changes its grip.
@@ -1174,8 +1204,7 @@ export class FeederStage {
     t.mount.position.y = y;
   }
 
-  /** Set the thermometer's column, and keep the plain reading in the
-   * corner of the screen. The thermometer itself never moves: it hangs on
+  /** Set the thermometer's column. The thermometer itself never moves: it hangs on
    * the post (#743), so it comes and goes with the feeder as the camera does. */
   private placeThermometer(dt: number): void {
     const t = this.thermo;
@@ -1184,13 +1213,10 @@ export class FeederStage {
     const on = tempF !== null;
     t.root.visible = on;
     t.mount.visible = on;
-    t.label.style.opacity = on ? "1" : "0";
     if (!on) return;
     const want = columnHeight(tempF, t.scale);
     t.shown = Number.isNaN(t.shown) ? want : approach(t.shown, want, 1.2, dt);
     t.column.scale.y = t.shown;
-    // On a narrow screen the reading sits above the two buttons.
-    t.label.style.bottom = this.width < 640 ? "76px" : "20px";
   }
 
   // --- The camera -----------------------------------------------------------
@@ -1375,7 +1401,187 @@ export class FeederStage {
 
   /** Give the cage a push, radians a second (positive toward screen right). */
   private pushCage(push: number): void {
-    this.swing.vel += push;
+    // However often it is pushed, it never whips.
+    this.swing.vel = Math.max(-1.4, Math.min(1.4, this.swing.vel + push));
+  }
+
+  // --- A visitor's taps on the scenery (#769, #770, #771) -------------------
+
+  private ray = new THREE.Raycaster();
+  private tmpPlane = new THREE.Plane();
+  private tmpBox = new THREE.Box3();
+
+  /** Where the line of sight through a point of the canvas meets the
+   * upright plane at depth `z`, or null. */
+  private sightAt(x: number, y: number, z: number): THREE.Vector3 | null {
+    this.tmp2.set((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1, 0.5);
+    this.ray.setFromCamera(new THREE.Vector2(this.tmp2.x, this.tmp2.y), this.camera);
+    this.tmpPlane.set(this.tmp.set(0, 0, 1), -z);
+    return this.ray.ray.intersectPlane(this.tmpPlane, new THREE.Vector3());
+  }
+
+  /** The seeds on a shelf under a point of the canvas, nearest first. */
+  private seedsAt(x: number, y: number): number[] {
+    const p = this.sightAt(x, y, PERCH_Z + 0.2);
+    if (!p || !this.seeds) return [];
+    const found: { i: number; d: number }[] = [];
+    for (let i = 0; i < this.seedHome.length; i++) {
+      if (this.seedOut.has(i)) continue;
+      const home = this.seedHome[i].elements;
+      // A finger's width above and below the shelf's top counts.
+      if (p.y < home[13] - 0.14 || p.y > home[13] + 0.16) continue;
+      const d = Math.abs(home[12] - p.x);
+      if (d <= TAP_SEED_REACH) found.push({ i, d });
+    }
+    return found.sort((a, b) => a.d - b.d).map((f) => f.i);
+  }
+
+  /** What a tap at this point of the canvas would touch, other than a
+   * bird: the suet cage, the thermometer, seed on a shelf, or nothing. */
+  touching(x: number, y: number): "cage" | "thermometer" | "seeds" | null {
+    if (this.cagePivot) {
+      const c = this.cageTurn(this.layout.cage.x, this.layout.cage.y, this.swing.angle);
+      const p = this.sightAt(x, y, CAGE_Z);
+      const half = CAGE_SIZE / 2 + 0.06;
+      if (p && Math.abs(p.x - c.x) <= half && Math.abs(p.y - c.y) <= half) return "cage";
+      // A far cage on a phone is small, and a finger is not.
+      this.tmp.set(c.x, c.y, CAGE_Z).project(this.camera);
+      const sx = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const sy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      if (Math.hypot(sx - x, sy - y) <= TAP_MIN_RADIUS) return "cage";
+    }
+    const t = this.thermo;
+    if (t && t.root.visible) {
+      const box = this.tmpBox.setFromObject(t.root);
+      const p = this.sightAt(x, y, (box.min.z + box.max.z) / 2);
+      if (p && p.x >= box.min.x - 0.03 && p.x <= box.max.x + 0.03 && p.y >= box.min.y && p.y <= box.max.y + 0.03) {
+        return "thermometer";
+      }
+    }
+    return this.seedsAt(x, y).length ? "seeds" : null;
+  }
+
+  /** A tap on the scenery: the cage is set swinging, the thermometer is
+   * rapped and drops its snow, seed is knocked off a shelf. Returns what
+   * was touched, as `touching` does. */
+  poke(x: number, y: number): "cage" | "thermometer" | "seeds" | null {
+    const what = this.touching(x, y);
+    // A visitor's tap is not part of the record: plain chance will do.
+    const rnd = Math.random;
+    if (what === "cage") {
+      const c = this.cageTurn(this.layout.cage.x, this.layout.cage.y, this.swing.angle);
+      const p = this.sightAt(x, y, CAGE_Z);
+      const push = tapPush(p ? p.x - c.x : 0, rnd(), rnd());
+      this.pushCage(push);
+      if (Math.abs(push) >= TAP_PUSH_BIG) {
+        for (const a of this.actors.values()) if (a.grip && !a.shift) a.flutter = FLUTTER_S;
+      }
+    } else if (what === "thermometer") {
+      this.rap.vel += (rnd() < 0.5 ? -1 : 1) * (0.35 + rnd() * 0.25);
+      this.dropSnow(rnd);
+    } else if (what === "seeds") {
+      const p = this.sightAt(x, y, PERCH_Z + 0.2);
+      for (const i of this.seedsAt(x, y).slice(0, TAP_SEEDS)) {
+        const home = this.seedHome[i].elements[12];
+        this.flickSeed(i, p && home < p.x ? -1 : 1, rnd);
+      }
+    }
+    return what;
+  }
+
+  /** The thermometer's rattle on its arms when rapped, and its snow: when
+   * it was knocked off (clock time, or null), and the clumps that fell. */
+  private rap: Swing = { angle: 0, vel: 0 };
+  private snowOffAt: number | null = null;
+  private clumps: { mesh: THREE.InstancedMesh; from: Vec3[]; vel: Vec3[]; t: number[] } | null = null;
+
+  /** The snow on the thermometer falls off in clumps, if there is any. */
+  private dropSnow(rnd: () => number): void {
+    const t = this.thermo;
+    if (!t || !t.root.visible || !t.snowcap.visible || this.capShown < 0.35) return;
+    if (!this.clumps) {
+      const mesh = new THREE.InstancedMesh(
+        new THREE.IcosahedronGeometry(0.035, 0),
+        new THREE.MeshLambertMaterial({ color: "#f4f7fb", flatShading: true }),
+        SNOW_CLUMPS,
+      );
+      mesh.frustumCulled = false;
+      const none = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (let i = 0; i < SNOW_CLUMPS; i++) mesh.setMatrixAt(i, none);
+      this.scene.add(mesh);
+      this.clumps = {
+        mesh,
+        from: Array.from({ length: SNOW_CLUMPS }, () => ({ x: 0, y: 0, z: 0 })),
+        vel: Array.from({ length: SNOW_CLUMPS }, () => ({ x: 0, y: 0, z: 0 })),
+        t: new Array<number>(SNOW_CLUMPS).fill(-1),
+      };
+    }
+    const box = this.tmpBox.setFromObject(t.snowcap);
+    const c = this.clumps;
+    for (let i = 0; i < SNOW_CLUMPS; i++) {
+      c.from[i] = {
+        x: box.min.x + rnd() * (box.max.x - box.min.x),
+        y: box.min.y + rnd() * (box.max.y - box.min.y),
+        z: box.max.z + 0.05,
+      };
+      c.vel[i] = { x: (rnd() - 0.5) * 0.7, y: 0.15 + rnd() * 0.5, z: 0.1 + rnd() * 0.35 };
+      c.t[i] = 0;
+    }
+    this.snowOffAt = this.clock;
+    this.capShown = 0;
+  }
+
+  /** How much of the snow cap is showing, 0 to 1, and its own shape. */
+  private capShown = 1;
+  private capHome: { y: number; foot: number; scale: THREE.Vector3 } | null = null;
+
+  /** The thermometer settles after a rap, its snow builds back, and the
+   * clumps that fell drop out of sight. */
+  private settleThermometer(dt: number): void {
+    const t = this.thermo;
+    if (!t) return;
+    this.rap = swingStep(this.rap, dt);
+    t.root.rotation.z = THERMO_ROLL + this.rap.angle * 0.45;
+    if (this.snowOffAt !== null) {
+      this.capShown = snowBack(this.clock - this.snowOffAt, this.weather.falling === "snow");
+      if (this.capShown >= 1) this.snowOffAt = null;
+    }
+    if (!this.capHome) {
+      // Where the cap sits on the board, so that it grows up from there.
+      let foot = 0;
+      const mesh = t.snowcap as THREE.Mesh;
+      if (mesh.geometry) {
+        mesh.geometry.computeBoundingBox();
+        foot = mesh.geometry.boundingBox?.min.y ?? 0;
+      }
+      this.capHome = { y: t.snowcap.position.y, foot, scale: t.snowcap.scale.clone() };
+    }
+    const home = this.capHome;
+    const s = Math.max(0.001, this.capShown);
+    const wide = 0.55 + 0.45 * s;
+    t.snowcap.scale.set(home.scale.x * wide, home.scale.y * s, home.scale.z * wide);
+    t.snowcap.position.y = home.y + home.foot * home.scale.y * (1 - s);
+    const c = this.clumps;
+    if (!c) return;
+    let moved = false;
+    const o = this.tmpObject;
+    for (let i = 0; i < SNOW_CLUMPS; i++) {
+      if (c.t[i] < 0) continue;
+      moved = true;
+      c.t[i] += dt;
+      const p = seedFlight(c.from[i], c.vel[i], c.t[i]);
+      if (p.y <= 0.02 || c.t[i] > 2.5) {
+        c.t[i] = -1;
+        o.scale.set(0, 0, 0);
+      } else {
+        o.position.set(p.x, p.y, p.z);
+        o.rotation.set(c.t[i] * 3, c.t[i] * 2, 0);
+        o.scale.setScalar(1 + (i % 3) * 0.35);
+      }
+      o.updateMatrix();
+      c.mesh.setMatrixAt(i, o.matrix);
+    }
+    if (moved) c.mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** The cage swings on its chain and settles; wind leans it and its gusts
@@ -1404,9 +1610,29 @@ export class FeederStage {
 
   /** A peck sends the seed nearest the bird's beak over the shelf's edge. */
   private knockSeed(a: Actor): void {
-    const seeds = this.seeds;
     const k = a.bird.perch;
-    if (!seeds || k < 0 || k >= this.layout.perches.length) return;
+    if (k < 0 || k >= this.layout.perches.length) return;
+    const perch = this.layout.perches[k];
+    const beakX = perch.x + perch.facing * 0.14;
+    let pick = -1;
+    let best = Infinity;
+    for (let i = k * SEEDS_PER_PERCH; i < (k + 1) * SEEDS_PER_PERCH; i++) {
+      if (this.seedOut.has(i) || !this.seedHome[i]) continue;
+      const d = Math.abs(this.seedHome[i].elements[12] - beakX);
+      if (d < best) {
+        best = d;
+        pick = i;
+      }
+    }
+    // Flicked a little the way the bird faces.
+    if (pick >= 0) this.flickSeed(pick, perch.facing, rand01(a.seed + Math.floor(this.clock * 431)));
+  }
+
+  /** Seed `pick` leaves the shelf: up, out toward the viewer and a little
+   * to one side (`way`), and its place is empty until it is back. */
+  private flickSeed(pick: number, way: number, rnd: () => number): void {
+    const seeds = this.seeds;
+    if (!seeds || this.seedOut.has(pick) || !this.seedHome[pick]) return;
     if (!this.loose) {
       const mesh = new THREE.InstancedMesh(
         new THREE.IcosahedronGeometry(0.03, 0),
@@ -1428,24 +1654,9 @@ export class FeederStage {
     const loose = this.loose;
     const slot = loose.t.findIndex((t) => t < 0);
     if (slot < 0) return;
-    const perch = this.layout.perches[k];
-    const beakX = perch.x + perch.facing * 0.14;
-    let pick = -1;
-    let best = Infinity;
-    for (let i = k * SEEDS_PER_PERCH; i < (k + 1) * SEEDS_PER_PERCH; i++) {
-      if (this.seedOut.has(i)) continue;
-      const d = Math.abs(this.seedHome[i].elements[12] - beakX);
-      if (d < best) {
-        best = d;
-        pick = i;
-      }
-    }
-    if (pick < 0) return;
-    const rnd = rand01(a.seed + Math.floor(this.clock * 431));
     const home = this.seedHome[pick].elements;
     loose.from[slot] = { x: home[12], y: home[13] + 0.02, z: home[14] };
-    // Flicked up and out toward the viewer, a little the way the bird faces.
-    loose.vel[slot] = { x: perch.facing * (0.1 + rnd() * 0.5), y: 0.7 + rnd() * 0.6, z: 0.75 + rnd() * 0.6 };
+    loose.vel[slot] = { x: way * (0.1 + rnd() * 0.5), y: 0.7 + rnd() * 0.6, z: 0.75 + rnd() * 0.6 };
     loose.t[slot] = 0;
     loose.spin[slot] = 6 + rnd() * 10;
     seeds.getColorAt(pick, this.tmpColor);

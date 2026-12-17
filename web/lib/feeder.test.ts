@@ -22,6 +22,11 @@ import {
   perchPan,
   expireBirds,
   hearBird,
+  SNOW_BACK_S,
+  TAP_PUSH,
+  TAP_PUSH_BIG,
+  snowBack,
+  tapPush,
   SEED_GRAVITY,
   SEED_KNOCK_CHANCE,
   SWING_MAX,
@@ -980,5 +985,37 @@ describe("the swinging cage (#768) and falling seeds (#767)", () => {
     expect(later.z).toBeCloseTo(1.2);
     expect(SEED_KNOCK_CHANCE).toBeGreaterThan(0);
     expect(SEED_KNOCK_CHANCE).toBeLessThan(0.5);
+  });
+});
+
+describe("taps on the scenery (#769, #770)", () => {
+  it("pushes the cage away from the finger, and by the toss of a coin on its middle", () => {
+    expect(tapPush(-0.2, 0, 0)).toBeGreaterThan(0);
+    expect(tapPush(0.2, 0, 0)).toBeLessThan(0);
+    expect(tapPush(0, 0.5, 0.1)).toBeLessThan(0);
+    expect(tapPush(0, 0.5, 0.9)).toBeGreaterThan(0);
+    expect(Math.abs(tapPush(0.2, 0, 0))).toBeCloseTo(TAP_PUSH.min);
+    expect(Math.abs(tapPush(0.2, 0.999, 0))).toBeLessThan(TAP_PUSH.min + TAP_PUSH.more);
+  });
+
+  it("shakes a bird off with some taps and not others, and never whips the cage", () => {
+    expect(Math.abs(tapPush(0.2, 0, 0))).toBeLessThan(TAP_PUSH_BIG);
+    expect(Math.abs(tapPush(0.2, 0.95, 0))).toBeGreaterThanOrEqual(TAP_PUSH_BIG);
+    let s = { angle: 0, vel: tapPush(0.2, 0.999, 0) };
+    for (let i = 0; i < 120; i++) {
+      s = swingStep(s, 1 / 60);
+      expect(Math.abs(s.angle)).toBeLessThanOrEqual(SWING_MAX);
+    }
+  });
+
+  it("builds the thermometer's snow back slowly, sooner while it snows", () => {
+    expect(snowBack(0, false)).toBe(0);
+    expect(snowBack(10, false)).toBe(0);
+    expect(snowBack(SNOW_BACK_S.fair / 2, false)).toBeGreaterThan(0.3);
+    expect(snowBack(SNOW_BACK_S.fair / 2, false)).toBeLessThan(0.6);
+    expect(snowBack(SNOW_BACK_S.fair, false)).toBe(1);
+    expect(snowBack(9999, false)).toBe(1);
+    expect(snowBack(SNOW_BACK_S.snowing, true)).toBe(1);
+    expect(snowBack(60, true)).toBeGreaterThan(snowBack(60, false));
   });
 });

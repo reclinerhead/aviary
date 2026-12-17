@@ -112,14 +112,14 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {here ? (
+          {here || (entry?.showcase?.length ?? 0) > 0 ? (
             <button
               type="button"
               onClick={onSong}
               className="min-h-14 flex-1 cursor-pointer rounded-md px-3 font-mono text-lg tracking-wide whitespace-nowrap shadow"
               style={{ background: colors.band, color: colors.ink }}
             >
-              ▶ Hear its song
+              ▶ Best song
             </button>
           ) : (
             <p className="flex min-h-14 flex-1 items-center rounded-md bg-[#17212c]/10 px-4 text-lg">It has flown off for now.</p>

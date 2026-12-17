@@ -454,6 +454,33 @@ export const SEED_KNOCK_CHANCE = 0.3;
 export const SEED_GRAVITY = 5.5;
 export const SEED_BACK_S = { min: 45, more: 45 };
 
+// A visitor's tap on the cage (#769): the least and the most push it gives,
+// radians a second, and the push at or above which a bird on the cage lets
+// go and flutters beside it for a moment.
+export const TAP_PUSH = { min: 0.7, more: 0.55 };
+export const TAP_PUSH_BIG = 1.05;
+
+/** The push a tap gives the cage, from two random numbers in [0, 1): one
+ * for how hard, one for which way when the tap lands on its middle. A tap
+ * left of the cage's middle sends it right, and the other way about. */
+export function tapPush(side: number, hard: number, coin: number): number {
+  const way = Math.abs(side) < 0.04 ? (coin < 0.5 ? -1 : 1) : side < 0 ? 1 : -1;
+  return way * (TAP_PUSH.min + hard * TAP_PUSH.more);
+}
+
+// Snow knocked off the thermometer (#770) is back in this long, seconds:
+// sooner while it is snowing.
+export const SNOW_BACK_S = { fair: 180, snowing: 75 };
+
+/** How much of the thermometer's snow cap has built back, 0 to 1, `sinceS`
+ * seconds after it was knocked off: nothing for the first tenth of the
+ * wait, then steadily. */
+export function snowBack(sinceS: number, snowing: boolean): number {
+  const total = snowing ? SNOW_BACK_S.snowing : SNOW_BACK_S.fair;
+  const u = Math.min(1, Math.max(0, sinceS / total));
+  return u < 0.1 ? 0 : (u - 0.1) / 0.9;
+}
+
 export type Vec3 = { x: number; y: number; z: number };
 
 /** Where a knocked seed is `t` seconds after it left `from` at `vel`. */
