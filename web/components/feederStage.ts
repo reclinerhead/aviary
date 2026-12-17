@@ -120,6 +120,8 @@ const LOOSE_SEEDS = 10;
 // A bird shaken off the cage by a hard tap (#769) hovers beside it this
 // long, this far out, then takes hold again.
 const FLUTTER_S = 1.4;
+/** How fast a bird leaving the cage turns upright, per second (#777). */
+const RIGHTING_RATE = 9;
 const FLUTTER_OUT = 0.3;
 // A tap on a shelf (#771) knocks off up to this many seeds within this
 // reach of the finger.
@@ -697,6 +699,15 @@ export class FeederStage {
     return true;
   }
 
+  /** Stop a bird's song where it is, without the end-of-song callback:
+   * for a filler song cut short by a real one. */
+  hush(species_sci: string) {
+    const a = this.actors.get(species_sci);
+    if (!a || a.phase !== "singing") return;
+    a.phase = "perched";
+    a.song = null;
+  }
+
   /** The bird the visitor tapped, held close until let go (#752). */
   private focus: string | null = null;
 
@@ -877,6 +888,13 @@ export class FeederStage {
       const f = a.flight;
       const raw = clamp01(a.t / f.durationS);
       const arriving = a.phase === "arriving";
+      if (!arriving) {
+        // Off the suet cage from under it or head down (#777): the bird
+        // rights itself as it lets go, before it has gone anywhere.
+        a.roll = approach(a.roll, 0, RIGHTING_RATE, dt);
+        a.sway = approach(a.sway, 0, RIGHTING_RATE, dt);
+        a.cling = approach(a.cling, 0, RIGHTING_RATE, dt);
+      }
       // Arrivals brake into the perch; departures gather speed.
       const u = arriving ? 1 - Math.pow(1 - raw, 2.4) : Math.pow(raw, 2.2);
       bezier(f, u, a.root.position);

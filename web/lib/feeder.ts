@@ -1003,6 +1003,33 @@ export function songWaitMs(unsung: boolean, encoreMs: number): number {
   return unsung ? FRESH_SONG_MS : encoreMs;
 }
 
+/** How long the feeder may be silent, with birds on it, before one of
+ * them fills in with a saved best recording, seconds. Varied so the
+ * fillers do not tick like a clock. */
+export const FILL_GAP_S = { min: 10, more: 8 };
+
+/** A filler song's loudness beside a real one's. */
+export const FILL_LEVEL = 0.55;
+
+/** The silence to wait before the next filler, ms. `r` is 0 to 1. */
+export function fillerGapMs(r: number): number {
+  return (FILL_GAP_S.min + FILL_GAP_S.more * r) * 1000;
+}
+
+/** Which bird fills a quiet spell: one of those able to, not the one that
+ * filled last unless it is the only one. `r` is 0 to 1. */
+export function fillerPick(able: string[], last: string | null, r: number): string | null {
+  const others = able.filter((sci) => sci !== last);
+  const from = others.length ? others : able;
+  if (!from.length) return null;
+  return from[Math.min(from.length - 1, Math.floor(r * from.length))];
+}
+
+/** How long the "just arrived" alert over a replay stays up, and how long
+ * it takes to fade, ms. */
+export const ARRIVAL_SHOW_MS = 10000;
+export const ARRIVAL_FADE_MS = 800;
+
 /** A second singer waits at least this long after the first begins, ms. */
 export const SINGER_STAGGER_MS = 1400;
 

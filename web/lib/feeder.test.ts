@@ -28,6 +28,9 @@ import {
   snowBack,
   tapPush,
   SEED_GRAVITY,
+  FILL_LEVEL,
+  fillerGapMs,
+  fillerPick,
   SEED_KNOCK_CHANCE,
   SWING_MAX,
   seedFlight,
@@ -1017,5 +1020,28 @@ describe("taps on the scenery (#769, #770)", () => {
     expect(snowBack(9999, false)).toBe(1);
     expect(snowBack(SNOW_BACK_S.snowing, true)).toBe(1);
     expect(snowBack(60, true)).toBeGreaterThan(snowBack(60, false));
+  });
+});
+
+describe("filling a quiet spell", () => {
+  it("waits ten to eighteen seconds of silence", () => {
+    expect(fillerGapMs(0)).toBe(10000);
+    expect(fillerGapMs(1)).toBe(18000);
+  });
+  it("is softer than a real song", () => {
+    expect(FILL_LEVEL).toBeLessThan(1);
+  });
+  it("picks nobody when nobody can", () => {
+    expect(fillerPick([], null, 0.5)).toBeNull();
+  });
+  it("does not pick the same bird twice running when another can", () => {
+    for (const r of [0, 0.3, 0.6, 0.999, 1]) expect(fillerPick(["a", "b"], "a", r)).toBe("b");
+  });
+  it("lets a lone bird fill again", () => {
+    expect(fillerPick(["a"], "a", 0.7)).toBe("a");
+  });
+  it("spreads over the birds able to", () => {
+    expect(fillerPick(["a", "b", "c"], null, 0)).toBe("a");
+    expect(fillerPick(["a", "b", "c"], null, 0.99)).toBe("c");
   });
 });
