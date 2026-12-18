@@ -1,0 +1,92 @@
+# The feeder scene's ground birds (#794): the numbers the two models are
+# built from (tools/blender/gamebird.py) and the models the web app ships
+# (web/public/models/turkey.glb, pheasant.glb). What is held together here
+# is the script, the files, and the songbird's regions that the looks table
+# colours: a new material or a renamed part without a rebuild fails.
+#
+# Nothing here needs Blender: the script's numbers import without it, and a
+# .glb's description is plain JSON behind a twelve-byte header.
+
+import importlib.util
+import json
+import os
+import re
+import struct
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "tools", "blender", "gamebird.py")
+MODELS = os.path.join(HERE, "web", "public", "models")
+
+spec = importlib.util.spec_from_file_location("feeder_gamebird", SCRIPT)
+gb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gb)
+
+
+def model_json(kind):
+    with open(os.path.join(MODELS, f"{kind}.glb"), "rb") as f:
+        data = f.read()
+    magic, _version, _length = struct.unpack("<4sII", data[:12])
+    assert magic == b"glTF"
+    size, chunk = struct.unpack("<I4s", data[12:20])
+    assert chunk == b"JSON"
+    return json.loads(data[20:20 + size])
+
+
+def songbird_regions():
+    with open(os.path.join(HERE, "tools", "blender", "bird.py"), encoding="utf-8") as f:
+        block = re.search(r"^MATERIALS = \{(.*?)^\}", f.read(), re.S | re.M)
+    return set(re.findall(r'"(\w+)":', block.group(1)))
+
+
+def test_the_materials_are_the_songbirds_regions_and_the_fixed_ones():
+    # The looks table colours a ground bird by the same names as any other.
+    assert set(gb.MATERIALS) - set(gb.FIXED) == songbird_regions() - {"glint", "wingedge"}
+    for name in gb.FIXED:
+        assert name in gb.MATERIALS
+
+
+@pytest.mark.parametrize("kind", sorted(gb.KINDS))
+def test_each_bird_stands_on_the_ground(kind):
+    k = gb.KINDS[kind]
+    # A leg is as long as its hip is high, so the foot is at height 0, and
+    # the hip is inside the body, not under it.
+    hip_z = k["hip"][2]
+    belly = min(k["stand"] + z - rz for _y, z, _rx, rz in k["body"] if rz)
+    assert belly < hip_z < k["stand"]
+    assert 0.5 < gb.height(kind) < 1.5
+    # Every lofted shape closes to a point at both ends.
+    for shape in (k["body"], k["neck"]):
+        assert shape[0][2:] == (0, 0) and shape[-1][2:] == (0, 0)
+
+
+def test_the_turkey_is_the_bigger_bird():
+    assert gb.height("turkey") > gb.height("pheasant") * 1.4
+
+
+@pytest.mark.parametrize("kind", sorted(gb.KINDS))
+def test_the_committed_model_has_the_scripts_parts_and_materials(kind):
+    model = model_json(kind)
+    nodes = {n["name"] for n in model["nodes"]}
+    for part in gb.PARTS:
+        assert part in nodes, part
+    assert ("fan" in nodes) == (kind == "turkey")
+    materials = {m["name"] for m in model["materials"]}
+    assert materials <= set(gb.MATERIALS)
+    # The pheasant wears the collar; the turkey has none.
+    assert ("collar" in materials) == (gb.KINDS[kind]["collar"] is not None)
+    assert "wattle" in materials
+
+
+@pytest.mark.parametrize("kind", sorted(gb.KINDS))
+def test_the_committed_model_is_built_from_these_numbers(kind):
+    # The body stands where the script says, and the legs hang from its hips.
+    model = model_json(kind)
+    at = {n["name"]: n.get("translation", [0, 0, 0]) for n in model["nodes"]}
+    k = gb.KINDS[kind]
+    # Exported Y up: Blender's z is the file's y.
+    assert at["body"][1] == pytest.approx(k["stand"], abs=1e-5)
+    assert at["leg_L"][1] == pytest.approx(k["hip"][2], abs=1e-5)
+    assert at["leg_L"][0] == pytest.approx(k["hip"][0], abs=1e-5)
+    assert at["leg_R"][0] == pytest.approx(-k["hip"][0], abs=1e-5)

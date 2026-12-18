@@ -10,7 +10,7 @@ import {
   type RosterEntry,
 } from "./aviary";
 import type { BirdEvent } from "./bus";
-import { suetAppeal } from "./feederSpecies";
+import { groundKind, suetAppeal, type GroundKind } from "./feederSpecies";
 
 // --- Who is at the feeder ---------------------------------------------------
 
@@ -25,10 +25,23 @@ export const PERCHES = 6;
  * of the shelf perches and does not add to how many birds the feeder holds. */
 export const SUET_PERCH = -1;
 
+/** The ground under the feeder (#794), as perches: a turkey or a pheasant
+ * stands there. The first spot is `GROUND_PERCH` and the next one below
+ * it, so every ground spot is an index at or under `GROUND_PERCH`. Like
+ * the suet cage they are no part of the shelves, and a bird on the ground
+ * does not count toward how many the feeder holds. */
+export const GROUND_PERCH = -2;
+export const GROUND_SPOTS = 2;
+
+/** Whether a perch index is a spot on the ground. */
+export function isGround(perch: number): boolean {
+  return perch <= GROUND_PERCH;
+}
+
 export type FeederBird = {
   species_sci: string;
   species_common: string;
-  /** A shelf perch's index, or `SUET_PERCH`. */
+  /** A shelf perch's index, `SUET_PERCH`, or a ground spot. */
   perch: number;
   /** Epoch seconds, like every ts in the audio namespace. */
   arrived_ts: number;
@@ -52,6 +65,9 @@ export type FeederStep = { birds: FeederBird[]; changes: FeederChange[] };
  * A bird that eats suet takes the cage instead when it is free, and a
  * woodpecker takes it from any bird but another woodpecker, which hops
  * down to the lowest free shelf perch (#762).
+ * A ground bird (#794) takes the first free spot on the ground instead,
+ * and when both are taken, the place of the ground bird heard longest ago:
+ * it never costs a bird on the feeder its perch, nor the other way about.
  * An event no newer than what the bird already has changes nothing, which
  * makes hydration and the live topic delivering the same moment a no-op. */
 export function hearBird(
@@ -70,8 +86,11 @@ export function hearBird(
   }
   const changes: FeederChange[] = [];
   let rest = [...birds];
-  if (rest.length >= perches) {
-    const oldest = rest.reduce((a, b) => (b.last_heard_ts < a.last_heard_ts ? b : a));
+  const walks = groundKind(event.species_sci) !== null;
+  // The birds it shares a limit with: the ground's, or the feeder's.
+  const peers = rest.filter((b) => isGround(b.perch) === walks);
+  if (peers.length >= (walks ? GROUND_SPOTS : perches)) {
+    const oldest = peers.reduce((a, b) => (b.last_heard_ts < a.last_heard_ts ? b : a));
     // A stale event never evicts a bird heard more recently than it.
     if (event.ts <= oldest.last_heard_ts) return { birds: rest, changes: [] };
     rest = rest.filter((b) => b !== oldest);
@@ -86,7 +105,11 @@ export function hearBird(
   const appeal = suetAppeal(event.species_sci);
   const holder = rest.find((b) => b.perch === SUET_PERCH);
   let perch: number;
-  if (appeal > 0 && !holder) {
+  if (walks) {
+    const taken = new Set(rest.map((b) => b.perch));
+    perch = GROUND_PERCH;
+    while (taken.has(perch)) perch--;
+  } else if (appeal > 0 && !holder) {
     perch = SUET_PERCH;
   } else if (appeal === 2 && holder && suetAppeal(holder.species_sci) < 2) {
     const moved = { ...holder, perch: lowestFree(rest) };
@@ -398,6 +421,10 @@ export type Perch = {
   facing: 1 | -1;
 };
 
+/** A spot on the ground: where a ground bird stands when it is not
+ * strolling, how far in front of the post, and which way it faces. */
+export type GroundSpot = { x: number; z: number; facing: 1 | -1 };
+
 export type PerchLayout = {
   perches: Perch[];
   cols: number;
@@ -405,7 +432,32 @@ export type PerchLayout = {
   /** The suet cage's middle, and where the bird on it holds on. */
   cage: { x: number; y: number };
   suet: Perch;
+  /** The spots on the ground, `GROUND_PERCH` first. */
+  ground: GroundSpot[];
 };
+
+// Where the ground birds stand (#794): either side of the post, out in
+// front of it where the knocked seed falls, one a little nearer the viewer
+// than the other so that two can pass. Closer in on a tall screen.
+const GROUND_X = { 3: 1.55, 2: 1.0 } as const;
+const GROUND_Z = [0.95, 1.4] as const;
+/** A ground bird's size, in scene units, as its model is built
+ * (tools/blender/gamebird.py; a test holds these to the committed files):
+ * how tall it stands, how far it reaches from its middle, tail and all,
+ * and how long its leg is, which sets its stride. */
+export type GroundShape = { tall: number; reach: number; leg: number };
+
+export const GROUND_SHAPES: Readonly<Record<GroundKind, GroundShape>> = {
+  turkey: { tall: 1.31, reach: 0.95, leg: 0.44 },
+  pheasant: { tall: 0.8, reach: 1.25, leg: 0.27 },
+};
+
+/** How far either side of its spot a ground bird strolls. */
+export const GROUND_WANDER = 0.4;
+/** How much taller than a songbird the frame allows a ground bird to be. */
+const GROUND_HEADROOM = 0.8;
+/** Room under its feet, which must clear the page's two buttons. */
+const GROUND_FOOTROOM = 0.3;
 
 // The suet cage (#762) hangs from the roof board, right of the post and
 // above the top shelf: how far right, how far its middle is above that
@@ -528,8 +580,17 @@ export function nextSuetHold(current: number, r: number, nuthatch = false): numb
   return current === 0 ? 1 : 0;
 }
 
-/** The perch for an index: a shelf perch, or the suet cage. */
+/** The ground spot for a perch index, or null for any other perch. */
+export function groundAt(layout: PerchLayout, index: number): GroundSpot | null {
+  if (!isGround(index)) return null;
+  return layout.ground[GROUND_PERCH - index] ?? layout.ground[0];
+}
+
+/** The perch for an index: a shelf perch, the suet cage, or a spot on the
+ * ground (at height 0). */
 export function perchAt(layout: PerchLayout, index: number): Perch {
+  const spot = groundAt(layout, index);
+  if (spot) return { x: spot.x, y: 0, facing: spot.facing };
   return index === SUET_PERCH ? layout.suet : (layout.perches[index] ?? layout.perches[0]);
 }
 
@@ -563,7 +624,12 @@ export function perchLayout(aspect: number, perches: number = PERCHES): PerchLay
   // The bird holds the cage's outer edge, a little under its middle, and
   // faces in across it.
   const suet: Perch = { x: cage.x + SUET_HOLDS[0].dx, y: cage.y + SUET_HOLDS[0].dy, facing: SUET_HOLDS[0].facing };
-  return { perches: out, cols, rows, cage, suet };
+  const ground: GroundSpot[] = Array.from({ length: GROUND_SPOTS }, (_, i) => ({
+    x: (i % 2 === 0 ? -1 : 1) * GROUND_X[cols],
+    z: GROUND_Z[i % GROUND_Z.length],
+    facing: i % 2 === 0 ? 1 : -1,
+  }));
+  return { perches: out, cols, rows, cage, suet, ground };
 }
 
 export type Frame = { cx: number; cy: number; halfW: number; halfH: number };
@@ -582,11 +648,22 @@ export function sceneFrame(
   // middle would be, so the cage, the name over it and a bird hanging
   // beneath it are all in the picture.
   if (occupied.includes(SUET_PERCH)) use.push({ ...layout.suet, x: layout.suet.x - 0.12, y: layout.cage.y - 0.3 });
+  // A bird on the ground (#794) is framed with the stretch it strolls
+  // over, so the view takes in the ground only while one is there.
+  for (const index of occupied) {
+    const spot = groundAt(layout, index);
+    if (!spot) continue;
+    // The second point stands for its height: a turkey is far taller than
+    // the songbird the frame's margins were cut for.
+    use.push({ x: spot.x - GROUND_WANDER, y: -GROUND_FOOTROOM, facing: spot.facing });
+    use.push({ x: spot.x + GROUND_WANDER, y: GROUND_HEADROOM, facing: spot.facing });
+  }
   // A crowd is framed a little closer at the sides than one or two birds.
-  const side = all ? 1.0 : use.length >= 3 ? 0.9 : 1.05;
+  const birds = all ? use.length : occupied.length;
+  const side = all ? 1.0 : birds >= 3 ? 0.9 : 1.05;
   // Four or more have less sky over them, and a little more room under
   // them, where the names of the bottom row must clear the buttons.
-  const crowd = use.length >= 4;
+  const crowd = birds >= 4;
   const above = all ? 1.9 : crowd ? 1.2 : 1.45;
   // With the cage in a crowded frame the picture is taller, so the same
   // room under the bottom row is fewer pixels: give it more.
@@ -621,12 +698,27 @@ export function focusFrame(
   aspect: number,
   size: number = 1,
   cardShare: number = FOCUS_CARD_SHARE,
+  /** A bird on the ground (#794): where it is standing, how tall it is,
+   * how far it reaches from its middle, tail and all, and `near`, the half
+   * height to add because it stands nearer the viewer than the perches the
+   * frame is measured at, and so is drawn larger. */
+  walker?: { x: number; tall: number; reach: number; near: number },
 ): Frame {
   if (aspect < FOCUS_WIDE_ASPECT) {
     const frame = sceneFrame(layout, [perch], aspect);
     return { ...frame, cy: frame.cy - frame.halfH * 0.42 };
   }
   const open = 1 - Math.min(0.7, Math.max(0, cardShare));
+  if (isGround(perch)) {
+    const spot = perchAt(layout, perch);
+    const { x, tall, reach, near } = walker ?? { x: spot.x, tall: 1.3, reach: 0.9, near: 0.25 };
+    const gy0 = -FOCUS_BELOW;
+    // Air for its name, which is over its head.
+    const gy1 = tall + FOCUS_ABOVE + 0.3;
+    const halfH = Math.max((gy1 - gy0) / 2, reach / (aspect * open)) + near;
+    const halfW = halfH * aspect;
+    return { cx: x + halfW * (1 - open), cy: (gy0 + gy1) / 2, halfW, halfH };
+  }
   if (perch === SUET_PERCH) {
     // A bird on the suet (#765) may be on the cage's edge or hanging under
     // it: hold the cage, the name over it and a bird's length beside and
@@ -1012,6 +1104,46 @@ export function seedScatter(seed: number, count: number, reach = 0.55, depth = 0
   return out;
 }
 
+// --- Walking (#794) -----------------------------------------------------------
+
+/** How far a leg swings either side of straight down in a walk, radians. */
+export const WALK_SWING = 0.48;
+
+/** The ground covered in one whole turn of the walk (a step with each
+ * foot) by a leg this long, so the feet do not slide. */
+export function strideLength(leg: number): number {
+  return 4 * leg * Math.sin(WALK_SWING);
+}
+
+export type WalkPose = {
+  /** Each leg's swing about its hip, radians: positive is the foot behind. */
+  legL: number;
+  legR: number;
+  /** How far each foot is lifted, 0 to 1: the foot coming forward. */
+  liftL: number;
+  liftR: number;
+  /** How far the body sinks as the legs spread, of a leg's length. */
+  sink: number;
+  /** The head's thrust, -1 to 1, twice a turn: a walking bird's head goes
+   * forward with each step and is held back as the body catches up. */
+  nod: number;
+};
+
+/** The walk at `phase` radians round its turn. The legs are rigid and
+ * swing opposite one another; the one coming forward is lifted. */
+export function walkPose(phase: number): WalkPose {
+  const swing = Math.sin(phase) * WALK_SWING;
+  const forward = Math.cos(phase);
+  return {
+    legL: swing,
+    legR: -swing,
+    liftL: Math.max(0, -forward),
+    liftR: Math.max(0, forward),
+    sink: 1 - Math.cos(swing),
+    nod: Math.sin(phase * 2),
+  };
+}
+
 /** How many birds may sing at once. Two voices overlap like a yard; more
  * than that and nobody can be told apart. */
 export const MAX_SINGERS = 2;
@@ -1123,8 +1255,8 @@ export const SINGER_STAGGER_MS = 1400;
 export function perchPan(layout: PerchLayout, perch: number): number {
   const xs = layout.perches.map((p) => p.x);
   const reach = Math.max(...xs.map(Math.abs));
-  const x = perch === SUET_PERCH ? layout.suet.x : (layout.perches[perch]?.x ?? 0);
-  return reach > 0 ? (x / reach) * 0.65 : 0;
+  const x = isGround(perch) ? perchAt(layout, perch).x : perch === SUET_PERCH ? layout.suet.x : (layout.perches[perch]?.x ?? 0);
+  return reach > 0 ? Math.max(-0.8, Math.min(0.8, (x / reach) * 0.65)) : 0;
 }
 
 /** The lower beak's swing, radians, fully open. */

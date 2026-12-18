@@ -1,0 +1,521 @@
+"""Build the feeder scene's ground birds (#794) and export each as a .glb.
+
+    blender --background --python tools/blender/gamebird.py -- \
+        --kind turkey --out web/public/models/turkey.glb
+    blender --background --python tools/blender/gamebird.py -- \
+        --kind pheasant --out web/public/models/pheasant.glb
+
+A desk-machine tool like bird.py, which it borrows its mesh builder from: no
+box runs it, the exported models are committed, and a change to a ground
+bird is a change to the numbers below.
+
+ONE SCRIPT, TWO SHAPES. A turkey and a pheasant are the same parts in
+different proportions (KINDS): a body on two long legs, a neck that is its
+own part so the head can go down to the snow, a wing folded on each flank,
+and a tail. The turkey's tail is short and closed, with a second part, the
+`fan`, that the scene raises and spreads when it struts; the pheasant's is
+one long barred plate and it has no fan.
+
+The parts are RIGID, as the songbird's are, and the browser animates them
+(web/components/feederStage.ts). The names the songbird and the ground
+birds share mean the same thing on both, so the scene's code for a head or
+a beak serves either:
+
+    bird                    the ground under the feet
+      body                  tips about its middle
+        neck                swings forward and down from the shoulders
+          head              turns and nods about the top of the neck
+            beak_upper
+            beak_lower      opens about the gape
+            crest           an empty part: these birds have none
+        tail                droops from the rump
+        fan                 turkey only: stood up and spread to strut
+        wing_L_1            the folded wing; drops a little in a strut
+          wing_L_2          an empty part, kept for the shared names
+        wing_R_1
+          wing_R_2
+      leg_L                 swings about the hip: the walk
+      leg_R
+
+Colour is by NAMED MATERIAL, the songbird's fourteen regions exactly (the
+contract with web/lib/feederSpecies.ts), so a species' row in the looks
+table dresses these models too. Where each region lies here:
+
+    back, breast, belly     the body, cut as the songbird's is; the thighs
+                            are belly and the foot of the neck is breast
+    throat                  the neck above its foot (a turkey's bare neck,
+                            a pheasant's dark glossy one)
+    crown, cheek            the head, above and below the eye
+    wing, wingtip           the folded wing, front and rear
+    tail, tailtip           the tail and its bars or its end band
+    eye, beak, leg          as named
+
+Three materials are not a species' choice: `glint`, the light in the eye;
+`wattle`, the red bare skin (a turkey's snood and wattle, the patch round
+a pheasant's eye); and `collar`, a pheasant's white neck ring. `wingedge`,
+the pale bars across the wing, is worked out by the scene from the wing's
+colour, as on the songbird.
+
+The models are built at the size they are drawn: one unit here is one unit
+of the scene, the feet are at height 0, and the bird faces -Y in Blender,
+so +Z in the exported file.
+"""
+
+import argparse
+import math
+import os
+import sys
+
+try:
+    import bpy
+except ImportError:  # the numbers below import without Blender, for the tests
+    bpy = None
+
+# The songbird's regions, and the plain colours they have before a species
+# recolours them: a brown hen of a bird.
+MATERIALS = {
+    "back": (0.36, 0.27, 0.19),
+    "breast": (0.30, 0.22, 0.16),
+    "belly": (0.33, 0.26, 0.20),
+    "crown": (0.40, 0.31, 0.23),
+    "cheek": (0.55, 0.42, 0.36),
+    "throat": (0.45, 0.33, 0.28),
+    "eye": (0.03, 0.03, 0.03),
+    "glint": (0.95, 0.95, 0.95),
+    "beak": (0.72, 0.66, 0.52),
+    "crest": (0.40, 0.31, 0.23),
+    "wing": (0.38, 0.30, 0.22),
+    "wingtip": (0.26, 0.21, 0.17),
+    "wingedge": (0.72, 0.66, 0.56),
+    "tail": (0.33, 0.25, 0.18),
+    "tailtip": (0.20, 0.16, 0.13),
+    "leg": (0.62, 0.45, 0.42),
+    "wattle": (0.78, 0.13, 0.12),
+    "collar": (0.95, 0.95, 0.93),
+}
+
+# Materials a species does not choose (see the docstring).
+FIXED = ("glint", "wingedge", "wattle", "collar")
+
+BODY_SIDES = 18
+NECK_SIDES = 12
+HEAD_SIDES = 12
+
+# Every number that differs between the two birds. Lengths are scene units.
+#
+#   stand       the body's middle above the ground
+#   body        cross-sections nose to tail: (y, z, half-width, half-height)
+#   back_above  the body is `back` above this height, breast or belly below
+#   neck_at     the neck's joint, from the body's middle
+#   neck        cross-sections foot to top: (height, forward, half-width,
+#               half-depth); `neck_foot` is where breast gives way to
+#               throat, and `collar` the band of white, or None
+#   head_at     the head's joint, from the neck's
+#   head        how big the head is against the turkey's
+#   hip         a leg's joint, from the ground under the bird (x, y, z):
+#               z is also the leg's length, so the foot is on the ground
+#   wing_at     the wing's joint, from the body's middle (the left one)
+#   wing        how big the wing is against the turkey's
+#   tail_at     the tail's joint, from the body's middle
+KINDS = {
+    "turkey": {
+        "stand": 0.66,
+        "body": [
+            (-0.40, 0.04, 0, 0),
+            (-0.36, 0.04, 0.12, 0.13),
+            (-0.27, 0.03, 0.24, 0.25),
+            (-0.12, 0.01, 0.31, 0.31),
+            (0.05, 0.00, 0.33, 0.32),
+            (0.22, 0.02, 0.29, 0.27),
+            (0.36, 0.05, 0.20, 0.18),
+            (0.46, 0.08, 0.09, 0.08),
+            (0.52, 0.09, 0, 0),
+        ],
+        "back_above": 0.06,
+        "neck_at": (0, -0.27, 0.15),
+        "neck": [
+            (-0.10, -0.03, 0, 0),
+            (-0.06, -0.02, 0.13, 0.13),
+            (0.06, 0.03, 0.10, 0.10),
+            (0.18, 0.08, 0.07, 0.07),
+            (0.30, 0.10, 0.055, 0.055),
+            (0.40, 0.11, 0.05, 0.05),
+            (0.44, 0.11, 0, 0),
+        ],
+        "neck_foot": 0.10,
+        "collar": None,
+        "head_at": (0, -0.11, 0.40),
+        "head": 1.0,
+        "hip": (0.12, 0.04, 0.44),
+        "wing_at": (0.29, -0.05, 0.07),
+        "wing": 1.0,
+        "tail_at": (0, 0.44, 0.08),
+    },
+    "pheasant": {
+        "stand": 0.40,
+        "body": [
+            (-0.30, 0.03, 0, 0),
+            (-0.27, 0.03, 0.07, 0.08),
+            (-0.20, 0.02, 0.14, 0.15),
+            (-0.08, 0.00, 0.175, 0.18),
+            (0.05, 0.00, 0.18, 0.175),
+            (0.18, 0.02, 0.15, 0.14),
+            (0.28, 0.045, 0.09, 0.085),
+            (0.36, 0.06, 0, 0),
+        ],
+        "back_above": 0.04,
+        "neck_at": (0, -0.20, 0.08),
+        "neck": [
+            (-0.07, -0.02, 0, 0),
+            (-0.04, -0.01, 0.085, 0.085),
+            (0.05, 0.03, 0.065, 0.065),
+            (0.14, 0.06, 0.05, 0.05),
+            (0.22, 0.07, 0.045, 0.045),
+            (0.25, 0.07, 0, 0),
+        ],
+        "neck_foot": 0.055,
+        "collar": (0.055, 0.105),
+        "head_at": (0, -0.07, 0.22),
+        "head": 0.92,
+        "hip": (0.07, 0.03, 0.27),
+        "wing_at": (0.16, -0.03, 0.04),
+        "wing": 0.6,
+        "tail_at": (0, 0.31, 0.05),
+    },
+}
+
+# The parts every ground bird has, by node name: the scene looks them up.
+PARTS = (
+    "bird", "body", "neck", "head", "beak_upper", "beak_lower", "crest", "tail",
+    "wing_L_1", "wing_L_2", "wing_R_1", "wing_R_2", "leg_L", "leg_R",
+)
+
+# The turkey's fan: how far its feathers reach from the rump, and how much
+# of that is the dark band and pale tip at their ends.
+FAN_REACH = 0.56
+FAN_BAND = 0.11
+
+
+def height(kind):
+    """The top of the head above the ground, standing: what the scene
+    frames. The head's own half-height is 0.068 at full size."""
+    k = KINDS[kind]
+    return k["stand"] + k["neck_at"][2] + k["head_at"][2] + (0.03 + 0.068) * k["head"]
+
+
+def _mesh():
+    """bird.py's mesh builder. It needs Blender, so it is fetched late."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import bird  # noqa: PLC0415
+
+    return bird
+
+
+def stood_up(mesh):
+    """A shape built lying along Y, stood on end: what ran toward +Y now
+    runs up, and what was up now faces forward (-Y). A turn, not a mirror,
+    so every face still looks outward."""
+    mesh.verts = [(x, -z, y) for x, y, z in mesh.verts]
+    return mesh
+
+
+def moved(mesh, dx, dy, dz):
+    mesh.verts = [(x + dx, y + dy, z + dz) for x, y, z in mesh.verts]
+    return mesh
+
+
+def joined(*meshes):
+    out = meshes[0]
+    for m in meshes[1:]:
+        for face, mat in zip(m.faces, m.mats):
+            out.face([m.verts[i] for i in face], mat)
+    return out
+
+
+def body_mesh(b, k):
+    def region(c):
+        _, y, z = c
+        if z > k["back_above"]:
+            return "back"
+        return "breast" if y < 0.0 else "belly"
+
+    m = b.Mesh()
+    m.loft(k["body"], BODY_SIDES, region)
+    return m
+
+
+def neck_mesh(b, k):
+    collar = k["collar"]
+
+    def region(c):
+        # Before it is stood up, the neck's height is its y.
+        _, h, _ = c
+        if h < k["neck_foot"]:
+            return "breast"
+        if collar and collar[0] <= h < collar[1]:
+            return "collar"
+        return "throat"
+
+    m = b.Mesh()
+    m.loft(k["neck"], NECK_SIDES, region)
+    return stood_up(m)
+
+
+# The skull's middle, from the top of the neck.
+HEAD_Y, HEAD_Z = -0.03, 0.03
+
+
+def head_mesh(b, kind, k):
+    s = k["head"]
+    cy, cz = HEAD_Y * s, HEAD_Z * s
+
+    def region(c):
+        return "crown" if c[2] > cz + 0.008 * s else "cheek"
+
+    m = b.Mesh()
+    m.loft(
+        [
+            (cy - 0.115 * s, cz - 0.005 * s, 0, 0),
+            (cy - 0.095 * s, cz, 0.034 * s, 0.036 * s),
+            (cy - 0.04 * s, cz, 0.06 * s, 0.062 * s),
+            (cy + 0.02 * s, cz, 0.068 * s, 0.068 * s),
+            (cy + 0.07 * s, cz, 0.05 * s, 0.052 * s),
+            (cy + 0.10 * s, cz, 0, 0),
+        ],
+        HEAD_SIDES,
+        region,
+    )
+    for side in (1, -1):
+        if kind == "pheasant":
+            # The red bare skin round the eye, flat against the face.
+            m.gem((side * 0.054 * s, cy - 0.03 * s, cz + 0.004 * s), (0.014 * s, 0.05 * s, 0.042 * s), "wattle")
+            eye_x = 0.064 * s
+        else:
+            eye_x = 0.056 * s
+        m.gem((side * eye_x, cy - 0.035 * s, cz + 0.016 * s), (0.012 * s, 0.016 * s, 0.016 * s), "eye")
+        m.gem((side * (eye_x + 0.009 * s), cy - 0.04 * s, cz + 0.022 * s), (0.004 * s, 0.005 * s, 0.005 * s), "glint")
+    if kind == "turkey":
+        # The wattle under the chin, and the snood that droops over the beak.
+        m.gem((0, cy - 0.055, cz - 0.085), (0.03, 0.05, 0.055), "wattle")
+        m.gem((0, cy - 0.01, cz - 0.10), (0.026, 0.04, 0.04), "wattle")
+        m.gem((0, cy - 0.125, cz - 0.005), (0.013, 0.022, 0.04), "wattle")
+    return m
+
+
+def beak_mesh(b, length, depth, width):
+    """Half a beak, local to the gape hinge: a wedge running forward (-Y)."""
+    back = 0.03
+    tip = (0.0, -length, 0.0)
+    left, right = (width, back, 0.0), (-width, back, 0.0)
+    ridge = (0.0, back, depth)
+    m = b.Mesh()
+    if depth > 0:
+        m.face([tip, right, ridge], "beak")
+        m.face([tip, ridge, left], "beak")
+        m.face([tip, left, right], "beak")
+        m.face([left, ridge, right], "beak")
+    else:
+        m.face([tip, ridge, right], "beak")
+        m.face([tip, left, ridge], "beak")
+        m.face([tip, right, left], "beak")
+        m.face([right, ridge, left], "beak")
+    return m
+
+
+def wing_mesh(b, k):
+    """The left wing, folded on the flank: a shallow shell, local to the
+    shoulder, running back and a little down. Pale bars cross its rear
+    half, where the flight feathers lie."""
+    s = k["wing"]
+
+    def region(c):
+        _, y, _ = c
+        if y < 0.10 * s:
+            return "wing"
+        return "wingedge" if int((y / s - 0.10) / 0.045) % 2 == 1 else "wingtip"
+
+    m = b.Mesh()
+    m.loft(
+        [
+            (-0.25 * s, 0.02 * s, 0, 0),
+            (-0.19 * s, 0.02 * s, 0.035 * s, 0.10 * s),
+            (-0.03 * s, 0.00, 0.055 * s, 0.17 * s),
+            (0.17 * s, -0.03 * s, 0.05 * s, 0.15 * s),
+            (0.35 * s, -0.07 * s, 0.03 * s, 0.08 * s),
+            (0.46 * s, -0.09 * s, 0, 0),
+        ],
+        10,
+        region,
+    )
+    return m
+
+
+def turkey_tail(b):
+    """Closed: a short, flattened wedge with a dark band and a pale end."""
+
+    def region(c):
+        _, y, _ = c
+        return "tail" if y < 0.29 else "tailtip" if y < 0.37 else "wingedge"
+
+    m = b.Mesh()
+    m.loft(
+        [
+            (-0.06, 0.0, 0, 0),
+            (-0.03, 0.0, 0.07, 0.04),
+            (0.14, 0.0, 0.11, 0.045),
+            (0.29, 0.0, 0.135, 0.035),
+            (0.37, 0.0, 0.135, 0.028),
+            (0.42, 0.0, 0.12, 0.02),
+            (0.43, 0.0, 0, 0),
+        ],
+        10,
+        region,
+    )
+    return m
+
+
+def turkey_fan(b):
+    """Spread: the tail feathers stood up in a half circle behind the bird,
+    local to the rump. Built lying flat and stood on end. Each feather is a
+    wedge from the rump, brown with a dark band and a pale tip."""
+    feathers = 13
+    spread = math.radians(200)
+    m = b.Mesh()
+    for i in range(feathers):
+        a0 = -spread / 2 + spread * i / feathers
+        a1 = a0 + spread / feathers
+        mid = (a0 + a1) / 2
+
+        def at(angle, r):
+            return (r * math.sin(angle), r * math.cos(angle))
+
+        inner = FAN_REACH - FAN_BAND
+        # A feather's end is rounded: its middle reaches a little further.
+        m.plate([(0.0, 0.0), at(a0, inner), at(a1, inner)], 0.022, "tail")
+        m.plate([at(a0, inner), at(a0, inner + 0.07), at(a1, inner + 0.07), at(a1, inner)], 0.022, "tailtip")
+        m.plate(
+            [at(a0, inner + 0.07), at(a0, FAN_REACH - 0.012), at(mid, FAN_REACH), at(a1, FAN_REACH - 0.012), at(a1, inner + 0.07)],
+            0.022,
+            "wingedge",
+        )
+    return stood_up(m)
+
+
+def pheasant_tail(b):
+    """Long, drawn out to a point and barred across: thin, but with enough
+    depth to be seen from the side."""
+
+    def region(c):
+        _, y, _ = c
+        return "tailtip" if y > 0.1 and int(y / 0.065) % 2 == 0 else "tail"
+
+    m = b.Mesh()
+    m.loft(
+        [
+            (-0.05, 0.0, 0, 0),
+            (-0.02, 0.0, 0.045, 0.035),
+            (0.26, 0.0, 0.06, 0.03),
+            (0.52, 0.0, 0.042, 0.024),
+            (0.78, 0.0, 0.024, 0.016),
+            (0.95, 0.0, 0.01, 0.008),
+            (0.97, 0.0, 0, 0),
+        ],
+        8,
+        region,
+    )
+    return m
+
+
+def leg_mesh(b, k):
+    """Local to the hip: a feathered thigh, a bare shank down to the
+    ground, and a foot of three toes and a spur behind."""
+    length = k["hip"][2]
+    s = length / 0.44
+    thigh = b.Mesh()
+    thigh.loft(
+        [
+            (-0.20 * s, 0.0, 0, 0),
+            (-0.15 * s, 0.0, 0.035 * s, 0.045 * s),
+            (-0.04 * s, 0.0, 0.07 * s, 0.09 * s),
+            (0.06 * s, 0.0, 0.05 * s, 0.06 * s),
+            (0.10 * s, 0.0, 0, 0),
+        ],
+        8,
+        "belly",
+    )
+    m = stood_up(thigh)
+    t = 0.02 * s
+    m.box((-t, -t, -length), (t, t, -0.12 * s), "leg")
+    foot = b.Mesh()
+    w = 0.014 * s
+    for angle in (-0.5, 0.0, 0.5):
+        reach = (0.16 if angle == 0 else 0.13) * s
+        dx, dy = math.sin(angle), -math.cos(angle)
+        foot.plate(
+            [
+                (-w * dy, w * dx),
+                (dx * reach - w * dy * 0.6, dy * reach + w * dx * 0.6),
+                (dx * reach + w * dy * 0.6, dy * reach - w * dx * 0.6),
+                (w * dy, -w * dx),
+            ],
+            0.024 * s,
+            "leg",
+        )
+    foot.plate([(-w, 0.0), (-w * 0.6, 0.06 * s), (w * 0.6, 0.06 * s), (w, 0.0)], 0.024 * s, "leg")
+    return joined(m, moved(foot, 0, 0, -length + 0.012 * s))
+
+
+def build(kind):
+    k = KINDS[kind]
+    b = _mesh()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    saved = b.MATERIALS
+    b.MATERIALS = MATERIALS
+    mats = b.make_materials()
+    b.MATERIALS = saved
+    obj = b.make_object
+
+    root = obj("bird", None, (0, 0, 0), None, mats)
+    body = obj("body", body_mesh(b, k), (0, 0, k["stand"]), root, mats)
+
+    neck = obj("neck", neck_mesh(b, k), k["neck_at"], body, mats)
+    head = obj("head", head_mesh(b, kind, k), k["head_at"], neck, mats)
+    s = k["head"]
+    gape = (0, (HEAD_Y - 0.10) * s, (HEAD_Z - 0.008) * s)
+    obj("beak_upper", beak_mesh(b, 0.085 * s, 0.03 * s, 0.027 * s), gape, head, mats)
+    obj("beak_lower", beak_mesh(b, 0.07 * s, -0.018 * s, 0.024 * s), gape, head, mats)
+    obj("crest", None, (0, 0, 0), head, mats)
+
+    if kind == "turkey":
+        obj("tail", turkey_tail(b), k["tail_at"], body, mats)
+        obj("fan", turkey_fan(b), k["tail_at"], body, mats)
+    else:
+        obj("tail", pheasant_tail(b), k["tail_at"], body, mats)
+
+    wing = wing_mesh(b, k)
+    x, y, z = k["wing_at"]
+    wing_l = obj("wing_L_1", wing, (x, y, z), body, mats)
+    obj("wing_L_2", None, (0, 0, 0), wing_l, mats)
+    wing_r = obj("wing_R_1", wing.mirrored(), (-x, y, z), body, mats)
+    obj("wing_R_2", None, (0, 0, 0), wing_r, mats)
+
+    leg = leg_mesh(b, k)
+    hx, hy, hz = k["hip"]
+    obj("leg_L", leg, (hx, hy, hz), root, mats)
+    obj("leg_R", leg.mirrored(), (-hx, hy, hz), root, mats)
+    return b
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--kind", required=True, choices=sorted(KINDS), help="which bird")
+    parser.add_argument("--out", required=True, help="where to write the .glb")
+    args = parser.parse_args(argv)
+    b = build(args.kind)
+    b.export(args.out)
+    print(f"wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()

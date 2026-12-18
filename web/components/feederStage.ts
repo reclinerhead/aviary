@@ -28,10 +28,14 @@ import {
   type Swing,
   type Vec3,
   CAGE_THICK,
+  GROUND_SHAPES,
+  GROUND_WANDER,
   SUET_HOLDS,
   SUET_PERCH,
   beakAt,
   focusFrame,
+  groundAt,
+  isGround,
   nextPhase,
   nextSuetHold,
   peckPose,
@@ -40,8 +44,11 @@ import {
   seedScatter,
   sceneFrame,
   tappedBird,
+  strideLength,
+  walkPose,
   type BirdPhase,
   type FeederBird,
+  type GroundShape,
   type PerchLayout,
   type TapTarget,
 } from "@/lib/feeder";
@@ -66,9 +73,14 @@ import {
   surfaceDrifts,
   type Drift,
 } from "@/lib/feederSnow";
-import { REGIONS, speciesLook, wingEdgeColor, type Region } from "@/lib/feederSpecies";
+import { REGIONS, groundKind, speciesLook, wingEdgeColor, type GroundKind, type Region } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
+/** The ground birds (#794): tools/blender/gamebird.py's two shapes. */
+export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
+  turkey: "/models/turkey.glb",
+  pheasant: "/models/pheasant.glb",
+};
 export const THERMOMETER_URL = "/models/thermometer.glb";
 
 /** A song as the stage sees it: how open the beak is, frame by frame, and a
@@ -94,6 +106,11 @@ export type StageSound =
   | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number };
 
 const FOV = 26;
+/** How large a songbird of size 1 is drawn against its model (#798). The
+ * feeder, its spacing and the camera's frames were all tuned by eye with
+ * every bird at this size, so it is the size of the plain bird, and a
+ * species' own size (0.8 to 1.5 in the looks table) is taken from there. */
+const BIRD_DRAWN = 0.52;
 const PERCH_Z = 0;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
@@ -187,6 +204,61 @@ const THERMO_ROLL = -0.07;
 const THERMO_PARTS = ["board", "print", "tube", "bulb", "column", "glint", "snowcap"] as const;
 const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 
+// A bird on the ground (#794). What differs between the two shapes in how
+// they move: how fast each walks in, units a second, and how it carries
+// its body, neck and tail at rest, radians. Their sizes are the models'
+// own, in lib/feeder.ts (GROUND_SHAPES).
+const GROUND_BIRDS: Record<
+  GroundKind,
+  GroundShape & { pace: number; body: number; neck: number; tail: number }
+> = {
+  turkey: { ...GROUND_SHAPES.turkey, pace: 1.25, body: -0.05, neck: 0, tail: -0.5 },
+  pheasant: { ...GROUND_SHAPES.pheasant, pace: 1.45, body: -0.1, neck: 0.05, tail: 0.1 },
+};
+// Walking, a ground bird is nearly side on to the viewer; standing, it is
+// turned a little more toward them.
+const WALK_YAW = 1.4;
+const STAND_YAW = 1.12;
+/** A stroll is slower than the walk in, and the walk off a little faster. */
+const STROLL_PACE = 0.42;
+const LEAVE_PACE = 1.2;
+// A full dip to the snow: how far the body tips, the neck swings down and
+// the head turns to bring the beak to the ground, radians.
+const GROUND_PECK = {
+  turkey: { body: 0.82, neck: 1.5, head: -0.42 },
+  pheasant: { body: 0.75, neck: 1.2, head: -0.2 },
+} as const;
+/** How long a turkey holds its tail fanned, seconds, and how long the fan
+ * takes to rise or fall. */
+const STRUT_S = 7.5;
+const STRUT_EASE_S = 0.9;
+
+/** What a bird on the ground has that a bird on the feeder does not. */
+type Walker = {
+  kind: GroundKind;
+  neck: THREE.Object3D;
+  /** The turkey's fanned tail, or null. */
+  fan: THREE.Object3D | null;
+  /** Where its spot is, and where it is walking to. */
+  home: number;
+  toX: number;
+  /** Strolling to `toX` (it walks in and out whatever this says). */
+  strolling: boolean;
+  /** Seconds until the next stroll. */
+  strollIn: number;
+  /** Which way it last walked: the way it stands. */
+  face: 1 | -1;
+  /** Radians round the walk's turn, and how much of the walk shows (0 to
+   * 1), so it eases into and out of its stride. */
+  gait: number;
+  moving: number;
+  /** The fan: seconds into a strut, or -1; how far up it is, 0 to 1; and
+   * seconds until the next strut. */
+  strutT: number;
+  strut: number;
+  strutIn: number;
+};
+
 type Parts = {
   body: THREE.Object3D;
   head: THREE.Object3D;
@@ -265,6 +337,8 @@ type Actor = {
   seed: number;
   label: HTMLDivElement;
   materials: THREE.Material[];
+  /** Set for a bird on the ground (#794), which walks; null for the rest. */
+  walker: Walker | null;
 };
 
 function rand01(seed: number): () => number {
@@ -305,6 +379,9 @@ export class FeederStage {
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private feeder = new THREE.Group();
   private model: THREE.Object3D | null = null;
+  private groundModels = new Map<GroundKind, THREE.Object3D>();
+  /** Ground birds asked for before their model came: they walk in when it does. */
+  private waiting: { bird: FeederBird; caption: string }[] = [];
   private actors = new Map<string, Actor>();
   private layout: PerchLayout = perchLayout(1.6);
   private aspect = 1.6;
@@ -473,6 +550,22 @@ export class FeederStage {
     this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
   }
 
+  /** Fetch the ground birds' models (#794). The scene never waits on them:
+   * a turkey heard before its model has come walks in when it does, and
+   * with no model (a failed fetch) it is simply not drawn. */
+  async loadGroundBirds(urls: Record<GroundKind, string> = GROUND_MODEL_URLS): Promise<void> {
+    await Promise.all(
+      (Object.keys(urls) as GroundKind[]).map(async (kind) => {
+        const gltf = await new GLTFLoader().loadAsync(urls[kind]);
+        if (this.disposed) return;
+        this.groundModels.set(kind, gltf.scene.getObjectByName("bird") ?? gltf.scene);
+        const due = this.waiting.filter((w) => groundKind(w.bird.species_sci) === kind);
+        this.waiting = this.waiting.filter((w) => !due.includes(w));
+        for (const w of due) this.arrive(w.bird, 0, w.caption);
+      }),
+    );
+  }
+
   /** Fetch the thermometer. The scene is whole without it: a box serving
    * yesterday's files, or a failed fetch, simply has none. */
   async loadThermometer(url: string = THERMOMETER_URL): Promise<void> {
@@ -555,6 +648,16 @@ export class FeederStage {
     // A turned phone re-seats everyone: perches keep their index, not their place.
     for (const a of this.actors.values()) {
       const p = this.perchPoint(a.bird.perch, new THREE.Vector3());
+      if (a.walker) {
+        // A bird on the ground walks to where its spot is now.
+        a.walker.home = p.x;
+        a.root.position.z = p.z;
+        if (a.phase !== "leaving") {
+          a.walker.toX = p.x;
+          a.walker.strolling = a.phase !== "arriving";
+        }
+        continue;
+      }
       if (a.phase === "arriving" && a.flight) a.flight.to.copy(p);
       else if (a.shift) a.shift.to.copy(p);
       else if (a.phase !== "leaving") {
@@ -574,18 +677,26 @@ export class FeederStage {
   arrive(bird: FeederBird, delayS = 0, caption = "", swoop = false): void {
     if (!this.model) return;
     this.remove(bird.species_sci);
+    // A bird given a spot on the ground (#794) has a model of its own and
+    // comes in on foot.
+    const kind = isGround(bird.perch) ? groundKind(bird.species_sci) : null;
+    const source = kind ? this.groundModels.get(kind) : this.model;
+    if (!source) {
+      this.waiting.push({ bird, caption });
+      return;
+    }
     const look = speciesLook(bird.species_sci);
     const seed = hash(`${bird.species_sci}|${bird.arrived_ts}`);
     const rnd = rand01(seed);
     const root = new THREE.Group();
-    const model = this.model.clone(true);
+    const model = source.clone(true);
     const materials = dressBird(model, look.colors, this.rim);
     root.add(model);
     const size = look.size ?? 1;
-    root.scale.setScalar(size);
+    root.scale.setScalar(size * BIRD_DRAWN);
     const part = (name: string) => {
       const o = model.getObjectByName(name);
-      if (!o) throw new Error(`songbird.glb has no part "${name}"`);
+      if (!o) throw new Error(`the ${kind ?? "songbird"} model has no part "${name}"`);
       return o;
     };
     const parts: Parts = {
@@ -608,24 +719,35 @@ export class FeederStage {
     const to = this.perchPoint(bird.perch, new THREE.Vector3());
     const { away: from, near: ctrl } = swoop ? this.swoopEnds(to, rnd) : this.flightEnds(to, rnd);
     root.position.copy(from);
-    // It hung on a post now, not stood in the ground: no drift at its foot.
-    const drift = root.getObjectByName("drift");
-    if (drift) drift.visible = false;
-    root.scale.setScalar(THERMO_SIZE);
-    // Turned a little toward the middle and hung a little crooked.
-    root.rotation.set(0, THERMO_YAW, THERMO_ROLL);
     root.visible = false;
-    // Two short arms from the post to the board's near edge. They are drawn
-    // with the feeder, so they stop at the edge and never cross the face.
-    const mount = new THREE.Group();
-    for (const up of [0.3, 1.05]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), this.flat("#5c432c"));
-      arm.position.set(-0.2, up, THERMO_AT.z - 0.06);
-      arm.castShadow = true;
-      mount.add(arm);
+    this.scene.add(root);
+
+    let walker: Walker | null = null;
+    if (kind) {
+      // The model is built at the size it is drawn, feet on the ground.
+      root.scale.setScalar(1);
+      // From one side of the yard: more often the side its spot is on.
+      const spot = groundAt(this.layout, bird.perch);
+      const side = (rnd() < 0.7 ? 1 : -1) * Math.sign(to.x || 1);
+      root.position.set(this.yardEdge(side), 0, spot?.z ?? to.z);
+      const fan = model.getObjectByName("fan") ?? null;
+      if (fan) fan.visible = false;
+      walker = {
+        kind,
+        neck: part("neck"),
+        fan,
+        home: to.x,
+        toX: to.x,
+        strolling: false,
+        strollIn: 7 + rnd() * 8,
+        face: side > 0 ? -1 : 1,
+        gait: rnd() * 6,
+        moving: 1,
+        strutT: -1,
+        strut: 0,
+        strutIn: 12 + rnd() * 20,
+      };
     }
-    mount.visible = false;
-    this.scene.add(root, mount);
 
     const label = document.createElement("div");
     // A replayed bird's label carries the time it was really heard.
@@ -647,7 +769,7 @@ export class FeederStage {
       size,
       phase: "arriving",
       t: -delayS,
-      flight: { from, ctrl, to, durationS: (swoop ? SWOOP_IN_S : FLY_IN_S) + rnd() * 0.5 },
+      flight: walker ? null : { from, ctrl, to, durationS: (swoop ? SWOOP_IN_S : FLY_IN_S) + rnd() * 0.5 },
       swoop,
       fold: 0,
       flap: rnd() * 6,
@@ -680,7 +802,16 @@ export class FeederStage {
       seed,
       label,
       materials,
+      walker,
     });
+    if (walker) this.actors.get(bird.species_sci)!.yaw = walker.face * WALK_YAW;
+  }
+
+  /** Just out of sight on one side of the yard (-1 left, 1 right): where a
+   * ground bird walks in from and off to. */
+  private yardEdge(side: number): number {
+    const whole = sceneFrame(this.layout, [], this.aspect);
+    return whole.cx + side * (whole.halfW * 1.25 + 2.2);
   }
 
   /** A bird gives up the suet cage to a woodpecker and goes down to the
@@ -707,6 +838,7 @@ export class FeederStage {
   }
 
   leave(species_sci: string): void {
+    this.waiting = this.waiting.filter((w) => w.bird.species_sci !== species_sci);
     const a = this.actors.get(species_sci);
     if (!a || a.phase === "leaving") return;
     if (a.t < 0 && a.phase === "arriving") {
@@ -716,6 +848,18 @@ export class FeederStage {
       return;
     }
     const rnd = rand01(a.seed ^ 0x9e3779b9);
+    if (a.walker) {
+      // Off on foot, the way it is nearest to, or now and then across.
+      const near = Math.sign(a.root.position.x || 1);
+      a.walker.toX = this.yardEdge(rnd() < 0.75 ? near : -near);
+      a.walker.strolling = false;
+      a.walker.strutT = -1;
+      a.phase = nextPhase(a.phase, "depart");
+      a.t = 0;
+      a.song = null;
+      a.label.style.opacity = "0";
+      return;
+    }
     const from = a.root.position.clone();
     if (a.grip) {
       // Letting go of the cage sets it swinging.
@@ -736,6 +880,9 @@ export class FeederStage {
     if (!a || nextPhase(a.phase, "sing") !== "singing") return false;
     a.phase = "singing";
     a.song = song;
+    // A tom often gobbles with his tail up.
+    const w = a.walker;
+    if (w?.fan && w.strutT < 0 && !w.strolling && rand01(a.seed + Math.floor(this.clock * 389))() < 0.6) w.strutT = 0;
     return true;
   }
 
@@ -746,7 +893,7 @@ export class FeederStage {
     const a = this.actors.get(species_sci);
     if (!a || a.phase === "arriving" || a.phase === "leaving" || a.attend === toward) return;
     a.attend = toward;
-    const shelf = a.bird.perch !== SUET_PERCH && !a.shift;
+    const shelf = a.bird.perch !== SUET_PERCH && !a.shift && !a.walker;
     if (toward && shelf && a.hop >= 1 && a.peckT < 0) a.hop = 0;
     // Listening, it looks at once, not when its next look comes round.
     a.lookIn = 0;
@@ -788,13 +935,15 @@ export class FeederStage {
       const p = a.root.position;
       // A bird on the cage may be on its back or head down: its middle is
       // off its feet in whatever direction its own "up" points.
-      const tall = 0.42 * a.size * (1 - 0.5 * a.cling);
+      // A bird on the ground is its own height: its middle is half way up.
+      const walks = a.walker ? GROUND_BIRDS[a.walker.kind].tall * 0.5 : 0;
+      const tall = walks || 0.42 * a.size * (1 - 0.5 * a.cling);
       const ux = -Math.sin(a.roll) * tall;
       const uy = Math.cos(a.roll) * tall;
       this.tmp.set(p.x + ux, p.y + uy, p.z).project(this.camera);
       const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
       const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      this.tmp.set(p.x + ux, p.y + uy + 0.5 * a.size, p.z).project(this.camera);
+      this.tmp.set(p.x + ux, p.y + uy + (walks || 0.5 * a.size), p.z).project(this.camera);
       const top = (-this.tmp.y * 0.5 + 0.5) * this.height;
       targets.push({ id: sci, x: cx, y: cy, r: Math.abs(cy - top) });
     }
@@ -934,6 +1083,10 @@ export class FeederStage {
     a.t += dt;
     if (a.t < 0) return;
     a.root.visible = true;
+    if (a.walker) {
+      this.animateWalker(a, a.walker, dt);
+      return;
+    }
     const p = a.parts;
     // Everything below sets a POSE: targets for this frame, written at the end.
     let bodyPitch = 0;
@@ -1240,6 +1393,204 @@ export class FeederStage {
     }
   }
 
+  // --- One bird on the ground, one frame (#794) ------------------------------
+
+  /** A turkey or a pheasant: it walks in from the side of the yard, feeds
+   * on the snow under the shelves, strolls a little, and walks off. The
+   * same phases as a bird on the feeder ("arriving" is the walk in), so
+   * songs, cards and conversations need know nothing about it. */
+  private animateWalker(a: Actor, w: Walker, dt: number): void {
+    const p = a.parts;
+    const shape = GROUND_BIRDS[w.kind];
+    const pos = a.root.position;
+    let bodyPitch = shape.body + Math.sin(this.clock * 1.3 + a.seed) * 0.012;
+    let neckPitch = shape.neck;
+    let headPitch = 0;
+    let tailPitch = shape.tail;
+    let beakTo = 0;
+    let pace = 0;
+    const walkingThrough = a.phase === "arriving" || a.phase === "leaving";
+
+    if (walkingThrough) {
+      pace = shape.pace * (a.phase === "leaving" ? LEAVE_PACE : 1);
+    } else {
+      // Now and then it strolls a few steps along the ground. Not while it
+      // eats, sings, struts, listens, or is being looked at closely.
+      const busy = a.peckT >= 0 || a.phase === "singing" || w.strutT >= 0 || a.attend !== null;
+      if (w.strolling) {
+        pace = shape.pace * STROLL_PACE;
+      } else if (!busy && this.focus !== a.bird.species_sci) {
+        w.strollIn -= dt;
+        if (w.strollIn <= 0) {
+          const rnd = rand01(a.seed + Math.floor(this.clock * 547));
+          w.toX = w.home + (rnd() * 2 - 1) * GROUND_WANDER;
+          w.strolling = Math.abs(w.toX - pos.x) > 0.12;
+          w.strollIn = 8 + rnd() * 12;
+        }
+      }
+    }
+
+    if (pace > 0) {
+      const dx = w.toX - pos.x;
+      const step = pace * dt;
+      w.face = dx < 0 ? -1 : 1;
+      if (Math.abs(dx) > step) {
+        pos.x += w.face * step;
+        w.gait += (step / strideLength(shape.leg)) * Math.PI * 2;
+      } else {
+        pos.x = w.toX;
+        pace = 0;
+        w.strolling = false;
+        if (a.phase === "arriving") {
+          a.phase = nextPhase(a.phase, "landed");
+          a.t = 0;
+          a.label.style.opacity = "1";
+          // It ends its walk turned in toward the feeder.
+          w.face = pos.x < 0 ? 1 : -1;
+          this.events.onPerched?.(a.bird.species_sci);
+        } else if (a.phase === "leaving") {
+          const sci = a.bird.species_sci;
+          this.remove(sci);
+          this.events.onGone?.(sci);
+          return;
+        }
+      }
+    }
+    w.moving = approach(w.moving, pace > 0 ? 1 : 0, 9, dt);
+    a.yaw = lerpAngle(a.yaw, w.face * (pace > 0 ? WALK_YAW : STAND_YAW), clamp01(dt * 5));
+
+    if (!walkingThrough) {
+      // Looking about, in snaps, as the birds on the feeder do.
+      a.lookIn -= dt;
+      if (a.lookIn <= 0) {
+        const rnd = rand01(a.seed + Math.floor(this.clock * 1000));
+        a.headYawTo = (rnd() - 0.5) * 1.5;
+        a.headTiltTo = (rnd() - 0.5) * 0.35;
+        a.lookIn = 0.8 + rnd() * 2.8;
+        const side = this.attendSide(a);
+        if (side) {
+          // Listening to a bird on the feeder: it keeps its feet and turns
+          // its head, cocked one way and then the other (#788).
+          a.headYawTo = Math.max(-1.1, Math.min(1.1, side * ATTEND_YAW - a.yaw)) + (rnd() - 0.5) * 0.2;
+          a.headTiltTo = (a.headTilt > 0 ? -1 : 1) * ATTEND_TILT * (0.7 + rnd() * 0.3);
+          a.lookIn = 0.9 + rnd() * 1.2;
+        }
+      }
+      // It eats what has fallen under the shelves: the same bouts as at
+      // the seed, with the whole neck going down to the snow.
+      let dipTo = 0;
+      if (a.phase === "perched" && pace === 0 && w.strutT < 0) {
+        if (a.peckT < 0) {
+          a.peckIn -= dt;
+          if (a.attend) a.peckIn = Math.max(a.peckIn, 0.6);
+          if (a.peckIn <= 0) {
+            const rnd = rand01(a.seed + Math.floor(this.clock * 977));
+            a.peckT = 0;
+            a.pecks = 2 + Math.floor(rnd() * 4);
+            a.peckIn = 2 + rnd() * 5;
+          }
+        } else {
+          a.peckT += dt;
+          const pose = peckPose(a.peckT, a.pecks);
+          if (pose.done) a.peckT = -1;
+          const touch = pose.dip > 0.95;
+          if (touch && !a.struck) this.events.onSound?.({ kind: "tick", what: "peck", perch: a.bird.perch });
+          a.struck = touch;
+          dipTo = pose.dip;
+          beakTo = pose.beak;
+          if (pose.dip > 0) {
+            a.headYawTo = 0;
+            a.headTiltTo = 0;
+            a.lookIn = Math.max(a.lookIn, 0.25);
+          }
+        }
+      } else {
+        a.peckT = -1;
+      }
+      a.dip = approach(a.dip, dipTo, 22, dt);
+      const peck = GROUND_PECK[w.kind];
+      bodyPitch += a.dip * peck.body;
+      neckPitch += a.dip * peck.neck;
+      headPitch += a.dip * peck.head;
+      // The tail stays near level as the body tips, as a counterweight.
+      tailPitch -= a.dip * peck.body * 0.75;
+
+      if (a.phase === "singing" && a.song) {
+        const at = a.song.clock();
+        beakTo = beakAt(a.song.track, at);
+        // It calls with its neck stretched up and forward.
+        neckPitch += 0.12 + beakTo * 0.1;
+        headPitch -= 0.3 + beakTo * 0.15;
+        bodyPitch -= 0.05;
+        a.headYawTo *= 0.3;
+        if (at >= a.song.durationS) {
+          a.song = null;
+          a.phase = nextPhase(a.phase, "song_over");
+          this.events.onPerched?.(a.bird.species_sci);
+        }
+      }
+
+      // The tom struts: tail up and spread, wings dropped, chest out.
+      if (w.fan) {
+        if (w.strutT < 0 && a.phase === "perched" && a.peckT < 0 && pace === 0) {
+          w.strutIn -= dt;
+          if (w.strutIn <= 0) w.strutT = 0;
+        }
+        if (w.strutT >= 0) {
+          w.strutT += dt;
+          if (w.strutT >= STRUT_S && a.phase !== "singing") {
+            w.strutT = -1;
+            w.strutIn = 25 + (a.seed % 30);
+          }
+        }
+      }
+    } else {
+      a.dip = approach(a.dip, 0, 22, dt);
+      a.headYawTo = 0;
+      a.headTiltTo = 0;
+    }
+    w.strut = clamp01(w.strut + ((w.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
+    const strut = smooth(w.strut);
+    bodyPitch -= strut * 0.1;
+    neckPitch -= strut * 0.42;
+    headPitch += strut * 0.5;
+
+    a.beak = beakTo;
+    a.headYaw = approach(a.headYaw, a.headYawTo, 14, dt);
+    a.headTilt = approach(a.headTilt, a.headTiltTo, 14, dt);
+
+    // The walk: legs swinging opposite, the forward foot lifted, the body
+    // riding a little lower mid-stride, and the head thrust with each step.
+    const walk = walkPose(w.gait);
+    const m = w.moving;
+    pos.y = -shape.leg * walk.sink * m;
+    p.legL.rotation.x = walk.legL * m;
+    p.legR.rotation.x = walk.legR * m;
+    p.legL.scale.y = 1 - 0.16 * walk.liftL * m;
+    p.legR.scale.y = 1 - 0.16 * walk.liftR * m;
+    neckPitch += walk.nod * 0.14 * m;
+    headPitch -= walk.nod * 0.14 * m;
+
+    a.root.rotation.set(0, a.yaw, 0);
+    p.body.rotation.x = bodyPitch;
+    p.body.scale.setScalar(1 + a.beak * 0.02 + strut * 0.05);
+    w.neck.rotation.x = neckPitch;
+    p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");
+    p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
+    p.tail.rotation.x = tailPitch;
+    if (w.fan) {
+      // The fan rises from lying back along the tail and opens as it comes.
+      w.fan.visible = strut > 0.02;
+      p.tail.visible = strut < 0.5;
+      w.fan.rotation.x = lerp(-1.35, -0.22, strut);
+      w.fan.scale.set(lerp(0.2, 1, strut), lerp(0.55, 1, strut), 1);
+      for (const [wing, sign] of [[p.wingL1, 1], [p.wingR1, -1]] as const) {
+        wing.rotation.set(-0.28 * strut, 0, sign * 0.3 * strut);
+      }
+    }
+  }
+
   // --- The weather ----------------------------------------------------------
 
   /** Move what falls. Snow and rain each ease toward their own level, so a
@@ -1339,7 +1690,21 @@ export class FeederStage {
     const held = this.focus ? this.actors.get(this.focus) : undefined;
     const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
     const want = close
-      ? focusFrame(this.layout, held.bird.perch, this.aspect, held.size, this.cardShare())
+      ? focusFrame(
+          this.layout,
+          held.bird.perch,
+          this.aspect,
+          held.size,
+          this.cardShare(),
+          held.walker
+            ? {
+                x: held.root.position.x,
+                tall: GROUND_BIRDS[held.walker.kind].tall,
+                reach: GROUND_BIRDS[held.walker.kind].reach,
+                near: held.root.position.z * Math.tan(THREE.MathUtils.degToRad(FOV / 2)),
+              }
+            : undefined,
+        )
       : sceneFrame(this.layout, occupied, this.aspect);
     // Pull back to watch a bird come in or go, as far as the whole feeder
     // and a little more; past that it simply crosses the edge of the frame.
@@ -1351,7 +1716,8 @@ export class FeederStage {
     let y1 = want.cy + want.halfH;
     for (const a of this.actors.values()) {
       // A bird being looked at closely is not left for one flying past.
-      if (close || !a.flight || a.t < 0) continue;
+      const afoot = a.walker !== null && (a.phase === "arriving" || a.phase === "leaving");
+      if (close || !(a.flight || afoot) || a.t < 0) continue;
       const p = a.root.position;
       if (p.z > 3 || p.z < -12) continue;
       const x = Math.min(whole.cx + reach * this.aspect, Math.max(whole.cx - reach * this.aspect, p.x));
@@ -1382,7 +1748,11 @@ export class FeederStage {
       if (a.phase === "arriving" || a.phase === "leaving") continue;
       // Under its feet on a shelf; over the cage for the bird on the suet,
       // which may be anywhere round it.
-      if (a.bird.perch === SUET_PERCH) {
+      if (a.walker) {
+        // Over its head, wherever it has strolled to: under its feet is
+        // where the page's buttons are.
+        this.tmp.set(a.root.position.x, GROUND_BIRDS[a.walker.kind].tall + 0.12, a.root.position.z);
+      } else if (a.bird.perch === SUET_PERCH) {
         this.tmp.set(this.layout.cage.x, this.layout.cage.y + CAGE_SIZE / 2 + 0.3, CAGE_Z);
       } else {
         const perch = perchAt(this.layout, a.bird.perch);
@@ -1391,7 +1761,7 @@ export class FeederStage {
       this.tmp.project(this.camera);
       const x = (this.tmp.x * 0.5 + 0.5) * this.width;
       const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      a.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,0)`;
+      a.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${a.walker ? "-100%" : "0"})`;
     }
   }
 
@@ -1399,6 +1769,8 @@ export class FeederStage {
 
   private perchPoint(index: number, out: THREE.Vector3): THREE.Vector3 {
     const p = perchAt(this.layout, index);
+    const spot = groundAt(this.layout, index);
+    if (spot) return out.set(spot.x, 0, spot.z);
     return out.set(p.x, p.y, index === SUET_PERCH ? CAGE_Z + CAGE_THICK / 2 + 0.03 : PERCH_Z);
   }
 
