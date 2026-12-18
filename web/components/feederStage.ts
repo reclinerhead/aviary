@@ -106,6 +106,11 @@ export type StageSound =
   | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number };
 
 const FOV = 26;
+/** How large a songbird of size 1 is drawn against its model (#798). The
+ * feeder, its spacing and the camera's frames were all tuned by eye with
+ * every bird at this size, so it is the size of the plain bird, and a
+ * species' own size (0.8 to 1.5 in the looks table) is taken from there. */
+const BIRD_DRAWN = 0.52;
 const PERCH_Z = 0;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
@@ -688,7 +693,7 @@ export class FeederStage {
     const materials = dressBird(model, look.colors, this.rim);
     root.add(model);
     const size = look.size ?? 1;
-    root.scale.setScalar(size);
+    root.scale.setScalar(size * BIRD_DRAWN);
     const part = (name: string) => {
       const o = model.getObjectByName(name);
       if (!o) throw new Error(`the ${kind ?? "songbird"} model has no part "${name}"`);
@@ -714,30 +719,13 @@ export class FeederStage {
     const to = this.perchPoint(bird.perch, new THREE.Vector3());
     const { away: from, near: ctrl } = swoop ? this.swoopEnds(to, rnd) : this.flightEnds(to, rnd);
     root.position.copy(from);
-    // It hung on a post now, not stood in the ground: no drift at its foot.
-    const drift = root.getObjectByName("drift");
-    if (drift) drift.visible = false;
-    root.scale.setScalar(THERMO_SIZE);
-    // Turned a little toward the middle and hung a little crooked.
-    root.rotation.set(0, THERMO_YAW, THERMO_ROLL);
     root.visible = false;
-    // Two short arms from the post to the board's near edge. They are drawn
-    // with the feeder, so they stop at the edge and never cross the face.
-    const mount = new THREE.Group();
-    for (const up of [0.3, 1.05]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), this.flat("#5c432c"));
-      arm.position.set(-0.2, up, THERMO_AT.z - 0.06);
-      arm.castShadow = true;
-      mount.add(arm);
-    }
-    mount.visible = false;
-    this.scene.add(root, mount);
+    this.scene.add(root);
 
     let walker: Walker | null = null;
     if (kind) {
       // The model is built at the size it is drawn, feet on the ground.
       root.scale.setScalar(1);
-      root.rotation.set(0, 0, 0);
       // From one side of the yard: more often the side its spot is on.
       const spot = groundAt(this.layout, bird.perch);
       const side = (rnd() < 0.7 ? 1 : -1) * Math.sign(to.x || 1);
