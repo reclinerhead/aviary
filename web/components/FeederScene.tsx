@@ -1643,7 +1643,7 @@ export function FeederScene({
 
       {picking && (
         <section
-          className={`${panel} absolute inset-x-3 bottom-20 mx-auto max-h-[70%] max-w-3xl overflow-y-auto p-4 sm:p-5`}
+          className={`${panel} absolute inset-x-3 bottom-20 mx-auto max-h-[calc(100%-10rem)] max-w-3xl overflow-y-auto p-4 sm:p-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]`}
           aria-label="Earlier visits"
         >
           <div className="mb-3 flex items-center justify-between gap-3">
