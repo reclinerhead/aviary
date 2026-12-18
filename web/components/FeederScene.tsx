@@ -1034,7 +1034,7 @@ export function FeederScene({
     function singSaved(sci: string, voice: Voice): boolean {
       const sound = soundRef.current;
       const bird = onStage().find((b) => b.species_sci === sci);
-      if (!sound || sound.ctx.state !== "running" || !bird) return false;
+      if (!sound || sound.ctx.state !== "running" || !bird || !stage.canSing(sci)) return false;
       const pan = perchPan(perchLayout(view.clientWidth / Math.max(1, view.clientHeight)), bird.perch);
       const t0 = playVoice(sound, voice, pan, 0, FILL_LEVEL);
       const source = lastSource;
@@ -1259,7 +1259,8 @@ export function FeederScene({
         setTimeout(() => muted.delete(mute), voice.durationS * 1000);
         song = { track: voice.track, durationS: voice.durationS, clock: () => (performance.now() - t0) / 1000 };
       }
-      if (bird) stage.sing(sci, song);
+      // The viewer asked: the bird leaves its seed for it.
+      if (bird) stage.sing(sci, song, true);
     }
 
     async function sing(bird: FeederBird) {
@@ -1284,7 +1285,8 @@ export function FeederScene({
         cutFiller();
         endChat("a real song");
       }
-      if (stage.phaseOf(sci) !== "perched" || stage.singers >= MAX_SINGERS) {
+      // Not mid-bout, and not again before it has eaten (#841).
+      if (!stage.canSing(sci) || stage.singers >= MAX_SINGERS) {
         due.set(sci, Date.now() + 1500);
         return;
       }

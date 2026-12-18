@@ -81,6 +81,9 @@ import {
   specialPeriod,
   specialReason,
   specialVisits,
+  AFTER_SONG_PECK_S,
+  UNFED_SONG_S,
+  songMayStart,
 } from "./feeder";
 import type { RosterEntry } from "./aviary";
 import {
@@ -1295,5 +1298,37 @@ describe("speciesWithoutLooks (#829)", () => {
 
   it("is empty when every heard bird has a look", () => {
     expect(speciesWithoutLooks(LOOK_ENTRIES.map((e) => ({ species_sci: e.species_sci, species_common: e.species_common })))).toEqual([]);
+  });
+});
+
+describe("a bird eats between two songs (#841)", () => {
+  const idle = { pecking: false, fed: true, sinceSongS: 0, attending: false, force: false };
+
+  it("lets a fed bird sing, but never cuts a bout short", () => {
+    expect(songMayStart(idle)).toBe(true);
+    expect(songMayStart({ ...idle, pecking: true })).toBe(false);
+  });
+
+  it("holds a bird that has just sung until it has eaten", () => {
+    expect(songMayStart({ ...idle, fed: false, sinceSongS: 1 })).toBe(false);
+    expect(songMayStart({ ...idle, fed: true, sinceSongS: 1 })).toBe(true);
+  });
+
+  it("never leaves a bird mute for long if it cannot get to the seed", () => {
+    expect(songMayStart({ ...idle, fed: false, sinceSongS: UNFED_SONG_S })).toBe(true);
+  });
+
+  it("sings at once for the viewer and in a conversation", () => {
+    const busy = { ...idle, pecking: true, fed: false };
+    expect(songMayStart({ ...busy, force: true })).toBe(true);
+    expect(songMayStart({ ...busy, attending: true })).toBe(true);
+  });
+
+  it("fits a whole bout between replay cues", () => {
+    // Back to the seed and through the longest bout before the next cue
+    // at the shortest replay gap, with a fresh song's wait to spare.
+    const longest = AFTER_SONG_PECK_S.min + AFTER_SONG_PECK_S.more + peckBoutS(4);
+    expect(longest * 1000).toBeLessThan(REPLAY_DEFAULTS.minGapMs + FRESH_SONG_MS + 1500);
+    expect(longest).toBeLessThan(UNFED_SONG_S);
   });
 });

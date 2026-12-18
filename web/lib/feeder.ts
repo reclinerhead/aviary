@@ -1258,6 +1258,37 @@ export const MAX_SINGERS = 2;
  * perched and free, ms. */
 export const FRESH_SONG_MS = 500;
 
+/** A bird eats between two songs (#841). A replay brings a bird heard
+ * again every few seconds, and each hearing is a song "as soon as it is
+ * free", so without this a woodpecker heard on every cue sang back to back
+ * and never once got its beak to the seed. After a song a bird goes back to
+ * the seed this soon, seconds... */
+export const AFTER_SONG_PECK_S = { min: 0.25, more: 0.5 };
+/** ...and a bird that has not managed a bout since its last song sings
+ * anyway once it has sat this long, seconds, so it can never go mute. */
+export const UNFED_SONG_S = 8;
+
+export type SongGate = {
+  /** Mid-bout at the seed or the suet. */
+  pecking: boolean;
+  /** It has finished a bout since its last song (or has not sung yet). */
+  fed: boolean;
+  /** Seconds it has been perched since its last song ended. */
+  sinceSongS: number;
+  /** In a conversation (#788): answers go when they are due. */
+  attending: boolean;
+  /** Asked for by the viewer (the card's Best song): at once, always. */
+  force: boolean;
+};
+
+/** Whether a perched bird may start a song now. A song no longer cuts a
+ * bout short, and a bird that has just sung has a bout first. */
+export function songMayStart(g: SongGate): boolean {
+  if (g.force || g.attending) return true;
+  if (g.pecking) return false;
+  return g.fed || g.sinceSongS >= UNFED_SONG_S;
+}
+
 /** How long a bird that has just become free (landed, or finished a song)
  * waits before it sings. A clip it has not sung yet goes at once; with
  * nothing new it waits out an encore. Asking "has it sung this clip", not

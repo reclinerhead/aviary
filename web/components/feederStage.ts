@@ -48,6 +48,8 @@ import {
   nextPhase,
   nextSuetHold,
   peckPose,
+  songMayStart,
+  AFTER_SONG_PECK_S,
   perchAt,
   perchLayout,
   seedScatter,
@@ -406,6 +408,10 @@ type Actor = {
   peckIn: number;
   peckT: number;
   pecks: number;
+  /** A bout finished since its last song, and seconds perched since that
+   * song ended (#841): a bird eats between two songs. */
+  fed: boolean;
+  sinceSong: number;
   dip: number;
   /** On the suet cage: how far into the clinging pose (0 to 1), which hold,
    * seconds until the next, and where the feet and the roll are now. */
@@ -952,6 +958,8 @@ export class FeederStage {
       peckIn: 2.5 + rnd() * 4,
       peckT: -1,
       pecks: 0,
+      fed: true,
+      sinceSong: 0,
       dip: 0,
       cling: 0,
       hold: 0,
@@ -1045,12 +1053,31 @@ export class FeederStage {
     a.label.style.opacity = "0";
   }
 
-  /** Start a perched bird singing. False if it cannot sing right now. */
-  sing(species_sci: string, song: Song): boolean {
+  /** Whether `sing` would start this bird singing now: asked before its
+   * recording is started, so a bird busy at the seed is not heard without
+   * its beak moving. */
+  canSing(species_sci: string, force = false): boolean {
     const a = this.actors.get(species_sci);
     if (!a || nextPhase(a.phase, "sing") !== "singing") return false;
+    return songMayStart({
+      pecking: a.peckT >= 0,
+      fed: a.fed,
+      sinceSongS: a.sinceSong,
+      attending: a.attend !== null,
+      force,
+    });
+  }
+
+  /** Start a perched bird singing. False if it cannot sing right now: it
+   * is mid-bout at the seed, or has sung and not eaten since (#841).
+   * `force` (the viewer asked) sings at once all the same. */
+  sing(species_sci: string, song: Song, force = false): boolean {
+    const a = this.actors.get(species_sci);
+    if (!a || !this.canSing(species_sci, force)) return false;
     a.phase = "singing";
     a.song = song;
+    a.fed = false;
+    a.sinceSong = 0;
     // A tom often gobbles with his tail up.
     const w = a.walker;
     if (w?.fan && w.strutT < 0 && !w.strolling && rand01(a.seed + Math.floor(this.clock * 389))() < 0.6) w.strutT = 0;
@@ -1676,6 +1703,7 @@ export class FeederStage {
     a.t += dt;
     if (a.t < 0) return;
     a.root.visible = true;
+    if (a.phase === "perched") a.sinceSong += dt;
     if (a.walker) {
       this.animateWalker(a, a.walker, dt);
       return;
@@ -1897,7 +1925,10 @@ export class FeederStage {
             this.knockSeed(a);
           }
           const pose = peckPose(a.peckT, a.pecks);
-          if (pose.done) a.peckT = -1;
+          if (pose.done) {
+            a.peckT = -1;
+            a.fed = true;
+          }
           // The beak touches at the bottom of each jab.
           const touch = pose.dip > 0.95;
           if (touch && !a.struck) {
@@ -1938,6 +1969,8 @@ export class FeederStage {
         if (at >= a.song.durationS) {
           a.song = null;
           a.phase = nextPhase(a.phase, "song_over");
+          // Straight back to the seed (#841).
+          a.peckIn = Math.min(a.peckIn, AFTER_SONG_PECK_S.min + AFTER_SONG_PECK_S.more * rand01(a.seed + Math.floor(this.clock * 211))());
           this.events.onPerched?.(a.bird.species_sci);
         }
       }
@@ -2085,7 +2118,10 @@ export class FeederStage {
         } else {
           a.peckT += dt;
           const pose = peckPose(a.peckT, a.pecks);
-          if (pose.done) a.peckT = -1;
+          if (pose.done) {
+            a.peckT = -1;
+            a.fed = true;
+          }
           const touch = pose.dip > 0.95;
           if (touch && !a.struck) {
             this.events.onSound?.({ kind: "tick", what: "peck", perch: a.bird.perch });
@@ -2126,6 +2162,8 @@ export class FeederStage {
         if (at >= a.song.durationS) {
           a.song = null;
           a.phase = nextPhase(a.phase, "song_over");
+          // Straight back to the seed (#841).
+          a.peckIn = Math.min(a.peckIn, AFTER_SONG_PECK_S.min + AFTER_SONG_PECK_S.more * rand01(a.seed + Math.floor(this.clock * 211))());
           this.events.onPerched?.(a.bird.species_sci);
         }
       }
