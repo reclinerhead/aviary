@@ -522,3 +522,18 @@ def test_a_prompt_without_notes_is_unchanged():
     assert fl.build_prompt("Jay", "C c", "Blue.", True) == (
         "Bird: Jay (C c)\n\nThe image is this species' portrait.\n\n"
         "Description:\n<<<\nBlue.\n>>>")
+
+
+def test_the_year_mask_adds_only_species_with_no_look_yet(tmp_path):
+    mask = tmp_path / "year-mask.json"
+    mask.write_text(json.dumps({"species": [
+        {"species_sci": "A a", "species_common": "Aa", "geo": 0.5, "weeks": 9},
+        {"species_sci": "M m", "species_common": "Mm", "geo": 0.04, "weeks": 1},
+        {"species_sci": " ", "species_common": "nobody"},
+        {"species_sci": "N n", "species_common": ""},
+    ]}))
+    masked = fl.mask_species(str(mask))
+    assert masked == [("A a", "Aa"), ("M m", "Mm"), ("N n", None)]
+    table = {"version": 1, "species": [entry("A a")]}
+    union = fl.species_union([("A a", "Aa")], [masked], [])
+    assert fl.todo(union, table) == [("M m", "Mm"), ("N n", None)]

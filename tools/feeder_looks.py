@@ -77,6 +77,15 @@
 # `--note-photos DIR` writes every open note's photos to DIR as files, for a
 # pass on a bird with a model of its own (code work, not this tool).
 #
+# AHEAD OF THE BIRD (#829). `--mask FILE` adds every species in the year's
+# mask (listener/region_prior.py --year-mask) to the union, so a migrant
+# or a bird only a station has heard is dressed before it first lands. It
+# only ADDS names: a species already in the table is skipped as always, so
+# the run pays for the new ones alone.
+#
+#   python -m tools.feeder_looks --mask ~/year-mask.json \
+#       --model google/gemini-4-carbon --out ~/feeder-looks.json
+#
 # Config (env, the units' names):
 #   AI_GATEWAY_API_KEY, MERLE_GATEWAY_MODEL   the model (gateway_client.py)
 #   MERLE_EARL_DB, MERLE_EARL_CLIPS           the house life list, the shelf
@@ -614,6 +623,16 @@ def note_photo_files(path):
             for sci, note, photo, data in rows]
 
 
+def mask_species(path):
+    """The year's mask file -> [(sci, common)], in the file's order. A row
+    without a scientific name is skipped."""
+    with open(os.path.expanduser(path)) as f:
+        rows = json.load(f).get("species", [])
+    return [(r["species_sci"].strip(), (r.get("species_common") or "").strip()
+             or None)
+            for r in rows if (r.get("species_sci") or "").strip()]
+
+
 def load_table(path):
     if not path or not os.path.exists(path):
         return empty_table()
@@ -649,6 +668,9 @@ def main():
                          "the model had marks (#801)")
     ap.add_argument("--species", metavar="SPECIES_SCI", action="append",
                     default=[], help="add a species by hand (repeatable)")
+    ap.add_argument("--mask", metavar="FILE",
+                    help="also dress every species in this year's-mask file "
+                         "(listener.region_prior --year-mask), #829")
     ap.add_argument("--limit", type=int, default=0,
                     help="stop after this many species (a trial run)")
     ap.add_argument("--no-portrait", action="store_true",
@@ -703,6 +725,10 @@ def main():
                 continue
             print(f"[looks] {name}: {len(rows)} species", flush=True)
             stations.append(rows)
+    if args.mask:
+        masked = mask_species(args.mask)
+        print(f"[looks] year mask: {len(masked)} species", flush=True)
+        stations.append(masked)
     union = species_union(house, stations, args.species)
     notes = {}
     if args.notes:

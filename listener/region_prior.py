@@ -25,10 +25,22 @@
 #
 # Place: the store's own `locations` row 1 (Home), else MERLE_LATLON. A
 # station's store carries its own Home, so a station's prior is its own.
+#
+# THE YEAR'S MASK (#829). `--year-mask OUT` asks the same model, the same
+# 48 weeks, and writes every species it lets through in ANY week -- the
+# listener's D4 mask taken over the whole year -- as JSON for
+# tools/feeder_looks.py --mask, so a migrant has its feeder look before it
+# is first heard. Read only: the store is opened for Home and nothing is
+# written to it. OUT holds names and scores, never the place.
+#
+#   MERLE_EARL_DB=... ~/earl-venv/bin/python -m listener.region_prior \
+#       --year-mask ~/year-mask.json
 # =============================================================================
 
+import json
 import os
 import sqlite3
+import sys
 import time
 
 PRIOR_WEEKS = 48
@@ -37,6 +49,10 @@ PRIOR_WEEKS = 48
 # rather than vanish. Not zero: the library treats 0 as "unset" on some
 # versions.
 PRIOR_MIN_CONFIDENCE = 0.0001
+# The listener's own mask floor (earl.GEO_MIN_CONFIDENCE), restated so the
+# pure half imports nothing heavy: a species at or above it in some week is
+# one the gate would let through that week.
+MASK_MIN_CONFIDENCE = 0.03
 # Home moving further than this (degrees) re-asks the model.
 MOVED_DEG = 0.01
 
@@ -141,6 +157,59 @@ def prior_curve(conn, sci):
     return curve
 
 
+def year_mask_rows(by_week, floor=MASK_MIN_CONFIDENCE):
+    """{week: [(label, geo)]} -> the year's mask: one row per species the
+    model scores at `floor` or above in at least one week, as
+    {species_sci, species_common, geo (its best week), weeks (how many
+    weeks it passes)}, sorted by scientific name. Labels are BirdNET's
+    "Scientific_Common". Pure."""
+    from listener.gate import split_label
+    best = {}
+    for _week, pairs in sorted(by_week.items()):
+        seen = set()
+        for label, conf in pairs:
+            geo = float(conf)
+            if geo < floor:
+                continue
+            sci, common = split_label(label)
+            row = best.setdefault(sci, {"species_sci": sci,
+                                        "species_common": common,
+                                        "geo": 0.0, "weeks": 0})
+            row["geo"] = max(row["geo"], round(geo, 4))
+            if sci not in seen:
+                row["weeks"] += 1
+                seen.add(sci)
+    return [best[sci] for sci in sorted(best)]
+
+
+def year_mask_main(out):
+    """Ask the geo model for all 48 weeks at Home and write the year's mask
+    to `out`. Runs under the BirdNET venv; the store is only read."""
+    from listener.earl import birdnet_load_kwargs
+    import birdnet
+
+    path = os.environ.get("MERLE_EARL_DB", "").strip() or "earl.db"
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        where = home(conn)
+    finally:
+        conn.close()
+    if where is None:
+        raise SystemExit("[prior] no Home location and no MERLE_LATLON")
+    geo = birdnet.load("geo", "2.4", "tf", **birdnet_load_kwargs())
+    by_week = {}
+    for week in range(1, PRIOR_WEEKS + 1):
+        df = geo.predict(where[0], where[1], week=week,
+                         min_confidence=MASK_MIN_CONFIDENCE).to_dataframe()
+        by_week[week] = list(zip(df["species_name"], df["confidence"]))
+    rows = year_mask_rows(by_week)
+    with open(os.path.expanduser(out), "w") as f:
+        json.dump({"species": rows}, f, indent=1)
+        f.write("\n")
+    print(f"[prior] year mask: {len(rows)} species in some week -> {out}",
+          flush=True)
+
+
 def main():
     """Ask the geo model for all 48 weeks and replace the table. Runs under
     the BirdNET venv (the loop spawns it); prints one [prior] line."""
@@ -189,4 +258,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--year-mask":
+        year_mask_main(sys.argv[2])
+    else:
+        main()

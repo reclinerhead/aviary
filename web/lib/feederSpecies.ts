@@ -128,6 +128,24 @@ export function speciesLook(species_sci: string): SpeciesLook {
   return LOOKS.get(species_sci) ?? PLAIN_LOOK;
 }
 
+/** The species this box has heard that the table has no look for yet
+ * (#829): the plain brown bird at the feeder until the next looks run.
+ * Takes the life list's (sci, common) rows; answers them sorted by common
+ * name, each once. */
+export function speciesWithoutLooks(
+  heard: readonly { species_sci: string; species_common: string | null }[],
+): { species_sci: string; species_common: string }[] {
+  const missing = new Map<string, string>();
+  for (const { species_sci, species_common } of heard) {
+    const sci = species_sci.trim();
+    if (!sci || LOOKS.has(sci) || missing.has(sci)) continue;
+    missing.set(sci, species_common?.trim() || sci);
+  }
+  return [...missing]
+    .map(([species_sci, species_common]) => ({ species_sci, species_common }))
+    .sort((a, b) => a.species_common.localeCompare(b.species_common));
+}
+
 const WING_EDGE_PALE = "#f4f0e6";
 const WING_EDGE_SHADE = "#9aa0a8";
 
