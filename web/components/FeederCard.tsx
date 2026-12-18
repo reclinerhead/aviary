@@ -85,7 +85,7 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
         }}
       />
 
-      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3 [scrollbar-width:thin] [scrollbar-color:rgba(23,33,44,.35)_transparent]">
         {entry?.image_file && (
           <figure className="shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element -- the portrait route sizes and caches its own bytes */}

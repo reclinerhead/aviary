@@ -4845,7 +4845,7 @@ export function AviaryEvents({
             phone, where the resting ten already take that many) and
             scrolling past that, whether opened, searched or heavily
             selected. */}
-        <div className="mx-4 mb-3 flex max-h-64 flex-wrap gap-1.5 overflow-y-auto sm:max-h-40">
+        <div className="scrollpane mx-4 mb-3 flex max-h-64 flex-wrap gap-1.5 overflow-y-auto sm:max-h-40">
           {pills.shown.map((sci) => {
             const e = roster[sci];
             if (!e) return null;
