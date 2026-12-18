@@ -2,7 +2,7 @@
 //
 // GET  /aviary/notes                      every note, newest first
 // GET  /aviary/notes?species=<sci>        one species' open notes (the card's count)
-//   -> { station, notes: FeederNote[] }
+//   -> { station, notes: FeederNote[] }   each with its photos' ids (#814)
 // POST /aviary/notes  { species_sci, species_common, kind, text }
 //   -> 201 { note, open }                 open = that species' open notes now
 //
@@ -15,7 +15,7 @@
 // malformed or oversized body is 400; a store already holding NOTE_OPEN_CAP
 // open notes is 429; a store that cannot be opened or written is 500.
 
-import { NOTE_OPEN_CAP, noteFromRow, parseNewNote, type FeederNote } from "@/lib/feederNotes";
+import { NOTE_OPEN_CAP, noteFromRow, parseNewNote, withPhotos, type FeederNote } from "@/lib/feederNotes";
 import { NOTE_COLUMNS, json, notesDbPath, openNotes, readBody, status, thisStation } from "./store";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +35,13 @@ export async function GET(req: Request) {
               .all(species)
           : db.prepare(`SELECT ${NOTE_COLUMNS} FROM feeder_notes ORDER BY ts DESC, id DESC`).all()
       ) as Record<string, unknown>[];
-      notes = rows.map(noteFromRow).filter((n): n is FeederNote => n !== null);
+      const photos = db
+        .prepare("SELECT id, note_id, width, height FROM feeder_note_photos ORDER BY id")
+        .all() as Record<string, unknown>[];
+      notes = withPhotos(
+        rows.map(noteFromRow).filter((n): n is FeederNote => n !== null),
+        photos,
+      );
     } finally {
       db.close();
     }

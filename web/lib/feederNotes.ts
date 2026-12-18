@@ -25,6 +25,17 @@ export const NOTE_OPEN_CAP = 500;
 /** The longest "fixed by" reference (a PR link or number). */
 export const NOTE_REF_MAX = 200;
 
+/** Reference photos a note may carry (#814): a close look at a head, say. */
+export const NOTE_PHOTO_MAX = 3;
+/** Past this many photos on the box the store takes no more. */
+export const NOTE_PHOTO_CAP = 300;
+/** The browser shrinks a photo to fit this square before it is sent. */
+export const PHOTO_EDGE = 1600;
+export const THUMB_EDGE = 320;
+/** The most a shrunk photo and its thumbnail may weigh. */
+export const PHOTO_MAX_BYTES = 1_500_000;
+export const THUMB_MAX_BYTES = 120_000;
+
 /** Lives in the web app's own store, quiz.db, beside the quiz's two tables. */
 export const NOTES_DDL =
   "CREATE TABLE IF NOT EXISTS feeder_notes (" +
@@ -39,7 +50,23 @@ export const NOTES_DDL =
   " fixed_ts INTEGER," +
   " fixed_ref TEXT" +
   ");" +
-  "CREATE INDEX IF NOT EXISTS feeder_notes_species ON feeder_notes (species_sci, status);";
+  "CREATE INDEX IF NOT EXISTS feeder_notes_species ON feeder_notes (species_sci, status);" +
+  // Reference photos (#814): the JPEG bytes themselves, so they are backed
+  // up with the notes and never served from a folder. Kept after a note is
+  // fixed; gone with the note when it is deleted.
+  "CREATE TABLE IF NOT EXISTS feeder_note_photos (" +
+  " id INTEGER PRIMARY KEY AUTOINCREMENT," +
+  " note_id INTEGER NOT NULL," +
+  " ts INTEGER NOT NULL," +
+  " width INTEGER NOT NULL," +
+  " height INTEGER NOT NULL," +
+  " photo BLOB NOT NULL," +
+  " thumb BLOB NOT NULL" +
+  ");" +
+  "CREATE INDEX IF NOT EXISTS feeder_note_photos_note ON feeder_note_photos (note_id);";
+
+/** A photo as the browser sees it: its id and its shape, never its bytes. */
+export type NotePhoto = { id: number; width: number; height: number };
 
 export type FeederNote = {
   id: number;
@@ -53,6 +80,8 @@ export type FeederNote = {
   status: NoteStatus;
   fixed_ts: number | null;
   fixed_ref: string | null;
+  /** Its reference photos, oldest first. */
+  photos: NotePhoto[];
 };
 
 export type NewNote = Pick<FeederNote, "species_sci" | "species_common" | "kind" | "text">;
@@ -153,7 +182,43 @@ export function noteFromRow(row: Record<string, unknown>): FeederNote | null {
     status,
     fixed_ts: row.fixed_ts == null ? null : Number(row.fixed_ts),
     fixed_ref: row.fixed_ref == null ? null : String(row.fixed_ref),
+    photos: [],
   };
+}
+
+/** Each note with its photos, from the photo rows (id, note_id, width, height). */
+export function withPhotos(notes: FeederNote[], rows: readonly Record<string, unknown>[]): FeederNote[] {
+  const by = new Map<number, NotePhoto[]>();
+  for (const r of rows) {
+    const id = Number(r.note_id);
+    const list = by.get(id) ?? [];
+    list.push({ id: Number(r.id), width: Number(r.width), height: Number(r.height) });
+    by.set(id, list);
+  }
+  for (const list of by.values()) list.sort((a, b) => a.id - b.id);
+  return notes.map((n) => ({ ...n, photos: by.get(n.id) ?? [] }));
+}
+
+/** A JPEG starts FF D8 FF. Nothing else is stored. */
+export function isJpeg(bytes: Uint8Array): boolean {
+  return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+/** A photo's pixel size from a form field, or null. */
+export function edgeFrom(raw: unknown, max = PHOTO_EDGE): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
+}
+
+/** The size a picture is drawn at to fit inside an `edge` square, never larger than it was. */
+export function fitWithin(width: number, height: number, edge: number): { width: number; height: number } {
+  const scale = Math.min(1, edge / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** Where a photo is served: the browser shows the thumb, the viewer the photo. */
+export function photoUrl(id: number, thumb = false): string {
+  return `/aviary/notes/photos/${id}${thumb ? "?size=thumb" : ""}`;
 }
 
 /** The SQL SET clause and values for a change. fixed_ts follows status. */
@@ -218,25 +283,55 @@ export function kindWord(kind: NoteKind): string {
  * looks and moves apart, each line credited to its station. A pass works on
  * these species and no others.
  */
-export function passList(notes: readonly FeederNote[], today: string): string {
+export function passList(
+  notes: readonly FeederNote[],
+  today: string,
+  ownModel: (species_sci: string) => string | null = () => null,
+): string {
   const open = notes.filter((n) => n.status === "open");
   const groups = groupBySpecies(open);
+  const photos = open.reduce((sum, n) => sum + n.photos.length, 0);
   const lines = [
-    `Feeder touch-up notes, ${today}: ${open.length} open note${open.length === 1 ? "" : "s"} on ${groups.length} species.`,
-    "Work only on these species. Mark each note fixed with the PR once it merges.",
+    `Feeder touch-up notes, ${today}: ${open.length} open note${open.length === 1 ? "" : "s"} on ${groups.length} species` +
+      (photos ? `, with ${photos} reference photo${photos === 1 ? "" : "s"}.` : "."),
+    "Work only on these species, never the whole flock. Mark each note fixed with the PR once it merges.",
   ];
+  // The songbirds' looks are the looks tool's, run on orchid with the
+  // model Todd chose for passes; it reads these notes and photos itself.
+  const songbirds = groups.filter(
+    (g) => !ownModel(g.species_sci) && g.notes.some((n) => n.kind === "looks"),
+  );
+  if (songbirds.length)
+    lines.push(
+      "",
+      "Songbird looks, on orchid with aviary-web's environment (the tool reads these notes and their photos from quiz.db):",
+      `python -m tools.feeder_looks --notes --model ${PASS_MODEL} --out ~/feeder-looks.json ` +
+        songbirds.map((g) => `--refresh "${g.species_sci}"`).join(" "),
+    );
+  if (photos)
+    lines.push(
+      "",
+      "The photos, for code work: python -m tools.feeder_looks --note-photos ~/note-photos (on orchid).",
+    );
   for (const g of groups) {
-    lines.push("", `## ${g.species_common} (${g.species_sci})`);
+    const own = ownModel(g.species_sci);
+    lines.push("", `## ${g.species_common} (${g.species_sci})${own ? ` -- its own model: ${own}` : ""}`);
     for (const kind of NOTE_KINDS) {
       const these = g.notes.filter((n) => n.kind === kind);
       if (!these.length) continue;
       lines.push(`${kindWord(kind)}:`);
       for (const n of these)
-        lines.push(`- [#${n.id}] ${n.station.toUpperCase()}: ${n.text.replace(/\s*\n\s*/g, " ")}`);
+        lines.push(
+          `- [#${n.id}] ${n.station.toUpperCase()}: ${n.text.replace(/\s*\n\s*/g, " ")}` +
+            (n.photos.length ? ` (${n.photos.length} photo${n.photos.length === 1 ? "" : "s"})` : ""),
+        );
     }
   }
   return lines.join("\n");
 }
+
+/** The model a touch-up pass runs on (Todd, 2026-12-18: it caught the most). */
+export const PASS_MODEL = "google/gemini-4-carbon";
 
 /** "3 notes waiting" / "1 note waiting" / null for none. */
 export function waitingText(count: number): string | null {

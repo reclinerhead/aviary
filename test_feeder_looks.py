@@ -436,3 +436,89 @@ def test_the_shipped_table_passes_the_validator():
         assert problems == [], (e["species_sci"], problems)
         assert e["source"] in (fl.SOURCE_GENERATED, fl.SOURCE_HAND)
         assert e["species_common"]
+
+
+# --- Notes and reference photos (#810, #814) ----------------------------------
+
+NOTES_DDL = (
+    "CREATE TABLE feeder_notes (id INTEGER PRIMARY KEY, species_sci TEXT,"
+    " species_common TEXT, kind TEXT, text TEXT, station TEXT, ts INTEGER,"
+    " status TEXT, fixed_ts INTEGER, fixed_ref TEXT);"
+    "CREATE TABLE feeder_note_photos (id INTEGER PRIMARY KEY, note_id INTEGER,"
+    " ts INTEGER, width INTEGER, height INTEGER, photo BLOB, thumb BLOB);")
+
+
+def notes_db(tmp_path, photos=True):
+    import sqlite3
+    path = str(tmp_path / "quiz.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(NOTES_DDL if photos else NOTES_DDL.split(";")[0])
+    rows = [
+        (1, "Cardinalis cardinalis", "Northern Cardinal", "looks",
+         "Crest\n taller", "orchid", 10, "open"),
+        (2, "Cardinalis cardinalis", "Northern Cardinal", "moves",
+         "Hop more", "orchid", 11, "open"),
+        (3, "Cardinalis cardinalis", "Northern Cardinal", "looks",
+         "Old note", "kestrel", 5, "fixed"),
+        (4, "Sitta carolinensis", "White-breasted Nuthatch", "looks",
+         "Black cap", "birdhouse", 12, "open"),
+    ]
+    conn.executemany(
+        "INSERT INTO feeder_notes (id, species_sci, species_common, kind, text,"
+        " station, ts, status) VALUES (?,?,?,?,?,?,?,?)", rows)
+    if photos:
+        conn.executemany(
+            "INSERT INTO feeder_note_photos (id, note_id, ts, width, height,"
+            " photo, thumb) VALUES (?,?,0,1,1,?,?)",
+            [(1, 1, b"\xff\xd8\xffA", b"t"), (2, 2, b"\xff\xd8\xffB", b"t"),
+             (3, 3, b"\xff\xd8\xffC", b"t"), (4, 1, b"\xff\xd8\xffD", b"t")])
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_open_notes_are_the_open_looks_notes_with_their_photos(tmp_path):
+    notes = fl.open_notes(notes_db(tmp_path))
+    assert list(notes) == ["Cardinalis cardinalis", "Sitta carolinensis"]
+    card = notes["Cardinalis cardinalis"]
+    assert card["common"] == "Northern Cardinal"
+    assert card["notes"] == ["Crest taller"]          # no moves, no fixed
+    assert card["photos"] == [b"\xff\xd8\xffA", b"\xff\xd8\xffD"]
+    assert notes["Sitta carolinensis"]["photos"] == []
+
+
+def test_open_notes_reads_a_store_from_before_photos_and_no_store(tmp_path):
+    notes = fl.open_notes(notes_db(tmp_path, photos=False))
+    assert notes["Cardinalis cardinalis"]["photos"] == []
+    assert fl.open_notes(str(tmp_path / "none.db")) == {}
+    assert fl.open_notes("") == {}
+
+
+def test_note_photo_files_names_every_open_notes_photo(tmp_path):
+    files = fl.note_photo_files(notes_db(tmp_path))
+    assert [name for name, _ in files] == [
+        "cardinalis-cardinalis-note1-1.jpg",
+        "cardinalis-cardinalis-note2-2.jpg",
+        "cardinalis-cardinalis-note1-4.jpg",
+    ]
+
+
+def test_look_for_shows_the_notes_and_the_photos_after_the_portrait():
+    writer = FakeWriter(json.dumps(good_reply()))
+    entry, problems = fl.look_for(
+        "Cardinalis cardinalis", "Northern Cardinal",
+        {"description": "A red bird.", "image": b"portrait"}, writer,
+        notes=["Crest taller"], references=[b"ref1", b"ref2"])
+    assert problems == []
+    _, prompt, images = writer.calls[0]
+    assert images == [("image/jpeg", b"portrait"), ("image/jpeg", b"ref1"),
+                      ("image/jpeg", b"ref2")]
+    assert "The next 2 are reference photos" in prompt
+    assert "- Crest taller" in prompt
+    assert entry["basis"] == "portrait+description+notes+photos"
+
+
+def test_a_prompt_without_notes_is_unchanged():
+    assert fl.build_prompt("Jay", "C c", "Blue.", True) == (
+        "Bird: Jay (C c)\n\nThe image is this species' portrait.\n\n"
+        "Description:\n<<<\nBlue.\n>>>")

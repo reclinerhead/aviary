@@ -8,12 +8,16 @@
 //
 // "Copy for a touch-up pass" puts every open note on the clipboard as a
 // plain list (passList): paste it into a session and that pass works on
-// those species only.
+// those species only. Reference photos (#814) show as thumbnails under
+// each note: tap for full size, Remove for a mistake, and an open note can
+// take more, up to NOTE_PHOTO_MAX.
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { portraitUrl } from "@/lib/aviary";
+import { flyKind, groundKind } from "@/lib/feederSpecies";
 import {
+  NOTE_PHOTO_MAX,
   NOTE_KINDS,
   NOTE_TEXT_MAX,
   groupBySpecies,
@@ -22,6 +26,16 @@ import {
   type FeederNote,
   type NoteChange,
 } from "@/lib/feederNotes";
+import { PhotoViewer, ThumbRow, dropPreview, sendPhoto, shrinkPhoto, storedThumb, type ThumbItem } from "./notePhotos";
+
+/** A bird drawn with a model of its own, not the songbird: its looks are code work. */
+function ownModel(sci: string): string | null {
+  const ground = groundKind(sci);
+  if (ground) return `${ground} (tools/blender/gamebird.py)`;
+  const fly = flyKind(sci);
+  if (fly) return `${fly.shape} (tools/blender/flier.py)`;
+  return null;
+}
 
 type Load = { state: "loading" } | { state: "off" } | { state: "failed" } | { state: "ok"; notes: FeederNote[] };
 type View = "open" | "fixed";
@@ -54,11 +68,17 @@ function NoteRow({
   note,
   onChange,
   onDelete,
+  onPhotos,
 }: {
   note: FeederNote;
   onChange: (change: NoteChange) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
+  /** Re-read the notes after a photo is added or removed. */
+  onPhotos: () => Promise<void>;
 }) {
+  const [viewing, setViewing] = useState<ThumbItem | null>(null);
+  const [removing, setRemoving] = useState<ThumbItem | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"view" | "edit" | "fix" | "delete">("view");
   const [text, setText] = useState(note.text);
   const [ref, setRef] = useState("");
@@ -72,6 +92,40 @@ function NoteRow({
     setBusy(false);
     if (ok) setMode("view");
     else setFailed(true);
+  };
+
+  const addPhotos = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const picked = [...files].slice(0, NOTE_PHOTO_MAX - note.photos.length);
+    setBusy(true);
+    setFailed(false);
+    let ok = true;
+    for (const f of picked) {
+      try {
+        const p = await shrinkPhoto(f);
+        const stored = await sendPhoto(note.id, p);
+        dropPreview(p);
+        if (!stored) ok = false;
+      } catch {
+        ok = false;
+      }
+    }
+    await onPhotos();
+    setBusy(false);
+    setFailed(!ok);
+  };
+  const removePhoto = async (item: ThumbItem) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const r = await fetch(`/aviary/notes/photos/${item.key.slice(1)}`, { method: "DELETE" });
+      if (!r.ok && r.status !== 404) throw new Error(String(r.status));
+      setRemoving(null);
+      await onPhotos();
+    } catch {
+      setFailed(true);
+    }
+    setBusy(false);
   };
 
   const fixed = note.status === "fixed";
@@ -145,6 +199,34 @@ function NoteRow({
         <p className="text-lg leading-snug whitespace-pre-line">{note.text}</p>
       )}
 
+      {note.photos.length > 0 && (
+        <div className="mt-2">
+          <ThumbRow
+            items={note.photos.map(storedThumb)}
+            onOpen={setViewing}
+            onRemove={(it) => setRemoving(it)}
+            busy={busy}
+          />
+        </div>
+      )}
+      {removing && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-base">Remove {removing.label.toLowerCase()}?</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => removePhoto(removing)}
+            className={`${btn} border-red-800 bg-red-700 text-white`}
+          >
+            Yes, remove it
+          </button>
+          <button type="button" onClick={() => setRemoving(null)} className={plainBtn}>
+            Keep it
+          </button>
+        </div>
+      )}
+      {viewing && <PhotoViewer item={viewing} onClose={() => setViewing(null)} />}
+
       {mode === "fix" && (
         <div className="mt-2 flex flex-col gap-2">
           <label className="text-sm text-neutral-700">
@@ -174,7 +256,9 @@ function NoteRow({
 
       {mode === "delete" && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="text-base">Delete this note for good?</span>
+          <span className="text-base">
+            Delete this note{note.photos.length ? ` and its ${note.photos.length === 1 ? "photo" : "photos"}` : ""} for good?
+          </span>
           <button
             type="button"
             disabled={busy}
@@ -203,6 +287,24 @@ function NoteRow({
               <button type="button" onClick={() => setMode("edit")} className={plainBtn}>
                 Edit
               </button>
+              {note.photos.length < NOTE_PHOTO_MAX && (
+                <>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void addPhotos(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className={plainBtn}>
+                    {busy ? "Working…" : "Add photo"}
+                  </button>
+                </>
+              )}
             </>
           )}
           <button type="button" onClick={() => setMode("delete")} className={plainBtn}>
@@ -271,7 +373,7 @@ export function FeederNotes() {
   const copy = async () => {
     const today = new Date().toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
     try {
-      await navigator.clipboard.writeText(passList(notes, today));
+      await navigator.clipboard.writeText(passList(notes, today, ownModel));
       setCopied(`Copied ${openCount} open note${openCount === 1 ? "" : "s"}.`);
     } catch {
       setCopied("The browser would not copy. Select the notes and copy them by hand.");
@@ -362,7 +464,13 @@ export function FeederNotes() {
             </div>
             <ul className="flex flex-col gap-2">
               {g.notes.map((n) => (
-                <NoteRow key={`${n.id}:${n.status}:${n.kind}:${n.text}`} note={n} onChange={change(n.id)} onDelete={remove(n.id)} />
+                <NoteRow
+                  key={`${n.id}:${n.status}:${n.kind}:${n.text}`}
+                  note={n}
+                  onChange={change(n.id)}
+                  onDelete={remove(n.id)}
+                  onPhotos={refresh}
+                />
               ))}
             </ul>
           </section>

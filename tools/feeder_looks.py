@@ -61,11 +61,28 @@
 # the entry's "plumage" records what the model drew. A second look chosen
 # by date or sex would be a new field beside this one, not a change to it.
 #
+# NOTES (#810, #814). People watching the feeder leave "what's not quite
+# right?" notes on a bird's card, some with up to three reference photos;
+# the web app keeps them in its own store, quiz.db. `--notes` reads the open
+# Looks notes read-only and hands each one's words and photos to the model
+# beside the portrait, so a touch-up pass redoes only the birds with notes:
+#
+#   python -m tools.feeder_looks --notes --model google/gemini-4-carbon \
+#       --out ~/feeder-looks.json [--refresh SPECIES_SCI ...]
+#
+# Without --refresh it takes every species with an open Looks note (a
+# hand-corrected one is reported and left). The notes page's "Copy for a
+# touch-up pass" writes that line with the songbirds named. Notes are never
+# marked fixed from here: that is the notes page's, once the PR merges.
+# `--note-photos DIR` writes every open note's photos to DIR as files, for a
+# pass on a bird with a model of its own (code work, not this tool).
+#
 # Config (env, the units' names):
 #   AI_GATEWAY_API_KEY, MERLE_GATEWAY_MODEL   the model (gateway_client.py)
 #   MERLE_EARL_DB, MERLE_EARL_CLIPS           the house life list, the shelf
 #   MERLE_STATIONS                            name=url pairs; each station's
 #                                             roster is <url>/roster
+#   MERLE_QUIZ_DB                             the notes (--notes, --note-photos)
 # =============================================================================
 
 import argparse
@@ -257,15 +274,36 @@ def trim_description(text, limit=MAX_DESCRIPTION_CHARS):
     return body[:cut if cut > 0 else limit].rstrip()
 
 
-def build_prompt(common, sci, description, has_portrait):
-    """The one message the model gets beside the portrait."""
+def build_prompt(common, sci, description, has_portrait, notes=(),
+                 references=0):
+    """The one message the model gets beside the portrait. `notes` are
+    what people watching the feeder said is not quite right about the
+    bird as drawn now; `references` is how many reference photos follow
+    the portrait among the images."""
     lines = [f"Bird: {common or sci} ({sci})", ""]
-    if has_portrait:
+    if has_portrait and references:
+        lines += [f"The first image is this species' portrait. The next "
+                  f"{references} {'is a reference photo' if references == 1 else 'are reference photos'} "
+                  "chosen by someone who watches this bird: trust "
+                  "them for detail (they may show only part of the bird, "
+                  "such as the head).", ""]
+    elif has_portrait:
         lines += ["The image is this species' portrait.", ""]
+    elif references:
+        lines += [f"The {'image is a reference photo' if references == 1 else 'images are reference photos'} "
+                  "chosen by someone who watches this bird (they may show "
+                  "only part of it).", ""]
+    if notes:
+        lines += ["People watching the feeder say this about the bird as it "
+                  "is drawn now. Fix these, within the regions and marks "
+                  "you have, and keep what they do not mention:"]
+        lines += [f"- {n}" for n in notes] + [""]
     if description:
         lines += ["Description:", "<<<", description, ">>>"]
     else:
-        lines += ["There is no written description; go by the portrait."]
+        lines += ["There is no written description; go by the "
+                  + ("portrait." if has_portrait or not references
+                     else "photos.")]
     return "\n".join(lines)
 
 
@@ -430,25 +468,34 @@ def dump_table(table):
 
 # --- The per-species function -------------------------------------------------
 
-def look_for(sci, common, subject, writer, *, portrait=True, today=None):
+def look_for(sci, common, subject, writer, *, portrait=True, today=None,
+             notes=(), references=()):
     """One species' entry from its description and portrait.
     Returns (entry, problems): an entry and no problems, or None and what
     was wrong. `subject` is {description, image} as subject_for() gives it;
-    `portrait=False` asks from the description alone."""
+    `portrait=False` asks from the description alone. `notes` (texts) and
+    `references` (JPEG bytes) come from the feeder's open notes (#810,
+    #814); the photos ride after the portrait."""
     description = trim_description(subject.get("description"))
     image = subject.get("image") if portrait else None
-    if not description and not image:
+    references = list(references)
+    if not description and not image and not references:
         return None, ["no description and no portrait to go by"]
+    images = ([("image/jpeg", image)] if image else []) + [
+        ("image/jpeg", r) for r in references]
     reply = writer.complete(
-        SYSTEM, build_prompt(common, sci, description, bool(image)),
-        images=[("image/jpeg", image)] if image else None)
+        SYSTEM, build_prompt(common, sci, description, bool(image),
+                             notes=list(notes), references=len(references)),
+        images=images or None)
     if reply is None:
         return None, ["no answer from the model"]
     look, problems = check_look(parse_reply(reply), need_marks=True)
     if look is None:
         return None, problems
     basis = "+".join(p for p, on in (("portrait", image),
-                                     ("description", description)) if on)
+                                     ("description", description),
+                                     ("notes", notes),
+                                     ("photos", references)) if on)
     return (make_entry(sci, common, look, model=getattr(writer, "model", None),
                        basis=basis, today=today), [])
 
@@ -504,6 +551,64 @@ def subject_for(sci, db, media_dir, *, fetch_json=species_profile.get_json,
     return {"description": summary["description"], "image": image}
 
 
+def open_notes(path):
+    """{species_sci: {"common", "notes": [text], "photos": [bytes]}} for
+    every open Looks note in the web app's store, read only; {} when the
+    store or its tables are missing."""
+    if not path or not os.path.exists(path):
+        return {}
+    conn = sqlite3.connect(
+        pathlib.Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = conn.execute(
+            "SELECT id, species_sci, species_common, text FROM feeder_notes"
+            " WHERE status = 'open' AND kind = 'looks' ORDER BY ts, id"
+        ).fetchall()
+        try:
+            photos = conn.execute(
+                "SELECT p.note_id, p.photo FROM feeder_note_photos p"
+                " JOIN feeder_notes n ON n.id = p.note_id"
+                " WHERE n.status = 'open' AND n.kind = 'looks'"
+                " ORDER BY p.id").fetchall()
+        except sqlite3.Error:      # a store from before photos (#814)
+            photos = []
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+    by_note = {}
+    for note_id, photo in photos:
+        by_note.setdefault(note_id, []).append(bytes(photo))
+    out = {}
+    for note_id, sci, common, text in rows:
+        s = out.setdefault(sci, {"common": common, "notes": [], "photos": []})
+        s["notes"].append(" ".join(text.split()))
+        s["photos"] += by_note.get(note_id, [])
+    return out
+
+
+def note_photo_files(path):
+    """[(file name, bytes)] for every photo on an open note, any kind:
+    <genus-species>-note<id>-<photo id>.jpg."""
+    if not path or not os.path.exists(path):
+        return []
+    conn = sqlite3.connect(
+        pathlib.Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = conn.execute(
+            "SELECT n.species_sci, n.id, p.id, p.photo"
+            " FROM feeder_note_photos p JOIN feeder_notes n"
+            " ON n.id = p.note_id WHERE n.status = 'open'"
+            " ORDER BY n.species_sci, p.id").fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    return [(f"{re.sub(r'[^a-z0-9]+', '-', sci.lower()).strip('-')}"
+             f"-note{note}-{photo}.jpg", bytes(data))
+            for sci, note, photo, data in rows]
+
+
 def load_table(path):
     if not path or not os.path.exists(path):
         return empty_table()
@@ -544,16 +649,33 @@ def main():
     ap.add_argument("--no-portrait", action="store_true",
                     help="ask from the description alone (to measure what "
                          "the portrait adds)")
+    ap.add_argument("--notes", action="store_true",
+                    help="redo the species with open Looks notes, showing "
+                         "the model each note and its photos (#810, #814)")
+    ap.add_argument("--note-photos", metavar="DIR",
+                    help="write every open note's photos to DIR and stop")
+    ap.add_argument("--model", help="the gateway model for this run "
+                    "(default MERLE_GATEWAY_MODEL)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the looks, write nothing")
     args = ap.parse_args()
+    quiz_db = (os.environ.get("MERLE_QUIZ_DB") or "").strip()
+    if args.note_photos:
+        files = note_photo_files(quiz_db)
+        folder = os.path.expanduser(args.note_photos)
+        os.makedirs(folder, exist_ok=True)
+        for name, data in files:
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+        print(f"[looks] {len(files)} note photos written to {folder}")
+        return
     if not args.out and not args.dry_run:
         ap.error("--out is required (e.g. --out ~/feeder-looks.json)")
 
     config = gateway_config()
     if config is None:
         raise SystemExit("[looks] no AI_GATEWAY_API_KEY -- nothing written")
-    writer = Gateway(*config)
+    writer = Gateway(config[0], args.model or config[1])
 
     out = os.path.expanduser(args.out) if args.out else None
     start = out if out and os.path.exists(out) else args.looks
@@ -577,6 +699,27 @@ def main():
             print(f"[looks] {name}: {len(rows)} species", flush=True)
             stations.append(rows)
     union = species_union(house, stations, args.species)
+    notes = {}
+    if args.notes:
+        if not quiz_db:
+            raise SystemExit("[looks] --notes needs MERLE_QUIZ_DB (aviary-web's)")
+        notes = open_notes(quiz_db)
+        print(f"[looks] {len(notes)} species with open Looks notes, "
+              f"{sum(len(n['photos']) for n in notes.values())} photos",
+              flush=True)
+        if not args.refresh:
+            for sci in notes:
+                if hand_locked(table, sci):
+                    print(f"[looks] {notes[sci]['common']}: corrected by "
+                          "hand -- its notes are for a hand fix", flush=True)
+                else:
+                    args.refresh.append(sci)
+            if not args.refresh:
+                print("[looks] nothing to redo", flush=True)
+                return
+        # A species only the notes know still has a name.
+        union = list(union) + [(sci, n["common"]) for sci, n in notes.items()
+                               if sci not in dict(union)]
     for sci in args.refresh:
         if hand_locked(table, sci):
             raise SystemExit(f"[looks] {sci} was corrected by hand "
@@ -596,8 +739,11 @@ def main():
         name = common or sci
         try:
             subject = subject_for(sci, db, media_dir)
+            noted = notes.get(sci) or {}
             entry, problems = look_for(sci, common, subject, writer,
-                                       portrait=not args.no_portrait)
+                                       portrait=not args.no_portrait,
+                                       notes=noted.get("notes", ()),
+                                       references=noted.get("photos", ()))
         except Exception as e:
             entry, problems = None, [f"FAILED ({e})"]
         if entry is None:
