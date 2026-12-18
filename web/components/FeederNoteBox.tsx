@@ -2,7 +2,8 @@
 
 // "Something not quite right?" (#810): the bottom of a bird's card, where a
 // visitor leaves a note on how the bird is drawn (Looks) or how it moves
-// (Moves) for the next touch-up pass. The note is credited to this box's
+// (Moves) for the next touch-up pass; the species page shows the same box
+// under its bird. The note is credited to this box's
 // station, never to a person, so there is nothing to sign.
 //
 // Hidden on a box without a notes store (the route answers 404). The count
@@ -31,6 +32,9 @@ type Props = {
   /** The card's own colours, so the box belongs to it. */
   band: string;
   ink: string;
+  /** Told when the box opens for writing and when it closes (the species
+   * page makes room for it). */
+  onWriting?: (writing: boolean) => void;
 };
 
 type Phase = "closed" | "writing" | "saving" | "saved" | "failed";
@@ -40,7 +44,7 @@ const PROMPTS: Record<NoteKind, string> = {
   moves: "A move to fix or a new one… e.g. “fan the tail fully and flap its wings”",
 };
 
-export function FeederNoteBox({ species_sci, species_common, band, ink }: Props) {
+export function FeederNoteBox({ species_sci, species_common, band, ink, onWriting }: Props) {
   // null until the store answers; "off" when this box keeps no notes.
   const [open, setOpen] = useState<FeederNote[] | "off" | null>(null);
   const [phase, setPhase] = useState<Phase>("closed");
@@ -77,6 +81,11 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
       dead = true;
     };
   }, [species_sci]);
+
+  const writing = phase === "writing" || phase === "saving" || phase === "failed";
+  useEffect(() => {
+    onWriting?.(writing);
+  }, [writing, onWriting]);
 
   // Opening the box scrolls it into view: on a phone the card is short.
   useEffect(() => {

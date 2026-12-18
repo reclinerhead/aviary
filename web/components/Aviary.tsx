@@ -145,6 +145,7 @@ import {
   yardRevealLine,
   type QuizAnswerResult,
 } from "@/lib/quiz";
+import { FeederNoteBox } from "@/components/FeederNoteBox";
 import { SpeciesBird } from "@/components/SpeciesBird";
 import { VisitsChart } from "@/components/VisitsChart";
 import { WinterScene } from "@/components/Winter";
@@ -3557,6 +3558,9 @@ export function SpeciesProfile({
   const [draftMapOverride, setDraftMapOverride] = useState(false);
   const router = useRouter();
   const player = useClipPlayer();
+  // A note being written under the bird (#810): the rail stops matching
+  // the hero's height and grows, so the bird keeps its size.
+  const [noting, setNoting] = useState(false);
 
   // Escape cancels the confirm -- the overlays' idiom -- but never an
   // in-flight delete, which has no honest way to be called back.
@@ -4151,7 +4155,9 @@ export function SpeciesProfile({
               the bird. Below lg the panels stack and the stage has a fixed
               height of its own. */}
           <div className="relative lg:min-h-[480px]">
-          <section className="panel flex flex-col rounded-sm border border-line bg-panel lg:absolute lg:inset-0">
+          <section
+            className={`panel flex flex-col rounded-sm border border-line bg-panel ${noting ? "" : "lg:absolute lg:inset-0"}`}
+          >
             <PanelLabel
               title="At the Feeder"
               right={
@@ -4160,12 +4166,26 @@ export function SpeciesProfile({
                 </span>
               }
             />
-            <div className="h-[340px] min-h-0 px-2 sm:h-[400px] lg:h-auto lg:flex-1">
+            <div
+              className={`h-[340px] min-h-0 px-2 sm:h-[400px] ${noting ? "lg:h-[400px]" : "lg:h-auto lg:flex-1"}`}
+            >
               <SpeciesBird
                 sci={sci}
                 common={entry?.species_common ?? sci}
                 playing={player.playing}
                 audio={player.element}
+              />
+            </div>
+            {/* "Something not quite right?" (#818; #810, #814), the feeder card's
+                own box, so a note needs no wait for the bird to visit. In
+                the card's light colours, as a card of its own. */}
+            <div className="mx-3 mt-2 rounded-md bg-[#f6f1e4] px-3 pb-3 empty:hidden text-[#17212c] [&>div]:border-t-0 [&>div]:pt-3">
+              <FeederNoteBox
+                species_sci={sci}
+                species_common={entry?.species_common ?? sci}
+                band="#17212c"
+                ink="#ffffff"
+                onWriting={setNoting}
               />
             </div>
             {/* The player's raw/enhanced and gain controls, for the
