@@ -54,13 +54,11 @@ import {
   SortDir,
   SortKey,
   TodayTile,
-  Visit,
   GAIN_STEPS,
   archiveStats,
   clipUrl,
   coerceGain,
   enhancedClipUrl,
-  collapseVisits,
   cropPosition,
   dayAnchor,
   dayGroups,
@@ -155,9 +153,6 @@ import { WinterScene } from "@/components/Winter";
 // before the oldest fall off -- the JOURNAL_LIMIT idea, one namespace over.
 const HYDRATE_LIMIT = 50;
 const TICKER_CAP = 80;
-// The profile reads enough raw rows to survive a pre-#175 morning (25
-// windows per visit) and still show a real page of visits.
-const PROFILE_ROWS = 200;
 // The archive's page size (#211): one fetch per scroll-reach, deduped by
 // key against the cursor's deliberate one-row overlap.
 const ARCHIVE_PAGE = 100;
@@ -3525,10 +3520,8 @@ export function SpeciesProfile({
   // Every visit opening on record, for the yard-records panel -- fetched
   // once entry lands (the range needs first_ts), computed client-local.
   const [openings, setOpenings] = useState<number[] | null>(null);
-  const [visits, setVisits] = useState<Visit[] | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [midnight, setMidnight] = useState<number | null>(null);
   const [now, setNow] = useState<number | null>(null);
   // The description is clamped at rest (#196). Only long leads earn the
   // toggle -- a two-sentence stub with a "read more" under it would be a
@@ -3651,13 +3644,12 @@ export function SpeciesProfile({
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     const mid = Math.floor(d.getTime() / 1000);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration-safe post-mount read (#679)
-    setMidnight(mid);
     const nowTs = Math.floor(Date.now() / 1000);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration-safe post-mount read (#679)
     setNow(nowTs);
     // The roster carries this species' totals, first-heard, and today count
     // (the same grouped counts the grid shows -- one counting rule
-    // everywhere); the per-species recent cut becomes the visits list.
+    // everywhere).
     fetch(`/aviary/roster?today=${mid}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { species: [] }))
       .then((body: { species?: RosterEntry[] }) => {
@@ -3684,21 +3676,6 @@ export function SpeciesProfile({
       })
       .catch(() => {})
       .finally(() => setLoaded(true));
-    // Recent Visits is the last 24 hours only (#276) -- the at-a-glance
-    // "who's been by lately", not the archive; the full per-species history
-    // is one click away via the panel's "browse the full record" link.
-    fetch(
-      `/aviary/recent?species=${encodeURIComponent(sci)}&since=${nowTs - 86400}&limit=${PROFILE_ROWS}`,
-      { cache: "no-store" },
-    )
-      .then((r) => (r.ok ? r.json() : { events: [] }))
-      .then((body: { events?: unknown[] }) => {
-        const rows = (Array.isArray(body.events) ? body.events : [])
-          .map(audioEventFrom)
-          .filter((e): e is BirdEvent => e?.kind === "detection");
-        setVisits(collapseVisits(rows));
-      })
-      .catch(() => setVisits([]));
     // The field notes (#186): read-only, already written by the pass.
     fetch(`/aviary/analysis/${encodeURIComponent(sci)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -3787,7 +3764,7 @@ export function SpeciesProfile({
           </span>
         </section>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_400px]">
           {/* Stretch, not items-start: the hero and the rail must share a
               bottom edge. The hero sets the row's height (see the rail's
               wrapper below) and the rail then matches it exactly. */}
@@ -4162,28 +4139,28 @@ export function SpeciesProfile({
             </div>
           </section>
 
-          {/* The right rail (#192): visits don't need the page's width, and
-              moving them clears the full-width floor below this grid for
-              Phase 3's visits-over-time chart.
+          {/* The right rail (#192) is the feeder's bird (#812), beside the
+              photo, so a look can be checked against the real thing. It
+              took the place of Recent Visits, which the species-filtered
+              All detections page now does better (#792): the link to it
+              stays, at the panel's foot.
               The wrapper contributes NO height of its own on lg -- its only
               child is absolutely positioned -- so the grid row is sized by
-              the hero alone and the rail then fills it exactly, bottom edges
-              flush. Letting the rail size itself instead would misalign it
-              in both directions: a bird with two visits ends short, and one
-              with forty runs past. Below lg the panels stack, so the
-              absolute positioning drops away and the rail flows normally. */}
-          {/* #812: the feeder's bird takes the top of the rail, beside
-              the photo, and Recent Visits moves down under it. The rail
-              still sizes to the hero on lg (the absolute column below);
-              the minimum keeps a short hero from crushing the visits. */}
-          <div className="relative lg:min-h-[600px]">
-          <div className="flex flex-col gap-4 lg:absolute lg:inset-0">
-          <section className="panel flex shrink-0 flex-col rounded-sm border border-line bg-panel">
+              the hero alone and the bird then fills it exactly, bottom
+              edges flush. The minimum keeps a short hero from squashing
+              the bird. Below lg the panels stack and the stage has a fixed
+              height of its own. */}
+          <div className="relative lg:min-h-[480px]">
+          <section className="panel flex flex-col rounded-sm border border-line bg-panel lg:absolute lg:inset-0">
             <PanelLabel
               title="At the Feeder"
-              right={<span className="stamp text-[9px] text-inkfaint">drag to turn</span>}
+              right={
+                <span className="stamp text-right text-[9px] text-inkfaint">
+                  drag to turn<span className="hidden lg:inline"> · scroll to zoom</span>
+                </span>
+              }
             />
-            <div className="h-[260px] px-2 pb-2 sm:h-[280px]">
+            <div className="h-[340px] min-h-0 px-2 sm:h-[400px] lg:h-auto lg:flex-1">
               <SpeciesBird
                 sci={sci}
                 common={entry?.species_common ?? sci}
@@ -4191,86 +4168,20 @@ export function SpeciesProfile({
                 audio={player.element}
               />
             </div>
-          </section>
-          <section className="panel flex min-h-0 flex-1 flex-col rounded-sm border border-line bg-panel">
-            <PanelLabel
-              title="Recent Visits"
-              right={<AudioControls player={player} />}
-            />
-            <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-              {/* The list region flexes to fill the rail; the archive link
-                  below always renders after it, so it pins to the panel's
-                  bottom in every state (loading / empty / full) and can never
-                  pop in and shift the panel (house rule #1). */}
-              <div className="flex min-h-0 flex-1 flex-col">
-                {visits === null ? (
-                  <div className="flex min-h-[120px] flex-1 items-center justify-center rounded-sm border border-line bg-panel2">
-                    <span className="stamp text-xs text-inkfaint">
-                      opening the record …
-                    </span>
-                  </div>
-                ) : visits.length === 0 ? (
-                  <div className="flex min-h-[120px] flex-1 items-center justify-center rounded-sm border border-line bg-panel2">
-                    <span className="stamp px-4 text-center text-xs text-inkfaint">
-                      no visits in the last 24 hours
-                    </span>
-                  </div>
-                ) : (
-                  // On lg this fills whatever height the hero set, scrolling
-                  // inside it -- a max-height there would fight the stretch
-                  // and reopen the very gap this closes. Below lg the panels
-                  // stack and there is no hero to match, so the cap stays:
-                  // without it a busy day's rows bury the chart under a mile
-                  // of scrolling.
-                  <ul className="scrollpane flex max-h-[560px] min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1 lg:max-h-none">
-                    {visits.map((v) => (
-                      <li
-                        key={v.ts}
-                        className="flex items-center gap-2.5 rounded-sm border border-line bg-panel2 px-2.5 py-2"
-                      >
-                        <PlaySlot clip={v.clip} player={player} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="text-xs text-ink">
-                              {stampOf(v.ts, midnight)}
-                            </span>
-                            <span className="stamp shrink-0 text-[9px] text-inkfaint">
-                              {v.source}
-                            </span>
-                          </div>
-                          <div className="stamp flex gap-2 text-[9px] text-inkfaint">
-                            {/* "conf", not "best" (#189): "best 0.85" read
-                                as a ranking, and the one nuance it carried
-                                -- best window of the visit -- lives in the
-                                tooltip where it can use whole words. */}
-                            <span title="BirdNET's confidence in this identification (0–1) — the visit's best window">
-                              conf {v.best.toFixed(2)}
-                            </span>
-                            {v.windows > 1 && <span>{v.windows} windows</span>}
-                            {v.wind_suspect && <span>wind?</span>}
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              {/* The full record, this species pre-filtered (#276): the
-                  ticker's "browse the full record" idiom, but the link
-                  carries ?species=<sci> so the archive opens with this bird's
-                  filter pill already lit. Always rendered so it can't shift
-                  the panel. */}
-              <div className="pt-2.5 text-right">
-                <Link
-                  href={`/aviary/events?species=${encodeURIComponent(sci)}`}
-                  className="stamp text-[10px] text-inkdim transition-colors hover:text-squirrel"
-                >
-                  browse the full record →
-                </Link>
-              </div>
+            {/* The player's raw/enhanced and gain controls, for the
+                recordings in the hero; and the full record, this species
+                pre-filtered (#276): the archive opens with this bird's
+                filter pill already lit. */}
+            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-2">
+              <AudioControls player={player} />
+              <Link
+                href={`/aviary/events?species=${encodeURIComponent(sci)}`}
+                className="stamp text-[10px] text-inkdim transition-colors hover:text-squirrel"
+              >
+                browse the full record →
+              </Link>
             </div>
           </section>
-          </div>
           </div>
         </div>
       )}

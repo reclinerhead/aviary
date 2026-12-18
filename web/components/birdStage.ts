@@ -17,7 +17,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
 import { birdShow, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
-import { fitDistance, preenPose, settleTurn } from "@/lib/speciesBird";
+import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
   FOLD_CHORD,
@@ -40,6 +40,10 @@ import {
 } from "@/components/feederStage";
 
 const FOV = 24;
+/** How far back the camera stands, as a share of the distance that just
+ * holds the bird at rest: room round a songbird for its hop, more round a
+ * ground bird for its peck and strut, and round a flier for its banking. */
+const FRAME = { perch: 0.95, ground: 1.1, flier: 1.0 } as const;
 /** Seen three-quarters on, as on the looks sheet; it hops round to face
  * the other way now and then. */
 const PERCH_YAW = 0.95;
@@ -96,6 +100,8 @@ export class BirdStage {
   private target = new THREE.Vector3();
   private distance = 4;
   private radius = 1;
+  /** The bird's box at rest, half-sizes. */
+  private half = { w: 0.5, h: 0.5, d: 0.5 };
   private aspect = 1;
   private raf = 0;
   private last = 0;
@@ -107,6 +113,8 @@ export class BirdStage {
   /** The hand's turn (radians about the upright, and the view's tilt), and
    * seconds since it last moved. */
   turn = { yaw: 0, tilt: 0 };
+  /** The wheel's zoom: a share of the distance that frames the bird. */
+  zoom = 1;
   private idle = 99;
   private held = false;
 
@@ -227,17 +235,20 @@ export class BirdStage {
     return this.parts !== null;
   }
 
-  /** Hold the bird whole in the picture, whichever way it is turned. */
+  /** Frame the bird close, as it stands: its box at rest fills the
+   * picture's width or height, with room for a peck or a strut. Turned by
+   * hand it may pass the edges; the wheel steps back. */
   private frameBird(): void {
     this.root.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(this.root);
     const size = box.getSize(new THREE.Vector3());
     box.getCenter(this.target);
-    // Turned by hand, its length and its width swap: a sphere round the
-    // larger of the two across, and its height.
-    const across = Math.max(size.x, size.z);
-    this.radius = Math.hypot(across, size.y) / 2;
-    if (this.show.kind === "perch") this.target.y -= this.radius * 0.08;
+    // It hops round to face the other way, which mirrors the box: hold
+    // both by centring it across.
+    this.target.x = 0;
+    const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
+    this.half = { w, h: size.y / 2, d: size.z / 2 };
+    this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
 
@@ -293,7 +304,7 @@ export class BirdStage {
 
   /** The camera, on its sphere round the bird: tipped by the hand's tilt. */
   private place(): void {
-    this.distance = fitDistance(this.radius, FOV, this.aspect) * 0.98;
+    this.distance = fitBox(this.half, FOV, this.aspect) * FRAME[this.show.kind] * this.zoom;
     // A bird in the air is seen from a little above, wings spread.
     const tilt = (this.show.kind === "flier" ? 0.45 : 0.12) + this.turn.tilt;
     this.camera.position.set(
@@ -326,6 +337,13 @@ export class BirdStage {
   turnTo(turn: { yaw: number; tilt: number }): void {
     this.turn = turn;
     this.idle = 0;
+    this.place();
+    this.draw();
+  }
+
+  /** The wheel has zoomed it to this (kept until the page is left). */
+  zoomTo(zoom: number): void {
+    this.zoom = zoom;
     this.place();
     this.draw();
   }
