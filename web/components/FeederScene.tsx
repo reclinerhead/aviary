@@ -527,6 +527,16 @@ export function FeederScene({
     const watcher = new ResizeObserver(fit);
     watcher.observe(canvas);
     fit();
+    // The wheel zooms the whole scene in and out (#831), as on the species
+    // page; the camera eases back to its own frame a few seconds later.
+    // Not passive, so the browser does not zoom or scroll the page as well.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      // A trackpad pinch arrives as a wheel with ctrl held: larger steps.
+      stage.wheel(e.ctrlKey ? dy * 4 : dy);
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
 
     /** Put a step's changes on screen. */
     function show(step: FeederStep, stagger = 0) {
@@ -1603,6 +1613,7 @@ export function FeederScene({
       replayTimers.forEach(clearTimeout);
       demoTimers.forEach(clearTimeout);
       watcher.disconnect();
+      canvas.removeEventListener("wheel", onWheel);
       client?.end(true);
       for (const source of playing) source.stop();
       stage.dispose();
