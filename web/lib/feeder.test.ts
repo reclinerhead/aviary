@@ -78,6 +78,7 @@ import type { RosterEntry } from "./aviary";
 import {
   cardColors,
   REGIONS,
+  MARKS,
   speciesLook,
   lookFrom,
   PLAIN_LOOK,
@@ -525,8 +526,25 @@ describe("speciesLook", () => {
       crest: false,
       size: Number.NaN,
       colors: { back: "#112233", wingbar: "#ffffff", breast: "blue" },
+      marks: { nape: "#c8202a", monocle: "#ffffff", eyering: "white" },
     });
-    expect(look).toEqual({ colors: { back: "#112233" }, crest: false, size: 1 });
+    expect(look).toEqual({ colors: { back: "#112233" }, marks: { nape: "#c8202a" }, crest: false, size: 1 });
+  });
+
+  it("gives a look written before the marks none of them", () => {
+    const look = lookFrom({
+      species_sci: "A a",
+      species_common: "Aa",
+      source: "generated",
+      model: null,
+      generated: null,
+      basis: null,
+      plumage: null,
+      crest: false,
+      size: 1,
+      colors: {},
+    });
+    expect(look.marks).toEqual({});
   });
 });
 
@@ -539,6 +557,15 @@ describe("the looks table", () => {
     for (const entry of LOOK_ENTRIES) {
       expect(Object.keys(entry.colors).sort(), entry.species_sci).toEqual([...REGIONS].sort());
       for (const color of Object.values(entry.colors)) expect(color, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it("names only marks the model has, in colours three.js can read", () => {
+    for (const entry of LOOK_ENTRIES) {
+      for (const [mark, color] of Object.entries(entry.marks ?? {})) {
+        expect(MARKS as readonly string[], entry.species_sci).toContain(mark);
+        expect(color, entry.species_sci).toMatch(/^#[0-9a-f]{6}$/);
+      }
     }
   });
 

@@ -95,7 +95,7 @@ export type LookEntry = {
   colors: Record<string, string>;
   /** The marks it shows and their colours; absent on an entry written
    * before the model had marks. */
-  marks?: Record<string, string>;
+  marks?: Record<string, string | undefined>;
 };
 
 /** Every entry in the table, in the file's order (by scientific name). */

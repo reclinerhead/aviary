@@ -519,7 +519,7 @@ def body_marks(m):
 
     def bib(x, y, z):
         # A crescent on the chest, under the throat.
-        return min(1 - (x / 0.15) ** 2 - ((z + 0.035) / 0.10) ** 2, -0.21 - y)
+        return min(1 - (x / 0.105) ** 2 - ((z - 0.03) / 0.07) ** 2, -0.21 - y)
 
     def backstripe(x, y, z):
         return min(0.06 - abs(x), z - 0.03, y + 0.17, 0.27 - y)
@@ -621,7 +621,7 @@ def head_marks(m):
     def eyering(x, y, z):
         u, v = y - HEAD_Y, z - HEAD_Z
         d = math.hypot(u - eu, v - ev)
-        return min(d - 0.028, 0.048 - d, abs(x) - 0.05)
+        return min(d - 0.028, 0.044 - d, abs(x) - 0.05)
 
     def crownstripe(x, y, z):
         u, v = y - HEAD_Y, z - HEAD_Z
@@ -792,9 +792,9 @@ def wing_marks(inner, outer):
     )
     # Two bars across the wing, each leaning back toward its trailing edge:
     # the tips of two rows of coverts, as they show on a folded wing.
-    for x in (0.15, 0.27):
+    for x in (0.12, 0.26):
         inner.plate(
-            [(x - 0.03, -0.092), (x + 0.03, -0.092), (x + 0.085, 0.12), (x + 0.025, 0.12)],
+            [(x - 0.04, -0.092), (x + 0.04, -0.092), (x + 0.12, 0.15), (x + 0.04, 0.15)],
             0.044,
             MARK_PREFIX + "wingbars",
         )
