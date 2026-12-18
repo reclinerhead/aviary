@@ -460,6 +460,15 @@ export class FeederStage {
   private disposed = false;
   private sun = new THREE.DirectionalLight("#fff0d8", 1.9);
   private fill = new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.5);
+  /** The light on a bird the visitor tapped (#820): always in the scene,
+   * dark until wanted, so turning it on never recompiles a shader. */
+  private spot = new THREE.SpotLight("#fff4e2", 0, 0, 0.3, 0.75, 0);
+  /** How far the spotlight has come up, 0 to 1. */
+  private spotUp = 0;
+  /** The sun and sky light for the hour and weather, before the spotlight
+   * dims them around a tapped bird. */
+  private sunBase = 1.9;
+  private fillBase = 1.5;
   private skyDome: THREE.Mesh;
   private disc: THREE.Mesh;
   /** Shared by every bird's materials: the glow on their edges. */
@@ -517,6 +526,7 @@ export class FeederStage {
     this.sun.target.position.set(0, 3.2, 0);
     this.sun.position.set(4, 10, 6);
     this.scene.add(this.sun, this.sun.target);
+    this.scene.add(this.spot, this.spot.target);
 
     // The sky is a sheet behind everything, shaded top to horizon, with
     // the sun's (or moon's) disc on it. Neither takes fog or light.
@@ -573,9 +583,11 @@ export class FeederStage {
     const [x, y, z] = sky.light;
     this.sun.position.set(x * 40, 3.2 + y * 40, z * 40);
     this.sun.color.set(sky.sunColor);
+    this.sunBase = sky.sunStrength;
     this.sun.intensity = sky.sunStrength;
     this.fill.color.set(sky.fillSky);
     this.fill.groundColor.set(sky.fillGround);
+    this.fillBase = sky.fillStrength;
     this.fill.intensity = sky.fillStrength;
     this.rim.color.value.set(sky.rimColor);
     this.rim.strength.value = sky.rimStrength;
@@ -1255,6 +1267,7 @@ export class FeederStage {
     this.driftSnow(dt);
     this.settleThermometer(dt);
     this.aim(dt);
+    this.spotlight(dt);
     this.fallAndBlow(dt);
     this.placeThermometer(dt);
     this.renderer.render(this.scene, this.camera);
@@ -1920,6 +1933,42 @@ export class FeederStage {
     const want = columnHeight(tempF, t.scale);
     t.shown = Number.isNaN(t.shown) ? want : approach(t.shown, want, 1.2, dt);
     t.column.scale.y = t.shown;
+  }
+
+  // --- The spotlight on a tapped bird (#820) ---------------------------------
+
+  /** While a bird's card is open, a soft warm light from above and in front
+   * picks it out, and the rest of the scene dims a little round it. It is
+   * strongest at night and dusk, and only a lift at midday. */
+  private spotlight(dt: number): void {
+    const held = this.focus ? this.actors.get(this.focus) : undefined;
+    const on = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
+    this.spotUp = approach(this.spotUp, on ? 1 : 0, 2.4, dt);
+    if (this.spotUp < 0.002) {
+      this.spotUp = 0;
+      this.spot.intensity = 0;
+      this.sun.intensity = this.sunBase;
+      this.fill.intensity = this.fillBase;
+      return;
+    }
+    const s = spotFor(this.sunBase, this.fillBase);
+    this.spot.intensity = s.strength * this.spotUp;
+    this.sun.intensity = this.sunBase * (1 - s.dim * this.spotUp);
+    this.fill.intensity = this.fillBase * (1 - s.dim * this.spotUp);
+    // While it fades out after the bird has gone, the light stays where
+    // it was rather than following the bird away.
+    if (!on || !held) return;
+    const p = held.root.position;
+    const tall = held.walker ? GROUND_BIRDS[held.walker.kind].tall * 0.5 : 0.42 * held.size * (1 - 0.5 * held.cling);
+    const reach = held.walker ? GROUND_BIRDS[held.walker.kind].tall * 0.75 : 0.55 * held.size;
+    const mx = p.x - Math.sin(held.roll) * tall;
+    const my = p.y + Math.cos(held.roll) * tall;
+    this.spot.target.position.set(mx, my, p.z);
+    // Above and toward the camera, a little to the left, like a lamp held
+    // over the visitor's shoulder.
+    const away = 6;
+    this.spot.position.set(mx - 0.25 * away, my + 0.75 * away, p.z + 0.6 * away);
+    this.spot.angle = Math.atan((reach * 1.25) / (away * Math.hypot(0.25, 0.75, 0.6)));
   }
 
   // --- The camera -----------------------------------------------------------
@@ -2853,4 +2902,12 @@ function lerpAngle(a: number, b: number, t: number): number {
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
+}
+
+/** The spotlight on a tapped bird for the hour's light (#820): how strong,
+ * and how much the rest of the scene dims round it. Midday's sun and sky
+ * together are about 3.4; night's are about 1.7. */
+export function spotFor(sun: number, fill: number): { strength: number; dim: number } {
+  const dark = Math.min(1, Math.max(0, (3.4 - (sun + fill)) / 1.7));
+  return { strength: 0.8 + 2.0 * dark, dim: 0.08 + 0.3 * dark };
 }
