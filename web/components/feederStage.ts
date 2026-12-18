@@ -47,6 +47,8 @@ import {
   isGround,
   nextPhase,
   nextSuetHold,
+  OVERHEAD_EXIT_SHARE,
+  overheadExit,
   peckPose,
   songMayStart,
   AFTER_SONG_PECK_S,
@@ -165,6 +167,9 @@ const CRITTER_FRAME_HALF_W = 2.0;
 const CRITTER_LEAD_S = 1.4;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
+/** A bird leaving over the viewer's head (#848) has further to come, and
+ * the close pass is the part worth seeing, so it takes a little longer. */
+const OVERHEAD_OUT_S = 2.6;
 /** A special visitor's entrance (#759): longer, so it can be watched. */
 const SWOOP_IN_S = 5.2;
 const FOLD_S = 0.4;
@@ -380,6 +385,9 @@ type Flight = {
   ctrl: THREE.Vector3;
   to: THREE.Vector3;
   durationS: number;
+  /** A departure over the viewer's head (#848): where `to` is from the
+   * camera, kept there each frame, since the camera moves as it leaves. */
+  toFromEye?: THREE.Vector3;
 };
 
 type Actor = {
@@ -1045,8 +1053,21 @@ export class FeederStage {
       this.pushCage(PUSH_LEAVE * a.size);
       a.grip = null;
     }
-    const { away, near } = this.flightEnds(from, rnd);
-    a.flight = { from, ctrl: near, to: away, durationS: FLY_OUT_S + rnd() * 0.5 };
+    if (rnd() < OVERHEAD_EXIT_SHARE) {
+      // Straight at the viewer and just over their head (#848).
+      const { ctrl, toFromEye } = overheadExit(from, this.camera.position, rnd);
+      const off = new THREE.Vector3(toFromEye.x, toFromEye.y, toFromEye.z);
+      a.flight = {
+        from,
+        ctrl: new THREE.Vector3(ctrl.x, ctrl.y, ctrl.z),
+        to: this.camera.position.clone().add(off),
+        durationS: OVERHEAD_OUT_S + rnd() * 0.4,
+        toFromEye: off,
+      };
+    } else {
+      const { away, near } = this.flightEnds(from, rnd);
+      a.flight = { from, ctrl: near, to: away, durationS: FLY_OUT_S + rnd() * 0.5 };
+    }
     a.phase = nextPhase(a.phase, "depart");
     a.t = 0;
     a.song = null;
@@ -1732,8 +1753,11 @@ export class FeederStage {
         a.sway = approach(a.sway, 0, RIGHTING_RATE, dt);
         a.cling = approach(a.cling, 0, RIGHTING_RATE, dt);
       }
+      if (f.toFromEye) f.to.copy(this.camera.position).add(f.toFromEye);
       // Arrivals brake into the perch; departures gather speed.
-      const u = arriving ? 1 - Math.pow(1 - raw, 2.4) : Math.pow(raw, 2.2);
+      // One leaving over the viewer's head speeds up less, so the close
+      // pass lasts long enough to see (#848).
+      const u = arriving ? 1 - Math.pow(1 - raw, 2.4) : Math.pow(raw, f.toFromEye ? 1.7 : 2.2);
       bezier(f, u, a.root.position);
       const ahead = bezier(f, Math.min(1, u + 0.02), this.tmp);
       const behind = bezier(f, Math.max(0, u - 0.02), this.tmp2);
@@ -2360,7 +2384,9 @@ export class FeederStage {
 
   private aim(dt: number): void {
     const occupied = [...this.actors.values()]
-      .filter((a) => a.phase !== "leaving" && a.t >= -0.8)
+      // One leaving over the viewer's head keeps its place in the frame
+      // until it is gone, so the camera holds still for it to come (#848).
+      .filter((a) => (a.phase !== "leaving" || a.flight?.toFromEye) && a.t >= -0.8)
       .map((a) => a.bird.perch);
     const held = this.focus ? this.actors.get(this.focus) : undefined;
     const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
@@ -2409,6 +2435,9 @@ export class FeederStage {
       // A bird being looked at closely is not left for one flying past.
       const afoot = a.walker !== null && (a.phase === "arriving" || a.phase === "leaving");
       if (close || !(a.flight || afoot) || a.t < 0) continue;
+      // One leaving over the viewer's head is coming to the camera: the
+      // camera backing off would only have it chase the camera (#848).
+      if (a.flight?.toFromEye) continue;
       const p = a.root.position;
       if (p.z > 3 || p.z < -12) continue;
       const x = Math.min(whole.cx + reach * this.aspect, Math.max(whole.cx - reach * this.aspect, p.x));

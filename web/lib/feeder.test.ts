@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BirdEvent } from "./bus";
 import {
+  OVERHEAD_EXIT_SHARE,
+  overheadExit,
   CHAT_CHANCE,
   CHAT_DEMO_REST_MS,
   CHAT_REST_MS,
@@ -1330,5 +1332,55 @@ describe("a bird eats between two songs (#841)", () => {
     const longest = AFTER_SONG_PECK_S.min + AFTER_SONG_PECK_S.more + peckBoutS(4);
     expect(longest * 1000).toBeLessThan(REPLAY_DEFAULTS.minGapMs + FRESH_SONG_MS + 1500);
     expect(longest).toBeLessThan(UNFED_SONG_S);
+  });
+});
+
+describe("overheadExit (#848)", () => {
+  const rng = (seed: number) => () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const bez = (a: number, b: number, c: number, u: number) =>
+    (1 - u) * (1 - u) * a + 2 * (1 - u) * u * b + u * u * c;
+
+  it("is a real share of departures, not most of them", () => {
+    expect(OVERHEAD_EXIT_SHARE).toBeGreaterThan(0.15);
+    expect(OVERHEAD_EXIT_SHARE).toBeLessThan(0.5);
+  });
+
+  it("ends just above and behind the viewer, nearly in line", () => {
+    for (let i = 1; i < 200; i++) {
+      const { toFromEye } = overheadExit({ x: 0.8, y: 1.2, z: 0 }, { x: 0, y: 1, z: 8 }, rng(i));
+      expect(toFromEye.z).toBeGreaterThan(0);
+      expect(toFromEye.y).toBeGreaterThanOrEqual(0.3);
+      expect(toFromEye.y).toBeLessThanOrEqual(0.6);
+      expect(Math.abs(toFromEye.x)).toBeLessThanOrEqual(0.4);
+    }
+  });
+
+  it("comes on toward the viewer the whole way and leaves over the top edge", () => {
+    const tanHalf = Math.tan((13 * Math.PI) / 180);
+    for (const [perch, eye] of [
+      [{ x: -1.1, y: 0.6, z: 0 }, { x: 0, y: 1.2, z: 13 }],
+      [{ x: 0.6, y: 1.8, z: 0 }, { x: 0.6, y: 1.8, z: 3.5 }],
+    ]) {
+      for (let i = 1; i < 50; i++) {
+        const { ctrl, toFromEye } = overheadExit(perch, eye, rng(i));
+        const to = { x: eye.x + toFromEye.x, y: eye.y + toFromEye.y, z: eye.z + toFromEye.z };
+        let lastZ = -Infinity;
+        let exitedTop = false;
+        for (let u = 0; u <= 1; u += 0.01) {
+          const z = bez(perch.z, ctrl.z, to.z, u);
+          const y = bez(perch.y, ctrl.y, to.y, u);
+          expect(z).toBeGreaterThan(lastZ);
+          lastZ = z;
+          const ahead = eye.z - z;
+          // Never through the camera: above the eye line by the time it is close.
+          if (ahead < 0.5 && ahead > -0.5) expect(y - eye.y).toBeGreaterThan(0.15);
+          if (ahead > 0.2 && (y - eye.y) / ahead > tanHalf) exitedTop = true;
+        }
+        expect(exitedTop).toBe(true);
+      }
+    }
   });
 });
