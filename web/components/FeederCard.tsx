@@ -8,13 +8,15 @@
 // Everything on it is what the Aviary already serves: the roster entry and
 // the portrait route. The portrait's credit stays under the portrait. The
 // audience includes older visitors, so the type is large and everything a
-// hand touches is at least 48 px tall.
+// hand touches is at least 48 px tall. At the bottom, a note box for what
+// is not quite right about the bird (#810).
 
 import Link from "next/link";
 import { useEffect } from "react";
 import { portraitUrl, type RosterEntry } from "@/lib/aviary";
 import { cardBlurb } from "@/lib/feeder";
 import { cardColors, speciesLook } from "@/lib/feederSpecies";
+import { FeederNoteBox } from "./FeederNoteBox";
 
 export type FeederCardProps = {
   species_sci: string;
@@ -49,7 +51,8 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
   // Escape closes it, as it would any dialog.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      // A note being written takes its own Escape (FeederNoteBox).
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -166,6 +169,15 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
         )}
 
         {blurb && <p className="text-lg leading-snug">{blurb}</p>}
+
+        {/* What's not quite right (#810): a note for the next touch-up. */}
+        <FeederNoteBox
+          key={species_sci}
+          species_sci={species_sci}
+          species_common={species_common}
+          band={colors.band}
+          ink={colors.ink}
+        />
 
       </div>
     </aside>
