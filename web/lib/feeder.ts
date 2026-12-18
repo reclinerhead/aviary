@@ -561,6 +561,36 @@ export function snowBack(sinceS: number, snowing: boolean): number {
 
 export type Vec3 = { x: number; y: number; z: number };
 
+/** How often a bird leaving the feeder heads straight for the viewer and
+ * passes just over their head, rather than off to a side or away (#848). */
+export const OVERHEAD_EXIT_SHARE = 0.3;
+
+/** A departure straight at the viewer (#848): from `perch` toward `eye`
+ * (the camera), climbing a little, to a point just above the eye and
+ * behind it, so the bird grows until it fills the screen and leaves over
+ * the top edge. `to` is given from the eye, so the stage can keep it there
+ * while the camera moves. `ctrl` bends the path: the bird gets clear of
+ * the shelf, then swings in toward the middle of the picture and comes
+ * on nearly in line with the eye, which is what makes it look like it is
+ * coming at you. The stage holds the camera still while it does. */
+export function overheadExit(
+  perch: Vec3,
+  eye: Vec3,
+  rnd: () => number,
+): { ctrl: Vec3; toFromEye: Vec3 } {
+  const toFromEye = {
+    x: (rnd() - 0.5) * 0.8,
+    y: 0.3 + rnd() * 0.3,
+    z: 1.5,
+  };
+  const ctrl = {
+    x: perch.x + (eye.x - perch.x) * 0.7,
+    y: perch.y + 0.25 + (eye.y - perch.y) * 0.6,
+    z: perch.z + (eye.z - perch.z) * 0.45,
+  };
+  return { ctrl, toFromEye };
+}
+
 /** Where a knocked seed is `t` seconds after it left `from` at `vel`. */
 export function seedFlight(from: Vec3, vel: Vec3, t: number): Vec3 {
   return {
