@@ -803,8 +803,15 @@ export function lookWheel(zoom: number, deltaY: number, max: number): number {
 /** The frame the camera holds with the visitor's zoom on top of the one it
  * chose (`want`). In, it closes on the same middle. Out, the middle slides
  * toward the whole feeder's as the frame grows to its size, so a close-up
- * of one bird pulls back to the feeder, not to the sky beside the bird. */
-export function lookFrame(want: Frame, whole: Frame, zoom: number, aspect: number): Frame {
+ * of one bird pulls back to the feeder, not to the sky beside the bird.
+ * `pan` then moves it, to keep the point under the cursor still (#837). */
+export function lookFrame(
+  want: Frame,
+  whole: Frame,
+  zoom: number,
+  aspect: number,
+  pan: { x: number; y: number } = { x: 0, y: 0 },
+): Frame {
   const halfH = want.halfH * zoom;
   let cx = want.cx;
   let cy = want.cy;
@@ -814,7 +821,34 @@ export function lookFrame(want: Frame, whole: Frame, zoom: number, aspect: numbe
     cx = want.cx + (whole.cx - want.cx) * s;
     cy = want.cy + (whole.cy - want.cy) * s;
   }
-  return { cx, cy, halfH, halfW: halfH * aspect };
+  const out = { cx: cx + pan.x, cy: cy + pan.y, halfH, halfW: halfH * aspect };
+  if (pan.x === 0 && pan.y === 0) return out;
+  // A pan never takes the view off the scene: the frame stays inside the
+  // furthest the wheel can see, where it fits.
+  const boxH = whole.halfH * LOOK_ZOOM_REACH;
+  const boxW = boxH * aspect;
+  const limX = boxW - out.halfW;
+  const limY = boxH - out.halfH;
+  if (limX >= 0) out.cx = Math.min(whole.cx + limX, Math.max(whole.cx - limX, out.cx));
+  if (limY >= 0) out.cy = Math.min(whole.cy + limY, Math.max(whole.cy - limY, out.cy));
+  return out;
+}
+
+/** Zooming at the cursor (#837): the pan that keeps the point under it
+ * where it is. `shown` is the frame on screen now, `ux` and `uy` the
+ * cursor from -1 to 1 across it (up is +1), and `next` the frame the new
+ * zoom would hold with no pan. */
+export function lookPan(
+  shown: { cx: number; cy: number; halfH: number },
+  aspect: number,
+  ux: number,
+  uy: number,
+  next: Frame,
+): { x: number; y: number } {
+  const px = shown.cx + ux * shown.halfH * aspect;
+  const py = shown.cy + uy * shown.halfH;
+  const k = next.halfH / shown.halfH;
+  return { x: px - (px - shown.cx) * k - next.cx, y: py - (py - shown.cy) * k - next.cy };
 }
 
 /** A perched bird of size 1 from its feet to the top of its head with room

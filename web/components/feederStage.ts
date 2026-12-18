@@ -35,6 +35,8 @@ import {
   beakAt,
   focusFrame,
   lookFrame,
+  type Frame,
+  lookPan,
   stackLabels,
   type LabelBox,
   lookWheel,
@@ -65,6 +67,7 @@ import { flyoverPose, planFlyover, type FlyPlan } from "@/lib/feederFlyover";
 import {
   CRITTER_MODEL_URLS,
   critterPose,
+  planFlee,
   planVisit,
   type CritterKind,
   type CritterPlan,
@@ -341,6 +344,8 @@ type Critter = {
   /** The seed in its teeth (#835), and whether it was taking one last frame. */
   mouthful: THREE.Object3D;
   ate: boolean;
+  /** It has been startled and is bolting (#838, #839): once is enough. */
+  fled: boolean;
 };
 
 type Pass = {
@@ -1233,6 +1238,7 @@ export class FeederStage {
       materials,
       mouthful: this.mouthful(part("head"), materials),
       ate: false,
+      fled: false,
     };
     return true;
   }
@@ -1258,6 +1264,7 @@ export class FeederStage {
 
   /** Take the squirrel away at once: for a switch to a replay. */
   clearCritter(): void {
+    this.shooed = null;
     const c = this.critter;
     if (!c) return;
     this.scene.remove(c.root);
@@ -1266,11 +1273,71 @@ export class FeederStage {
     this.critter = null;
   }
 
+  /** Birds on the ground here now (#838): the squirrel keeps clear of them. */
+  get groundBirds(): number {
+    let n = 0;
+    for (const a of this.actors.values()) if (a.walker && a.phase !== "leaving") n++;
+    return n;
+  }
+
+  /** Startle the squirrel (#838, #839): it drops what it was doing and
+   * bolts, away from `from` on x if given. False if it can't yet (it is in
+   * mid air) or has already gone. */
+  private startle(from: number | null): boolean {
+    const c = this.critter;
+    if (!c || c.fled || c.t < 0) return false;
+    const plan = planFlee(c.plan, c.post, c.t, from);
+    if (!plan) return false;
+    c.plan = plan;
+    c.t = 0;
+    c.fled = true;
+    return true;
+  }
+
+  /** Is the squirrel at this point of the canvas? Its own outline, or a
+   * finger's width round its middle, whichever is bigger. */
+  private onCritter(x: number, y: number): boolean {
+    const c = this.critter;
+    if (!c || !c.root.visible) return false;
+    const box = this.tmpBox.setFromObject(c.root);
+    const p = this.sightAt(x, y, (box.min.z + box.max.z) / 2);
+    if (p && p.x >= box.min.x - 0.05 && p.x <= box.max.x + 0.05 && p.y >= box.min.y - 0.05 && p.y <= box.max.y + 0.05) {
+      return true;
+    }
+    box.getCenter(this.tmp).project(this.camera);
+    const sx = (this.tmp.x * 0.5 + 0.5) * this.width;
+    const sy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+    return Math.hypot(sx - x, sy - y) <= TAP_MIN_RADIUS;
+  }
+
+  /** A tap on the squirrel (#839) sends it skittering off, away from the
+   * finger. True if the tap was on it. */
+  shoo(x: number, y: number): boolean {
+    if (!this.onCritter(x, y)) return false;
+    const c = this.critter!;
+    const p = this.sightAt(x, y, c.root.position.z);
+    // Mid air it can't change course: the tap is still its, and it is
+    // asked again next frame through `shooed`.
+    if (!this.startle(p ? p.x : null)) this.shooed = p ? p.x : c.root.position.x + 0.01;
+    return true;
+  }
+  /** A tap that came while it was in mid air: where the finger was. */
+  private shooed: number | null = null;
+
   private moveCritter(dt: number): void {
     const c = this.critter;
     if (!c) return;
     c.t += dt;
     if (c.t < 0) return;
+    // A tap it could not answer in mid air, or a turkey, pheasant or duck
+    // walking in (#838): squirrels keep well clear of them.
+    if (!c.fled && this.shooed !== null && this.startle(this.shooed)) this.shooed = null;
+    if (!c.fled) {
+      for (const a of this.actors.values()) {
+        if (!a.walker || a.phase === "leaving") continue;
+        if (this.startle(a.root.position.x)) break;
+      }
+    }
     const pose = critterPose(c.plan, c.post, c.t);
     if (!pose) {
       this.clearCritter();
@@ -1400,6 +1467,7 @@ export class FeederStage {
     if (species_sci !== null && species_sci !== this.focus) {
       this.zoom = 1;
       this.zoomMax = 1;
+      this.pan = { x: 0, y: 0 };
     }
     this.focus = species_sci;
   }
@@ -1411,21 +1479,37 @@ export class FeederStage {
   private zoom = 1;
   /** How far out the wheel may go from the frame chosen last. */
   private zoomMax = 1;
+  /** Where the wheel has moved the view to keep the cursor's point still
+   * (#837), in scene units; eases home with the zoom. */
+  private pan = { x: 0, y: 0 };
+  /** The camera's own frame and the whole feeder's, as last aimed. */
+  private wanted: Frame | null = null;
+  private wholeFrame: Frame | null = null;
   /** Seconds since the wheel last turned. */
   private zoomIdle = Infinity;
 
-  /** Turn the wheel by `deltaY` pixels: positive pulls back. */
-  wheel(deltaY: number): void {
+  /** Turn the wheel by `deltaY` pixels (positive pulls back) with the
+   * cursor at `ux`, `uy`, -1 to 1 across the screen (up is +1): the point
+   * under the cursor stays under it, so the visitor zooms where they point. */
+  wheel(deltaY: number, ux = 0, uy = 0): void {
     this.zoom = lookWheel(this.zoom, deltaY, Math.max(this.zoomMax, this.zoom));
     this.zoomIdle = 0;
+    if (!this.wanted || !this.wholeFrame) return;
+    const next = lookFrame(this.wanted, this.wholeFrame, this.zoom, this.aspect);
+    this.pan = lookPan(this.frame, this.aspect, ux, uy, next);
   }
 
   /** Hold the zoom, then ease it back home. */
   private easeZoom(dt: number): void {
     this.zoomIdle += dt;
-    if (this.zoomIdle < LOOK_ZOOM_HOLD_S || this.zoom === 1) return;
-    const log = approach(Math.log(this.zoom), 0, LOOK_ZOOM_BACK_RATE, dt);
-    this.zoom = Math.abs(log) < 0.002 ? 1 : Math.exp(log);
+    if (this.zoomIdle < LOOK_ZOOM_HOLD_S) return;
+    if (this.zoom !== 1) {
+      const log = approach(Math.log(this.zoom), 0, LOOK_ZOOM_BACK_RATE, dt);
+      this.zoom = Math.abs(log) < 0.002 ? 1 : Math.exp(log);
+    }
+    this.pan.x = approach(this.pan.x, 0, LOOK_ZOOM_BACK_RATE, dt);
+    this.pan.y = approach(this.pan.y, 0, LOOK_ZOOM_BACK_RATE, dt);
+    if (this.zoom === 1 && Math.hypot(this.pan.x, this.pan.y) < 0.002) this.pan = { x: 0, y: 0 };
   }
 
   /** Which bird is at this point of the canvas, in CSS pixels from its top
@@ -2306,7 +2390,10 @@ export class FeederStage {
     this.easeZoom(dt);
     this.zoomMax = lookZoomMax(want, whole);
     this.zoom = Math.min(this.zoom, Math.max(1, this.zoomMax));
-    const look = this.zoom === 1 ? want : lookFrame(want, whole, this.zoom, this.aspect);
+    this.wanted = { ...want };
+    this.wholeFrame = whole;
+    const still = this.zoom === 1 && this.pan.x === 0 && this.pan.y === 0;
+    const look = still ? want : lookFrame(want, whole, this.zoom, this.aspect, this.pan);
     const pace = this.zoomIdle < 0.6 ? 9 : 2.2;
     if (!this.framed) {
       this.frame = { cx: look.cx, cy: look.cy, halfH: look.halfH };
@@ -2514,7 +2601,8 @@ export class FeederStage {
 
   /** What a tap at this point of the canvas would touch, other than a
    * bird: the suet cage, the thermometer, seed on a shelf, or nothing. */
-  touching(x: number, y: number): "cage" | "thermometer" | "seeds" | null {
+  touching(x: number, y: number): "squirrel" | "cage" | "thermometer" | "seeds" | null {
+    if (this.onCritter(x, y)) return "squirrel";
     if (this.cagePivot) {
       const c = this.cageTurn(this.layout.cage.x, this.layout.cage.y, this.swing.angle);
       const p = this.sightAt(x, y, CAGE_Z);
@@ -2540,8 +2628,9 @@ export class FeederStage {
   /** A tap on the scenery: the cage is set swinging, the thermometer is
    * rapped and drops its snow, seed is knocked off a shelf. Returns what
    * was touched, as `touching` does. */
-  poke(x: number, y: number): "cage" | "thermometer" | "seeds" | null {
+  poke(x: number, y: number): "squirrel" | "cage" | "thermometer" | "seeds" | null {
     const what = this.touching(x, y);
+    if (what === "squirrel") this.shoo(x, y);
     // A visitor's tap is not part of the record: plain chance will do.
     const rnd = Math.random;
     if (what === "cage") {

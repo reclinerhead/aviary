@@ -36,7 +36,7 @@ export const CRITTER_MODEL_URLS: Record<CritterKind, string> = {
 /** How long the live feeder must have been empty before a squirrel comes,
  * and how long after one leaves before the next may. */
 export const CRITTER_IDLE_S = 120;
-export const CRITTER_GAP_S = 480;
+export const CRITTER_GAP_S = 300;
 
 /** How far the nose reaches above the hind feet with the squirrel stretched
  * up the post, and how far it stands off the post's face. At the model's
@@ -153,25 +153,105 @@ function rand01(seed: number): () => number {
   };
 }
 
-/** Should a squirrel come now? Only to the live feeder, by day, when no
- * bird is there and none has been for `idleS`, and not again within
- * `gapS` of the last one leaving. */
+/** With birds at the feeder (#838) it comes too, now and then: no sooner
+ * than this after the last one left, and then on average this long later,
+ * by chance, so it is never on a timetable. */
+export const CRITTER_BUSY_GAP_S = 600;
+export const CRITTER_BUSY_MEAN_S = 300;
+
+/** Should a squirrel come now? Only to the live feeder, by day, and never
+ * while a bird on the ground (a turkey, a pheasant, a duck) is there: it
+ * keeps clear of them (#838). With nobody at the feeder it comes once no
+ * bird has been for `idleS`, and not again within `gapS` of the last one
+ * leaving. With birds there it comes now and then: `busyGapS` after the
+ * last, then with a chance each tick (`roll`, 0 to 1, over `tickS`
+ * seconds) that makes the wait `CRITTER_BUSY_MEAN_S` on average. */
 export function critterDue(o: {
   nowMs: number;
   quietSinceMs: number;
   lastGoneMs: number;
   live: boolean;
   birds: number;
+  groundBirds?: number;
   dark: boolean;
   visiting: boolean;
   idleS?: number;
   gapS?: number;
+  busyGapS?: number;
+  roll?: number;
+  tickS?: number;
 }): boolean {
-  const idle = (o.idleS ?? CRITTER_IDLE_S) * 1000;
-  const gap = (o.gapS ?? CRITTER_GAP_S) * 1000;
-  if (!o.live || o.dark || o.visiting || o.birds > 0) return false;
-  if (o.nowMs - o.quietSinceMs < idle) return false;
-  return o.nowMs - o.lastGoneMs >= gap;
+  if (!o.live || o.dark || o.visiting || (o.groundBirds ?? 0) > 0) return false;
+  const since = o.nowMs - o.lastGoneMs;
+  if (o.birds > 0) {
+    if (since < (o.busyGapS ?? CRITTER_BUSY_GAP_S) * 1000) return false;
+    return (o.roll ?? 1) < (o.tickS ?? 1) / CRITTER_BUSY_MEAN_S;
+  }
+  if (o.nowMs - o.quietSinceMs < (o.idleS ?? CRITTER_IDLE_S) * 1000) return false;
+  return since >= (o.gapS ?? CRITTER_GAP_S) * 1000;
+}
+
+/** How much faster than its usual run it goes when it is startled. */
+const FLEE_SPEED = 1.8;
+
+/** Can it bolt from where it is at `t`? Not in mid air (a leap, a fall,
+ * a hop off the post): it lands first, and the stage asks again. */
+export function canFlee(plan: CritterPlan, t: number): boolean {
+  const b = beatAt(plan, t);
+  if (!b) return false;
+  return b.kind !== "leap" && b.kind !== "fall" && b.kind !== "hopoff";
+}
+
+/** Startled (#838, #839): a visit cut short from `t` of `plan`, as a new
+ * plan from 0. Off the post if it is on it, then away at a dash, away
+ * from `from` (a point on x it is fleeing, such as a turkey walking in or
+ * the visitor's finger) or, with none, the way it came. Null where it is
+ * in mid air (see `canFlee`) or the visit is over. */
+export function planFlee(
+  plan: CritterPlan,
+  post: PostGeometry,
+  t: number,
+  from: number | null = null,
+): CritterPlan | null {
+  if (!canFlee(plan, t)) return null;
+  const pose = critterPose(plan, post, t);
+  if (!pose) return null;
+  const side = plan.side;
+  const beats: Beat[] = [];
+  let at = 0;
+  const add = (b: Beat extends infer B ? (B extends Beat ? Omit<B, "t0"> : never) : never) => {
+    beats.push({ ...b, t0: at } as Beat);
+    at += b.dur;
+  };
+  let x = pose.x;
+  let z = pose.z;
+  // Which way it faces now: along its run, or in at the post.
+  const now = beatAt(plan, t);
+  let face: number = now?.kind === "run" ? Math.sign(now.x1 - now.x0) || -side : -side;
+  if (now && now.kind === "sniff") face = Math.sign(now.x1 - now.x0) || -side;
+  if (pose.y > 0.05 && now && now.kind !== "run" && now.kind !== "sit" && now.kind !== "shake") {
+    // On the post: a scramble down and a jump clear, on its side.
+    const off = Math.min(pose.y, 0.35);
+    if (pose.y > off) add({ kind: "down", dur: Math.max(0.25, (pose.y - off) / 2.4), y0: pose.y, y1: off });
+    x = side * SIT_OUT;
+    z = post.z;
+    add({ kind: "hopoff", dur: 0.4, y0: off, x1: x });
+    face = -side;
+  }
+  const dir = from === null ? side : x - from >= 0 ? 1 : -1;
+  const turn = dir !== face ? TURN_S * 0.6 : 0;
+  const x1 = dir * (post.edge + 1);
+  add({
+    kind: "run",
+    dur: Math.max(0.3, Math.abs(x1 - x) / (RUN_SPEED * FLEE_SPEED)) + turn,
+    x0: x,
+    x1,
+    z0: z,
+    z1: z,
+    turn,
+    carry: pose.carry,
+  });
+  return { kind: plan.kind, side, beats, total: at, trying: 0 };
 }
 
 /** The highest the hind feet get on the post: the nose just under the shelf. */

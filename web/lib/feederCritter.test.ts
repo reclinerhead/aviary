@@ -6,13 +6,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CRITTER_BUSY_GAP_S,
+  CRITTER_BUSY_MEAN_S,
   CRITTER_GAP_S,
   CRITTER_IDLE_S,
   CRITTER_MODEL_URLS,
   CRITTER_REACH,
   beatAt,
   critterDue,
+  canFlee,
   critterPose,
+  planFlee,
   planVisit,
   topOfClimb,
   type PostGeometry,
@@ -37,11 +41,25 @@ describe("critterDue", () => {
     expect(critterDue({ ...quiet, quietSinceMs: quiet.nowMs - (CRITTER_IDLE_S - 1) * 1000 })).toBe(false);
   });
 
-  it("never comes to a replay, at night, with a bird there, or twice at once", () => {
+  it("never comes to a replay, at night, with a ground bird there, or twice at once", () => {
     expect(critterDue({ ...quiet, live: false })).toBe(false);
     expect(critterDue({ ...quiet, dark: true })).toBe(false);
-    expect(critterDue({ ...quiet, birds: 1 })).toBe(false);
+    expect(critterDue({ ...quiet, groundBirds: 1 })).toBe(false);
+    expect(critterDue({ ...quiet, birds: 1, groundBirds: 1, roll: 0 })).toBe(false);
     expect(critterDue({ ...quiet, visiting: true })).toBe(false);
+  });
+
+  it("comes now and then with birds at the feeder too (#838)", () => {
+    const busy = { ...quiet, birds: 3, quietSinceMs: quiet.nowMs, tickS: 0.4 };
+    // Not on a timetable: only on a lucky roll, a tick's share of the mean.
+    expect(critterDue({ ...busy, roll: 0 })).toBe(true);
+    expect(critterDue({ ...busy, roll: 0.4 / CRITTER_BUSY_MEAN_S - 1e-9 })).toBe(true);
+    expect(critterDue({ ...busy, roll: 0.4 / CRITTER_BUSY_MEAN_S })).toBe(false);
+    expect(critterDue({ ...busy })).toBe(false);
+    // And not soon after the last one: a longer gap than an empty feeder's.
+    expect(CRITTER_BUSY_GAP_S).toBeGreaterThan(CRITTER_GAP_S);
+    expect(critterDue({ ...busy, roll: 0, lastGoneMs: busy.nowMs - (CRITTER_BUSY_GAP_S - 1) * 1000 })).toBe(false);
+    expect(critterDue({ ...busy, roll: 0, lastGoneMs: busy.nowMs - CRITTER_BUSY_GAP_S * 1000 })).toBe(true);
   });
 
   it("leaves a gap after the last one went", () => {
@@ -53,6 +71,50 @@ describe("critterDue", () => {
     const soon = { ...quiet, quietSinceMs: quiet.nowMs - 6000 };
     expect(critterDue(soon)).toBe(false);
     expect(critterDue({ ...soon, idleS: 5, gapS: 30 })).toBe(true);
+  });
+});
+
+describe("planFlee (#838, #839)", () => {
+  const where = (plan: ReturnType<typeof planVisit>, kind: string) => {
+    const b = plan.beats.find((x) => x.kind === kind)!;
+    return b.t0 + b.dur / 2;
+  };
+
+  it("bolts off the post and away, faster than it ever runs on a visit", () => {
+    for (const seed of SEEDS.slice(0, 40)) {
+      const plan = planVisit(seed, POST);
+      const t = where(plan, "reach");
+      const flee = planFlee(plan, POST, t)!;
+      expect(flee.beats.map((b) => b.kind)).toEqual(["down", "hopoff", "run"]);
+      // Off the post quickly, and out of view in a few seconds.
+      expect(flee.total).toBeLessThan(4);
+      // It starts where it was.
+      const from = critterPose(plan, POST, t)!;
+      const at0 = critterPose(flee, POST, 0)!;
+      expect(at0.y).toBeCloseTo(from.y, 1);
+      // And ends past the edge of the view.
+      const last = flee.beats[flee.beats.length - 1] as { x1: number };
+      expect(Math.abs(last.x1)).toBeGreaterThan(POST.edge);
+    }
+  });
+
+  it("runs away from what startled it", () => {
+    const plan = planVisit(7, POST);
+    const t = where(plan, "sit");
+    const x = critterPose(plan, POST, t)!.x;
+    const right = planFlee(plan, POST, t, x - 1)!;
+    const left = planFlee(plan, POST, t, x + 1)!;
+    expect(right.beats.map((b) => b.kind)).toEqual(["run"]);
+    expect((right.beats[0] as { x1: number }).x1).toBeGreaterThan(POST.edge);
+    expect((left.beats[0] as { x1: number }).x1).toBeLessThan(-POST.edge);
+  });
+
+  it("waits to land when it is in mid air", () => {
+    const plan = planVisit(3, POST);
+    const t = where(plan, "leap");
+    expect(canFlee(plan, t)).toBe(false);
+    expect(planFlee(plan, POST, t)).toBeNull();
+    expect(planFlee(plan, POST, plan.total + 1)).toBeNull();
   });
 });
 
