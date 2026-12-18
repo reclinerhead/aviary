@@ -23,7 +23,7 @@ export function FeederTour({
       type="button"
       onClick={() => onStep(step - 1)}
       disabled={step === 0}
-      className="min-h-14 flex-1 cursor-pointer rounded-lg border-2 border-[#17212c] px-4 font-mono text-xl tracking-wide disabled:cursor-default disabled:opacity-30"
+      className="min-h-14 flex-1 cursor-pointer rounded-lg border-2 whitespace-nowrap border-[#17212c] px-4 font-mono text-xl tracking-wide disabled:cursor-default disabled:opacity-30"
     >
       ← Back
     </button>
@@ -32,52 +32,43 @@ export function FeederTour({
     <button
       type="button"
       onClick={() => (last ? onClose() : onStep(step + 1))}
-      className="min-h-14 flex-[1.4] cursor-pointer rounded-lg bg-[#2f6b4f] px-4 font-mono text-xl tracking-wide text-white shadow hover:bg-[#245a41]"
+      className="min-h-14 flex-[1.4] cursor-pointer rounded-lg whitespace-nowrap bg-[#2f6b4f] px-4 font-mono text-xl tracking-wide text-white shadow hover:bg-[#245a41]"
     >
       {last ? "Start watching" : "Next →"}
     </button>
   );
   const frame = "absolute z-20 rounded-2xl border-4 border-[#2f6b4f] bg-[#f6f1e4] text-[#17212c] shadow-2xl";
-  const wide = "[@media(min-aspect-ratio:23/20)]";
+  // Media variants are written out in full below: Tailwind finds classes
+  // by reading the source, so a variant pieced together at run time is
+  // never generated.
 
   if (s.short) {
-    // The bird's step leaves room for the bird and its card: beside the
-    // card on a wide screen (the card's own split, FOCUS_WIDE_ASPECT); on a
-    // tall one, a strip over the top buttons, since the camera puts the
-    // bird just above the card.
+    // The bird's step leaves the bird and its card in view: a small panel
+    // in the bottom left corner on a wide screen, beside the card (the
+    // card's own split, FOCUS_WIDE_ASPECT) and clear of the two buttons in
+    // the middle; on a tall one, a strip over the top buttons, since the
+    // camera puts the bird just above the card. Media variants are written
+    // out in full: Tailwind finds classes by reading the source.
     return (
-      <>
-        <section
-          role="dialog"
-          aria-labelledby="feeder-tour-title-short"
-          className={`${frame} inset-x-2 top-2 p-3 ${wide}:hidden`}
-        >
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 id="feeder-tour-title-short" className="font-display text-2xl leading-tight">
-              {s.title}
-            </h2>
-            <p className="shrink-0 font-mono text-base text-[#2f6b4f]">
-              {step + 1} of {TOUR_STEPS.length}
-            </p>
-          </div>
-          <p className="mt-1 text-lg leading-snug">{s.short}</p>
-          <div className="mt-2 flex gap-3">
-            {back}
-            {next}
-          </div>
-        </section>
-        <section
-          role="dialog"
-          aria-labelledby="feeder-tour-title"
-          className={`${frame} hidden p-5 ${wide}:bottom-24 ${wide}:left-3 ${wide}:block ${wide}:w-[min(34rem,calc(100%-min(26rem,42vw)-2.5rem))]`}
-        >
-          <Body step={step} onClose={onClose} compact />
-          <div className="mt-3 flex gap-3">
-            {back}
-            {next}
-          </div>
-        </section>
-      </>
+      <section
+        role="dialog"
+        aria-labelledby="feeder-tour-title"
+        className={`${frame} inset-x-2 top-2 p-3 [@media(min-aspect-ratio:23/20)]:top-auto [@media(min-aspect-ratio:23/20)]:right-auto [@media(min-aspect-ratio:23/20)]:bottom-3 [@media(min-aspect-ratio:23/20)]:left-3 [@media(min-aspect-ratio:23/20)]:w-[min(27rem,calc(50%-13rem))] [@media(min-aspect-ratio:23/20)]:p-4`}
+      >
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="feeder-tour-title" className="font-display text-2xl leading-tight">
+            {s.title}
+          </h2>
+          <p className="shrink-0 font-mono text-base text-[#2f6b4f]">
+            {step + 1} of {TOUR_STEPS.length}
+          </p>
+        </div>
+        <p className="mt-1 text-lg leading-snug">{s.short}</p>
+        <div className="mt-2 flex gap-3">
+          {back}
+          {next}
+        </div>
+      </section>
     );
   }
 
@@ -98,7 +89,7 @@ export function FeederTour({
   );
 }
 
-function Body({ step, onClose, compact = false }: { step: number; onClose: () => void; compact?: boolean }) {
+function Body({ step, onClose }: { step: number; onClose: () => void }) {
   const s = TOUR_STEPS[step];
   const last = step === TOUR_STEPS.length - 1;
   return (
@@ -115,16 +106,16 @@ function Body({ step, onClose, compact = false }: { step: number; onClose: () =>
           {last ? "Close" : "Skip tour"}
         </button>
       </div>
-      <h2 id="feeder-tour-title" className={`font-display leading-tight ${compact ? "text-2xl sm:text-3xl" : "text-3xl sm:text-4xl"}`}>
+      <h2 id="feeder-tour-title" className={`font-display leading-tight text-3xl sm:text-4xl`}>
         {s.title}
       </h2>
-      <div className={`mt-3 flex flex-col gap-3 leading-snug ${compact ? "text-lg sm:text-xl" : "text-xl sm:text-2xl"}`}>
+      <div className={`mt-3 flex flex-col gap-3 leading-snug text-xl sm:text-2xl`}>
         {s.body.map((p) => (
           <p key={p}>{p}</p>
         ))}
       </div>
       {/* Where you are, as dots too: a glance says how much is left. */}
-      <div className={`flex justify-center gap-2 ${compact ? "mt-3" : "mt-5"}`} aria-hidden>
+      <div className={`flex justify-center gap-2 mt-5`} aria-hidden>
         {TOUR_STEPS.map((_, i) => (
           <span key={i} className={`h-3 w-3 rounded-full ${i === step ? "bg-[#2f6b4f]" : "bg-[#17212c]/20"}`} />
         ))}
