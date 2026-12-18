@@ -80,6 +80,7 @@ export const MODEL_URL = "/models/songbird.glb";
 export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
   turkey: "/models/turkey.glb",
   pheasant: "/models/pheasant.glb",
+  duck: "/models/duck.glb",
 };
 export const THERMOMETER_URL = "/models/thermometer.glb";
 
@@ -204,16 +205,18 @@ const THERMO_ROLL = -0.07;
 const THERMO_PARTS = ["board", "print", "tube", "bulb", "column", "glint", "snowcap"] as const;
 const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 
-// A bird on the ground (#794). What differs between the two shapes in how
-// they move: how fast each walks in, units a second, and how it carries
-// its body, neck and tail at rest, radians. Their sizes are the models'
+// A bird on the ground (#794). What differs between the shapes in how
+// they move: how fast each walks in, units a second; how it carries its
+// body, neck and tail at rest, radians; and how far it rolls from side to
+// side as it walks (a duck waddles, #799). Their sizes are the models'
 // own, in lib/feeder.ts (GROUND_SHAPES).
 const GROUND_BIRDS: Record<
   GroundKind,
-  GroundShape & { pace: number; body: number; neck: number; tail: number }
+  GroundShape & { pace: number; body: number; neck: number; tail: number; waddle: number }
 > = {
-  turkey: { ...GROUND_SHAPES.turkey, pace: 1.25, body: -0.05, neck: 0, tail: -0.5 },
-  pheasant: { ...GROUND_SHAPES.pheasant, pace: 1.45, body: -0.1, neck: 0.05, tail: 0.1 },
+  turkey: { ...GROUND_SHAPES.turkey, pace: 1.25, body: -0.05, neck: 0, tail: -0.5, waddle: 0 },
+  pheasant: { ...GROUND_SHAPES.pheasant, pace: 1.45, body: -0.1, neck: 0.05, tail: 0.1, waddle: 0 },
+  duck: { ...GROUND_SHAPES.duck, pace: 1.0, body: -0.08, neck: 0, tail: 0.4, waddle: 0.11 },
 };
 // Walking, a ground bird is nearly side on to the viewer; standing, it is
 // turned a little more toward them.
@@ -227,6 +230,7 @@ const LEAVE_PACE = 1.2;
 const GROUND_PECK = {
   turkey: { body: 0.82, neck: 1.5, head: -0.42 },
   pheasant: { body: 0.75, neck: 1.2, head: -0.2 },
+  duck: { body: 0.6, neck: 0.9, head: -0.3 },
 } as const;
 /** How long a turkey holds its tail fanned, seconds, and how long the fan
  * takes to rise or fall. */
@@ -1571,8 +1575,9 @@ export class FeederStage {
     neckPitch += walk.nod * 0.14 * m;
     headPitch -= walk.nod * 0.14 * m;
 
+    // A duck rolls onto the foot it is standing on.
     a.root.rotation.set(0, a.yaw, 0);
-    p.body.rotation.x = bodyPitch;
+    p.body.rotation.set(bodyPitch, 0, Math.cos(w.gait) * shape.waddle * m);
     p.body.scale.setScalar(1 + a.beak * 0.02 + strut * 0.05);
     w.neck.rotation.x = neckPitch;
     p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");

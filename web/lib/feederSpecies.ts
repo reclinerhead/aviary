@@ -154,16 +154,23 @@ export function suetAppeal(species_sci: string): 0 | 1 | 2 {
   return SUET_FIRST.includes(genus) ? 2 : SUET_ALSO.includes(genus) ? 1 : 0;
 }
 
-// Who walks (#794). A turkey or a pheasant heard by the Aviary does not fly
-// up to a shelf: it has a model of its own (tools/blender/gamebird.py, one
-// script in two shapes) and comes in on foot to feed on the ground under
-// the feeder. By genus. Other ground birds (grouse, quail, ducks) stay on
-// the songbird until they have a shape.
-export type GroundKind = "turkey" | "pheasant";
+// Who walks (#794, ducks in #799). A turkey, a pheasant or a duck heard by
+// the Aviary does not fly up to a shelf: it has a model of its own
+// (tools/blender/gamebird.py, one script in three shapes) and comes in on
+// foot to feed on the ground under the feeder. By genus. Other ground birds
+// (grouse, quail) and the long-necked waterfowl (geese, swans) stay on the
+// songbird until they have a shape.
+export type GroundKind = "turkey" | "pheasant" | "duck";
+
+const DUCKS = [
+  "Anas", "Mareca", "Spatula", "Aix", "Aythya", "Bucephala", "Lophodytes", "Mergus",
+  "Clangula", "Oxyura", "Melanitta", "Histrionicus", "Somateria",
+];
 
 const GROUND_KINDS: Readonly<Record<string, GroundKind>> = {
   Meleagris: "turkey",
   Phasianus: "pheasant",
+  ...Object.fromEntries(DUCKS.map((genus) => [genus, "duck" as const])),
 };
 
 /** Which ground bird a species is drawn as, or null for a bird that flies

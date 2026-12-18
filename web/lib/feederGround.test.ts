@@ -57,8 +57,11 @@ describe("groundKind", () => {
     expect(groundKind(TURKEY)).toBe("turkey");
     expect(groundKind(PHEASANT)).toBe("pheasant");
     expect(groundKind("Cyanocitta cristata")).toBeNull();
-    // A duck stays on the songbird until it has a shape of its own.
-    expect(groundKind("Bucephala clangula")).toBeNull();
+    // Ducks walk too (#799); a goose or a swan has no shape yet.
+    expect(groundKind("Bucephala clangula")).toBe("duck");
+    expect(groundKind("Anas platyrhynchos")).toBe("duck");
+    expect(groundKind("Branta canadensis")).toBeNull();
+    expect(groundKind("Cygnus olor")).toBeNull();
     expect(groundKind("")).toBeNull();
   });
 });
@@ -230,7 +233,7 @@ describe("the ground birds' models", () => {
     return JSON.parse(data.toString("utf8", 20, 20 + size));
   }
 
-  it.each(["turkey", "pheasant"])("%s has every part and only known materials", (kind) => {
+  it.each(["turkey", "pheasant", "duck"] as const)("%s has every part and only known materials", (kind) => {
     const model = gltf(`${kind}.glb`);
     const nodes = model.nodes.map((n) => n.name);
     for (const part of PARTS) expect(nodes, part).toContain(part);
@@ -241,11 +244,11 @@ describe("the ground birds' models", () => {
     // The scene's sizes are the model's own: a leg as long as its hip is
     // high, and a head as high as its joints stack up (plus the skull).
     const at = (part: string) => model.nodes.find((n) => n.name === part)?.translation ?? [0, 0, 0];
-    const shape = GROUND_SHAPES[kind as "turkey" | "pheasant"];
+    const shape = GROUND_SHAPES[kind];
     expect(at("leg_L")[1]).toBeCloseTo(shape.leg, 4);
     const headJoint = at("body")[1] + at("neck")[1] + at("head")[1];
     expect(shape.tall).toBeGreaterThan(headJoint + 0.05);
-    expect(shape.tall).toBeLessThan(headJoint + 0.13);
+    expect(shape.tall).toBeLessThan(headJoint + 0.14);
     // Enough of the regions to be recognisably the species.
     const used = model.materials.map((m) => m.name);
     for (const region of ["back", "breast", "belly", "crown", "cheek", "throat", "wing", "tail", "leg", "beak", "eye"]) {

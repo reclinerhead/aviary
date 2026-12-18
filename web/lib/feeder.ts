@@ -450,6 +450,7 @@ export type GroundShape = { tall: number; reach: number; leg: number };
 export const GROUND_SHAPES: Readonly<Record<GroundKind, GroundShape>> = {
   turkey: { tall: 1.31, reach: 0.95, leg: 0.44 },
   pheasant: { tall: 0.8, reach: 1.25, leg: 0.27 },
+  duck: { tall: 0.6, reach: 0.5, leg: 0.15 },
 };
 
 /** How far either side of its spot a ground bird strolls. */
