@@ -94,3 +94,33 @@ def test_the_curve_reader():
     curve = rp.prior_curve(c, "A sci")
     assert len(curve) == 48 and curve[39] == 0.3 and curve[0] == 0.0
     assert rp.prior_curve(sqlite3.connect(":memory:"), "A sci") is None
+
+
+def test_the_year_mask_is_every_species_passing_in_some_week():
+    rows = rp.year_mask_rows({
+        1: [("Junco hyemalis_Dark-eyed Junco", 0.61),
+            ("Setophaga tigrina_Cape May Warbler", 0.01)],
+        20: [("Setophaga tigrina_Cape May Warbler", 0.07),
+             ("Setophaga tigrina_Cape May Warbler", 0.05),   # repeated label
+             ("Junco hyemalis_Dark-eyed Junco", 0.02)],
+        30: [("Setophaga tigrina_Cape May Warbler", 0.12345)],
+    })
+    assert rows == [
+        {"species_sci": "Junco hyemalis", "species_common": "Dark-eyed Junco",
+         "geo": 0.61, "weeks": 1},
+        {"species_sci": "Setophaga tigrina",
+         "species_common": "Cape May Warbler", "geo": 0.1235, "weeks": 2},
+    ]
+
+
+def test_the_year_mask_floor_is_the_listeners():
+    # Read, not imported: earl pulls paho into the lean venv.
+    import pathlib
+    import re
+    earl = pathlib.Path(__file__).with_name("listener") / "earl.py"
+    floor = re.search(r"^GEO_MIN_CONFIDENCE = ([0-9.]+)", earl.read_text(),
+                      re.M).group(1)
+    assert rp.MASK_MIN_CONFIDENCE == float(floor)
+    assert rp.year_mask_rows({5: [("A sci_A", 0.03), ("B sci_B", 0.0299)]}) \
+        == [{"species_sci": "A sci", "species_common": "A", "geo": 0.03,
+             "weeks": 1}]
