@@ -4,17 +4,21 @@
         --kind turkey --out web/public/models/turkey.glb
     blender --background --python tools/blender/gamebird.py -- \
         --kind pheasant --out web/public/models/pheasant.glb
+    blender --background --python tools/blender/gamebird.py -- \
+        --kind duck --out web/public/models/duck.glb
 
 A desk-machine tool like bird.py, which it borrows its mesh builder from: no
 box runs it, the exported models are committed, and a change to a ground
 bird is a change to the numbers below.
 
-ONE SCRIPT, TWO SHAPES. A turkey and a pheasant are the same parts in
-different proportions (KINDS): a body on two long legs, a neck that is its
-own part so the head can go down to the snow, a wing folded on each flank,
-and a tail. The turkey's tail is short and closed, with a second part, the
-`fan`, that the scene raises and spreads when it struts; the pheasant's is
-one long barred plate and it has no fan.
+ONE SCRIPT, THREE SHAPES. A turkey, a pheasant and a duck (#799) are the
+same parts in different proportions (KINDS): a body on two legs, a neck
+that is its own part so the head can go down to the snow, a wing folded on
+each flank, and a tail. The turkey's tail is short and closed, with a
+second part, the `fan`, that the scene raises and spreads when it struts;
+the pheasant's is long and barred. The duck is low and boat-bodied, its
+short legs set back, with webbed feet, a round head, a flat bill and a
+short tail turned up.
 
 The parts are RIGID, as the songbird's are, and the browser animates them
 (web/components/feederStage.ts). The names the songbird and the ground
@@ -52,7 +56,7 @@ table dresses these models too. Where each region lies here:
 
 Three materials are not a species' choice: `glint`, the light in the eye;
 `wattle`, the red bare skin (a turkey's snood and wattle, the patch round
-a pheasant's eye); and `collar`, a pheasant's white neck ring. `wingedge`,
+a pheasant's eye; a duck has none); and `collar`, a pheasant's white neck ring. `wingedge`,
 the pale bars across the wing, is worked out by the scene from the wing's
 colour, as on the songbird.
 
@@ -150,6 +154,37 @@ KINDS = {
         "wing_at": (0.29, -0.05, 0.07),
         "wing": 1.0,
         "tail_at": (0, 0.44, 0.08),
+    },
+    "duck": {
+        "stand": 0.26,
+        "body": [
+            (-0.27, 0.02, 0, 0),
+            (-0.24, 0.02, 0.08, 0.08),
+            (-0.16, 0.01, 0.15, 0.13),
+            (-0.03, 0.00, 0.18, 0.15),
+            (0.10, 0.00, 0.175, 0.14),
+            (0.20, 0.02, 0.13, 0.10),
+            (0.28, 0.05, 0.07, 0.05),
+            (0.34, 0.07, 0, 0),
+        ],
+        "back_above": 0.03,
+        "neck_at": (0, -0.17, 0.07),
+        "neck": [
+            (-0.06, -0.02, 0, 0),
+            (-0.03, -0.01, 0.085, 0.085),
+            (0.04, 0.02, 0.07, 0.07),
+            (0.11, 0.04, 0.06, 0.06),
+            (0.15, 0.045, 0.055, 0.055),
+            (0.17, 0.045, 0, 0),
+        ],
+        "neck_foot": 0.03,
+        "collar": None,
+        "head_at": (0, -0.045, 0.15),
+        "head": 1.25,
+        "hip": (0.075, 0.06, 0.15),
+        "wing_at": (0.155, -0.02, 0.05),
+        "wing": 0.62,
+        "tail_at": (0, 0.27, 0.05),
     },
     "pheasant": {
         "stand": 0.40,
@@ -322,6 +357,43 @@ def beak_mesh(b, length, depth, width):
     return m
 
 
+def bill_mesh(b, length, depth, width):
+    """Half a duck's bill, local to the gape: flat, broad and round-ended,
+    running forward (-Y). A positive depth is the upper half."""
+    m = b.Mesh()
+    w, back = width, 0.03
+    m.plate(
+        [
+            (-w * 0.8, back), (-w, -length * 0.55), (-w * 0.85, -length * 0.88), (-w * 0.45, -length),
+            (w * 0.45, -length), (w * 0.85, -length * 0.88), (w, -length * 0.55), (w * 0.8, back),
+        ],
+        abs(depth),
+        "beak",
+    )
+    return moved(m, 0, 0, depth / 2)
+
+
+def duck_tail(b):
+    """Short and flat, with a darker end; the scene turns it up."""
+
+    def region(c):
+        return "tailtip" if c[1] > 0.09 else "tail"
+
+    m = b.Mesh()
+    m.loft(
+        [
+            (-0.04, 0.0, 0, 0),
+            (-0.02, 0.0, 0.06, 0.03),
+            (0.08, 0.0, 0.07, 0.02),
+            (0.15, 0.0, 0.04, 0.012),
+            (0.17, 0.0, 0, 0),
+        ],
+        8,
+        region,
+    )
+    return m
+
+
 def wing_mesh(b, k):
     """The left wing, folded on the flank: a shallow shell, local to the
     shoulder, running back and a little down. Pale bars cross its rear
@@ -426,9 +498,10 @@ def pheasant_tail(b):
     return m
 
 
-def leg_mesh(b, k):
+def leg_mesh(b, k, kind):
     """Local to the hip: a feathered thigh, a bare shank down to the
-    ground, and a foot of three toes and a spur behind."""
+    ground, and a foot of three toes and a spur behind. A duck's shank is
+    short and stout, and its foot is one webbed paddle."""
     length = k["hip"][2]
     s = length / 0.44
     thigh = b.Mesh()
@@ -444,6 +517,11 @@ def leg_mesh(b, k):
         "belly",
     )
     m = stood_up(thigh)
+    if kind == "duck":
+        m.box((-0.013, -0.013, -length), (0.013, 0.013, -0.12 * s), "leg")
+        web = b.Mesh()
+        web.plate([(0.0, 0.03), (-0.06, -0.10), (-0.02, -0.115), (0.02, -0.115), (0.06, -0.10)], 0.016, "leg")
+        return joined(m, moved(web, 0, 0, -length + 0.008))
     t = 0.02 * s
     m.box((-t, -t, -length), (t, t, -0.12 * s), "leg")
     foot = b.Mesh()
@@ -482,13 +560,19 @@ def build(kind):
     head = obj("head", head_mesh(b, kind, k), k["head_at"], neck, mats)
     s = k["head"]
     gape = (0, (HEAD_Y - 0.10) * s, (HEAD_Z - 0.008) * s)
-    obj("beak_upper", beak_mesh(b, 0.085 * s, 0.03 * s, 0.027 * s), gape, head, mats)
-    obj("beak_lower", beak_mesh(b, 0.07 * s, -0.018 * s, 0.024 * s), gape, head, mats)
+    if kind == "duck":
+        obj("beak_upper", bill_mesh(b, 0.12, 0.024, 0.04), gape, head, mats)
+        obj("beak_lower", bill_mesh(b, 0.105, -0.012, 0.035), gape, head, mats)
+    else:
+        obj("beak_upper", beak_mesh(b, 0.085 * s, 0.03 * s, 0.027 * s), gape, head, mats)
+        obj("beak_lower", beak_mesh(b, 0.07 * s, -0.018 * s, 0.024 * s), gape, head, mats)
     obj("crest", None, (0, 0, 0), head, mats)
 
     if kind == "turkey":
         obj("tail", turkey_tail(b), k["tail_at"], body, mats)
         obj("fan", turkey_fan(b), k["tail_at"], body, mats)
+    elif kind == "duck":
+        obj("tail", duck_tail(b), k["tail_at"], body, mats)
     else:
         obj("tail", pheasant_tail(b), k["tail_at"], body, mats)
 
@@ -499,7 +583,7 @@ def build(kind):
     wing_r = obj("wing_R_1", wing.mirrored(), (-x, y, z), body, mats)
     obj("wing_R_2", None, (0, 0, 0), wing_r, mats)
 
-    leg = leg_mesh(b, k)
+    leg = leg_mesh(b, k, kind)
     hx, hy, hz = k["hip"]
     obj("leg_L", leg, (hx, hy, hz), root, mats)
     obj("leg_R", leg.mirrored(), (-hx, hy, hz), root, mats)

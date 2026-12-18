@@ -222,6 +222,7 @@ const GROUND_CAST: [string, string][] = [
   ["Poecile atricapillus", "Black-capped Chickadee"],
   ["Phasianus colchicus", "Ring-necked Pheasant"],
   ["Cardinalis cardinalis", "Northern Cardinal"],
+  ["Anas platyrhynchos", "Mallard"],
   ["Junco hyemalis", "Dark-eyed Junco"],
 ];
 

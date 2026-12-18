@@ -55,7 +55,7 @@ def test_each_bird_stands_on_the_ground(kind):
     hip_z = k["hip"][2]
     belly = min(k["stand"] + z - rz for _y, z, _rx, rz in k["body"] if rz)
     assert belly < hip_z < k["stand"]
-    assert 0.5 < gb.height(kind) < 1.5
+    assert 0.4 < gb.height(kind) < 1.5
     # Every lofted shape closes to a point at both ends.
     for shape in (k["body"], k["neck"]):
         assert shape[0][2:] == (0, 0) and shape[-1][2:] == (0, 0)
@@ -76,7 +76,7 @@ def test_the_committed_model_has_the_scripts_parts_and_materials(kind):
     assert materials <= set(gb.MATERIALS)
     # The pheasant wears the collar; the turkey has none.
     assert ("collar" in materials) == (gb.KINDS[kind]["collar"] is not None)
-    assert "wattle" in materials
+    assert ("wattle" in materials) == (kind != "duck")
 
 
 @pytest.mark.parametrize("kind", sorted(gb.KINDS))
