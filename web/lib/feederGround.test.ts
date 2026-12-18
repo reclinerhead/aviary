@@ -222,7 +222,7 @@ describe("the ground birds' models", () => {
     "bird", "body", "neck", "head", "beak_upper", "beak_lower", "crest", "tail",
     "wing_L_1", "wing_L_2", "wing_R_1", "wing_R_2", "leg_L", "leg_R",
   ];
-  const FIXED = ["glint", "wingedge", "wattle", "collar"];
+  const FIXED = ["glint", "wingedge", "wattle", "collar", "skin", "bronze"];
 
   type Node = { name: string; translation?: number[]; children?: number[] };
 

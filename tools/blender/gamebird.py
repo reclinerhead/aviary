@@ -54,9 +54,13 @@ table dresses these models too. Where each region lies here:
     tail, tailtip           the tail and its bars or its end band
     eye, beak, leg          as named
 
-Three materials are not a species' choice: `glint`, the light in the eye;
+Some materials are not a species' choice: `glint`, the light in the eye;
 `wattle`, the red bare skin (a turkey's snood and wattle, the patch round
-a pheasant's eye; a duck has none); and `collar`, a pheasant's white neck ring. `wingedge`,
+a pheasant's eye; a duck has none); and `collar`, a pheasant's white neck ring.
+The turkey has two more (the first touch-up pass, from a note's photo):
+`skin`, the pink flush over the bare blue head round the eye, and
+`bronze`, the copper edges of the scaled feathers in the ruff where the
+bare neck meets the body. `wingedge`,
 the pale bars across the wing, is worked out by the scene from the wing's
 colour, as on the songbird.
 
@@ -96,10 +100,12 @@ MATERIALS = {
     "leg": (0.62, 0.45, 0.42),
     "wattle": (0.78, 0.13, 0.12),
     "collar": (0.95, 0.95, 0.93),
+    "skin": (0.62, 0.20, 0.30),
+    "bronze": (0.33, 0.12, 0.04),
 }
 
 # Materials a species does not choose (see the docstring).
-FIXED = ("glint", "wingedge", "wattle", "collar")
+FIXED = ("glint", "wingedge", "wattle", "collar", "skin", "bronze")
 
 BODY_SIDES = 18
 NECK_SIDES = 12
@@ -279,21 +285,125 @@ def body_mesh(b, k):
     return m
 
 
-def neck_mesh(b, k):
+def neck_mesh(b, k, kind):
     collar = k["collar"]
+    turkey = kind == "turkey"
 
     def region(c):
         # Before it is stood up, the neck's height is its y.
-        _, h, _ = c
+        x, h, f = c
         if h < k["neck_foot"]:
             return "breast"
         if collar and collar[0] <= h < collar[1]:
             return "collar"
+        if turkey and h > TURKEY_PALE_FROM and _round_neck(k, x, h, f) > 0.75:
+            # Bare skin: red down the front, the head's blue up the sides
+            # and the back.
+            return "cheek"
         return "throat"
 
     m = b.Mesh()
     m.loft(k["neck"], NECK_SIDES, region)
+    if turkey:
+        turkey_ruff(b, m, k)
+        turkey_caruncles(m, k)
     return stood_up(m)
+
+
+# --- The turkey's bare head and neck (the first touch-up pass) ---------------
+#
+# A note with a close-up photo asked for more in the head and neck. The
+# photo: a bare blue head flushed pink round the eye; the upper neck pale
+# blue at the sides; red warty caruncles down the front; and where the bare
+# neck meets the body a ruff of dark scaled feathers, each edged copper,
+# that comes down in a V at the front. All of it is turkey only: the
+# pheasant and the duck are built exactly as before.
+
+# Above this height the bare neck is the head's blue at the sides and
+# back; below it, and all the way up the front, it is red.
+TURKEY_PALE_FROM = 0.16
+# Where the feathered ruff ends on the bare neck, at the back of the neck
+# and at the front; how many feathers go half way round, and the rows of
+# copper-edged scales below its edge.
+RUFF_BACK, RUFF_FRONT = 0.21, 0.13
+RUFF_FEATHERS = 4
+RUFF_ROWS = 3
+RUFF_ROW = 0.042
+RUFF_TIP = 0.03
+
+
+def _neck_at(k, h):
+    """The neck's middle (forward) and half-depth at height h, before it is
+    stood up: straight lines between its cross-sections."""
+    st = [s for s in k["neck"] if s[2] > 0]
+    if h <= st[0][0]:
+        return st[0][1], st[0][3]
+    for (h0, f0, _, d0), (h1, f1, _, d1) in zip(st, st[1:]):
+        if h <= h1:
+            t = (h - h0) / (h1 - h0)
+            return f0 + (f1 - f0) * t, d0 + (d1 - d0) * t
+    return st[-1][1], st[-1][3]
+
+
+def _round_neck(k, x, h, f):
+    """How far round the neck a point is: 0 at the front, pi at the back."""
+    mid, _ = _neck_at(k, h)
+    return math.atan2(abs(x), f - mid)
+
+
+def _scallop(a, row):
+    """The lower edge of a row of feathers at angle a round the neck: the
+    row's line, dipping to a rounded tip at the middle of each feather.
+    Each row's feathers sit half a feather round from the row above."""
+    t = a / math.pi
+    line = RUFF_FRONT + (RUFF_BACK - RUFF_FRONT) * t * t - RUFF_ROW * row
+    phase = (a / math.pi * RUFF_FEATHERS + 0.5 * row + 0.5) % 1.0
+    return line - RUFF_TIP * math.sin(math.pi * phase)
+
+
+def turkey_ruff(b, m, k):
+    """The feathered ruff over the foot of the bare neck, in the breast's
+    colour, with a copper edge along each row of feather tips."""
+    hull = b._hull_of(m)
+
+    def ruff(x, h, f):
+        return _scallop(_round_neck(k, x, h, f), 0) - h
+
+    def edges(x, h, f):
+        a = _round_neck(k, x, h, f)
+        best = max(0.008 - abs(h - _scallop(a, row) - 0.009) for row in range(RUFF_ROWS))
+        return min(best, _scallop(a, 0) - h)
+
+    m.overlay(hull, ruff, "breast", cuts=3)
+    m.overlay(hull, edges, "bronze", 1)
+
+
+def bump(m, centre, r, material):
+    """A small round knob: a few-sided ball, not a gem's point."""
+    cx, cy, cz = centre
+    m.loft(
+        [(cy - r, cz, 0, 0), (cy - r * 0.3, cz, r, r), (cy + r * 0.5, cz, r * 0.8, r * 0.8),
+         (cy + r, cz, 0, 0)],
+        5,
+        material,
+    )
+
+
+def turkey_caruncles(m, k):
+    """Red warty knobs down the front of the bare neck and a few round its
+    sides, in the wattle's red."""
+    for i in range(8):
+        h = 0.39 - i * 0.028
+        mid, depth = _neck_at(k, h)
+        for side, a in ((0, 0.0), (1, 0.6), (-1, 0.6)):
+            if side and i % 2 == 0:
+                continue
+            r = 0.010 + 0.003 * ((i * 5 + side) % 3) / 2
+            start = len(m.verts)
+            bump(m, (0, h, 0), r, "wattle")
+            x = side * math.sin(a) * depth * 0.95
+            f = mid + math.cos(a) * depth * 0.92
+            m.verts[start:] = [(vx + x, vy, vz + f) for vx, vy, vz in m.verts[start:]]
 
 
 # The skull's middle, from the top of the neck.
@@ -330,10 +440,34 @@ def head_mesh(b, kind, k):
         m.gem((side * eye_x, cy - 0.035 * s, cz + 0.016 * s), (0.012 * s, 0.016 * s, 0.016 * s), "eye")
         m.gem((side * (eye_x + 0.009 * s), cy - 0.04 * s, cz + 0.022 * s), (0.004 * s, 0.005 * s, 0.005 * s), "glint")
     if kind == "turkey":
+        # The pink flush over the bare head: round the eye and back from it,
+        # and a few blotches over the crown.
+        hull = b._hull_of(m)
+
+        def flush(x, y, z):
+            around = 1.0 - math.hypot((y - (cy - 0.005)) / 0.068, (z - (cz + 0.006)) / 0.042)
+            return min(around, abs(x) - 0.028)
+
+        def blotches(x, y, z):
+            spots = ((0.024, cy - 0.045, cz + 0.058), (-0.022, cy - 0.03, cz + 0.06),
+                     (0.03, cy + 0.03, cz + 0.06), (-0.035, cy + 0.045, cz + 0.05))
+            return max(0.011 - math.dist((x, y, z), p) for p in spots)
+
+        m.overlay(hull, flush, "skin", cuts=3)
+        m.overlay(hull, blotches, "skin", 1, cuts=3)
         # The wattle under the chin, and the snood that droops over the beak.
-        m.gem((0, cy - 0.055, cz - 0.085), (0.03, 0.05, 0.055), "wattle")
-        m.gem((0, cy - 0.01, cz - 0.10), (0.026, 0.04, 0.04), "wattle")
-        m.gem((0, cy - 0.125, cz - 0.005), (0.013, 0.022, 0.04), "wattle")
+        # The wattle: a soft lobe of red skin hanging from the chin.
+        start = len(m.verts)
+        m.loft([(0, 0, 0, 0), (0.015, 0, 0.018, 0.03), (0.05, 0, 0.022, 0.04),
+                (0.085, 0, 0.016, 0.03), (0.1, 0, 0, 0)], 8, "wattle")
+        wy, wz = cy - 0.045, cz - 0.04
+        m.verts[start:] = [(x, wy + 0.25 * y + z, wz - y) for x, y, z in m.verts[start:]]
+        # The snood: a soft finger from the forehead, hanging over the beak.
+        start = len(m.verts)
+        m.loft([(0, 0, 0, 0), (0.008, 0, 0.009, 0.009), (0.035, 0, 0.007, 0.007),
+                (0.065, 0, 0.009, 0.009), (0.078, 0, 0, 0)], 6, "wattle")
+        sy, sz = cy - 0.112, cz + 0.022
+        m.verts[start:] = [(x, sy - 0.3 * y + z, sz - y) for x, y, z in m.verts[start:]]
     return m
 
 
@@ -556,7 +690,7 @@ def build(kind):
     root = obj("bird", None, (0, 0, 0), None, mats)
     body = obj("body", body_mesh(b, k), (0, 0, k["stand"]), root, mats)
 
-    neck = obj("neck", neck_mesh(b, k), k["neck_at"], body, mats)
+    neck = obj("neck", neck_mesh(b, k, kind), k["neck_at"], body, mats)
     head = obj("head", head_mesh(b, kind, k), k["head_at"], neck, mats)
     s = k["head"]
     gape = (0, (HEAD_Y - 0.10) * s, (HEAD_Z - 0.008) * s)

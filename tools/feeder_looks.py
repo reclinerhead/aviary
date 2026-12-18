@@ -156,6 +156,11 @@ MARKS = (
     ("forehead", "the front of the crown, from the beak back to just "
                  "behind the eye (a goldfinch's black forehead, a "
                  "redpoll's red one)"),
+    ("frontlet", "a small patch just above the root of the beak, between "
+                 "the beak and the forehead, not reaching back to the eye "
+                 "(a tufted titmouse's black spot); use it instead of "
+                 "`forehead` when the colour does not cover the front of "
+                 "the crown"),
     ("nape", "a patch on the back of the head, below the crown's rear "
              "(a male downy woodpecker's red spot)"),
     ("bib", "a patch on the upper chest just under the throat, painted "

@@ -47,6 +47,7 @@ export const MARKS = [
   "eyering",
   "crownstripe",
   "forehead",
+  "frontlet",
   "nape",
   "bib",
   "backstripe",

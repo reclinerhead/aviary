@@ -87,6 +87,7 @@ MARKS = {
     "eyering": (0.95, 0.94, 0.90),
     "crownstripe": (0.95, 0.94, 0.90),
     "forehead": (0.78, 0.13, 0.16),
+    "frontlet": (0.08, 0.08, 0.09),
     "nape": (0.78, 0.13, 0.16),
     "bib": (0.08, 0.08, 0.09),
     "backstripe": (0.95, 0.94, 0.90),
@@ -572,6 +573,10 @@ FACE_FRONT = 0.215
 
 # The eye, from the skull's middle: out to the side, forward, and up.
 EYE = (0.142, -0.095, 0.035)
+# The frontlet mark, a rounded patch from the face back: how far back of
+# the skull's middle it reaches (the face is at -FACE_FRONT) and how far
+# to each side.
+FRONTLET_BACK, FRONTLET_HALF = -0.15, 0.055
 
 
 def _to_line(u, v, a, b):
@@ -632,12 +637,20 @@ def head_marks(m):
         mid, half = stripe_line(u)
         return min(-0.075 - u, v - (mid + half + 0.002))
 
+    def frontlet(x, y, z):
+        # A small patch just above the beak's root, not reaching the eye:
+        # a titmouse's black spot, where `forehead` would be a whole cap.
+        u, v = y - HEAD_Y, z - HEAD_Z
+        round_ = 1.0 - math.hypot(x / FRONTLET_HALF, (u + FACE_FRONT) / (FRONTLET_BACK + FACE_FRONT))
+        return min(round_, v - beak[1] - 0.012)
+
     def nape(x, y, z):
         u, v = y - HEAD_Y, z - HEAD_Z
         return min(u - 0.085, v + 0.005, 0.118 - v, 0.135 - abs(x))
 
     _mark(m, hull, "nape", nape)
     _mark(m, hull, "forehead", forehead)
+    _mark(m, hull, "frontlet", frontlet, 1)
     _mark(m, hull, "crownstripe", crownstripe, 1)
     _mark(m, hull, "eyebrow", eyebrow, 1)
     _mark(m, hull, "moustache", moustache, 1)
