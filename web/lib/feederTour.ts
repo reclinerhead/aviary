@@ -6,13 +6,16 @@
 import type { RosterEntry } from "./aviary";
 
 /** What a step points at on the page, if anything. */
-export type TourMark = "sound" | "watch" | "bird" | "help" | null;
+export type TourMark = "sound" | "watch" | "earlier" | "bird" | "help" | null;
 
 export type TourStep = {
   title: string;
   /** Paragraphs, each a sentence or two. */
   body: string[];
   mark: TourMark;
+  /** The page's own buttons, drawn small in the panel beside what each
+   * one does, so the words and the buttons below are plainly the same. */
+  rows?: { button: "live" | "earlier"; text: string }[];
   /** The words for a tall screen, where the step shares the screen with a
    * bird and its card and has room for only a line or two. */
   short?: string;
@@ -37,11 +40,24 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     title: "Live now, or Earlier visits",
-    body: [
-      "Live now shows the birds in your yard right now.",
-      "Quiet out there? Tap Earlier visits to watch again: special visitors, such as rare birds and birds new to your yard, and the busiest times of the last day.",
+    body: ["The two buttons at the bottom of the screen choose what you watch."],
+    rows: [
+      { button: "live", text: "The birds in your yard right now." },
+      {
+        button: "earlier",
+        text: "Quiet out there? Watch again: rare birds, birds new to your yard, and the busiest times of the last day.",
+      },
     ],
     mark: "watch",
+  },
+  {
+    // The earlier visits open beside this step and close after it, so the
+    // tiles are seen, not just described.
+    title: "Pick a visit to watch",
+    body: [],
+    short:
+      "These are the earlier visits. Gold tiles are special visitors: rare birds and birds new to your yard. The others are busy times. Tap any tile to watch it.",
+    mark: "earlier",
   },
   {
     title: "Tap a bird to meet it",
