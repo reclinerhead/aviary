@@ -90,6 +90,39 @@ describe("planVisit", () => {
     expect(SEEDS.some((s) => planVisit(s, POST).beats.some((b) => b.kind === "fall"))).toBe(true);
   });
 
+  it("often settles for the seed on the ground when it gives up (#835)", () => {
+    const plans = SEEDS.map((s) => planVisit(s, POST));
+    const foraging = plans.filter((p) => p.beats.some((b) => b.kind === "nibble"));
+    expect(foraging.length).toBeGreaterThan(plans.length * 0.4);
+    expect(foraging.length).toBeLessThan(plans.length * 0.8);
+    for (const plan of foraging) {
+      const kinds = plan.beats.map((b) => b.kind);
+      // After its tries, never before them; and it leaves with one.
+      expect(kinds.indexOf("nibble")).toBeGreaterThan(kinds.lastIndexOf("hopoff"));
+      expect(kinds.slice(-2)).toEqual(["grab", "run"]);
+    }
+  });
+
+  it("eats a seed at each nibble and the grab, and runs off carrying one", () => {
+    for (const seed of SEEDS.slice(0, 60)) {
+      const plan = planVisit(seed, POST);
+      const bites = plan.beats.filter((b) => b.kind === "nibble" || b.kind === "grab").length;
+      if (!bites) continue;
+      let eats = 0;
+      let was = false;
+      for (let t = 0; t < plan.total; t += 1 / 60) {
+        const p = critterPose(plan, POST, t)!;
+        if (p.eat && !was) eats++;
+        was = p.eat;
+        // On the ground, under the shelf's front, when it eats.
+        if (p.eat) expect(p.y).toBe(0);
+      }
+      expect(eats).toBe(bites);
+      expect(critterPose(plan, POST, plan.total - 0.5)!.carry).toBe(true);
+      expect(critterPose(plan, POST, plan.beats[0].dur / 2)!.carry).toBe(false);
+    }
+  });
+
   it("lays its beats end to end", () => {
     const plan = planVisit(9, POST);
     let t = 0;

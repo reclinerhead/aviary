@@ -70,10 +70,26 @@ export type CritterPose = {
   legs: [number, number];
   tail: [number, number, number];
   flick: number;
+  /** Its snout is at the ground taking a seed (#835): the stage takes the
+   * nearest seed away. */
+  eat: boolean;
+  /** It has a seed in its mouth, to run off with. */
+  carry: boolean;
 };
 
 type Beat =
-  | { kind: "run"; t0: number; dur: number; x0: number; x1: number; z0: number; z1: number }
+  | {
+      kind: "run";
+      t0: number;
+      dur: number;
+      x0: number;
+      x1: number;
+      z0: number;
+      z1: number;
+      /** Seconds turning round on the spot first, or 0. */
+      turn: number;
+      carry: boolean;
+    }
   | { kind: "sit"; t0: number; dur: number; x: number; last: boolean }
   | { kind: "leap"; t0: number; dur: number; x0: number; y1: number }
   | { kind: "climb"; t0: number; dur: number; y0: number; y1: number }
@@ -84,7 +100,10 @@ type Beat =
   | { kind: "fall"; t0: number; dur: number; y0: number; x1: number }
   | { kind: "shake"; t0: number; dur: number; x: number }
   | { kind: "down"; t0: number; dur: number; y0: number; y1: number }
-  | { kind: "hopoff"; t0: number; dur: number; y0: number; x1: number };
+  | { kind: "hopoff"; t0: number; dur: number; y0: number; x1: number }
+  | { kind: "sniff"; t0: number; dur: number; x0: number; x1: number; z: number }
+  | { kind: "nibble"; t0: number; dur: number; x: number; z: number }
+  | { kind: "grab"; t0: number; dur: number; x: number; z: number };
 
 export type CritterPlan = {
   kind: CritterKind;
@@ -103,6 +122,12 @@ const CLIMB_SPEED = 0.62;
 /** How long it keeps trying before it gives up, seconds: about half a minute. */
 const TRY_MIN_S = 17;
 const TRY_SPREAD_S = 6;
+/** How often it settles for the seed on the ground when it gives up, and
+ * where it looks for it: out from the post, and toward the viewer, under
+ * the shelf's front where most of it falls. */
+const FORAGE_CHANCE = 0.6;
+const FORAGE_AT = 0.72;
+const FORAGE_OUT = 0.42;
 /** Seconds to turn round on the spot, through facing the viewer. */
 const TURN_S = 0.4;
 /** Where it sits on the ground to look up at the feeder, out from the post. */
@@ -167,16 +192,15 @@ export function planVisit(seed: number, post: PostGeometry, kind: CritterKind = 
     beats.push({ ...b, t0: t } as Beat);
     t += b.dur;
   };
-  // A run away from the post starts with a turn on the spot.
-  const run = (x0: number, x1: number, z0 = post.z, z1 = post.z) =>
-    add({
-      kind: "run",
-      dur: Math.max(0.3, Math.abs(x1 - x0) / RUN_SPEED) + (Math.sign(x1 - x0) === side ? TURN_S : 0),
-      x0,
-      x1,
-      z0,
-      z1,
-    });
+  // Which way it faces along x: in toward the post to begin with. A run
+  // the other way starts with a turn on the spot.
+  let face = -side;
+  const run = (x0: number, x1: number, z0 = post.z, z1 = post.z, carry = false) => {
+    const dir = Math.sign(x1 - x0) || face;
+    const turn = dir !== face ? TURN_S : 0;
+    face = dir;
+    add({ kind: "run", dur: Math.max(0.3, Math.abs(x1 - x0) / RUN_SPEED) + turn, x0, x1, z0, z1, turn, carry });
+  };
   const climb = (y0: number, y1: number) =>
     add({ kind: "climb", dur: Math.max(0.5, Math.abs(y1 - y0) / CLIMB_SPEED), y0, y1 });
   const sitAt = side * SIT_OUT;
@@ -228,11 +252,32 @@ export function planVisit(seed: number, post: PostGeometry, kind: CritterKind = 
   }
   const trying = t - started;
 
-  // It gives up for now: down a little way, off onto the ground, one last
-  // look up, and away. Mostly back the way it came; now and then on across
-  // the yard, in front of the post.
+  // It gives up for now: down a little way and off onto the ground. Then,
+  // more often than not, it makes do with what has fallen (#835): a sniff
+  // round the foot of the post, a seed or two eaten sat up, and one more
+  // snatched to run off with. Otherwise one last look up, and away.
   const off = Math.min(top, 0.5);
   add({ kind: "down", dur: Math.max(0.6, (top - off) / 0.9), y0: top, y1: off });
+  face = -side;
+  if (rnd() < FORAGE_CHANCE) {
+    // It hops off a little further out, and comes back in to the seed.
+    const land = side * (FORAGE_AT + 0.14);
+    add({ kind: "hopoff", dur: 0.6, y0: off, x1: land });
+    const z = post.z + FORAGE_OUT;
+    const x = side * FORAGE_AT;
+    run(land, x, post.z, z);
+    const step = -side * 0.09;
+    add({ kind: "sniff", dur: 1.1 + rnd() * 0.5, x0: x, x1: x + step, z });
+    add({ kind: "nibble", dur: 2.6 + rnd() * 0.6, x: x + step, z });
+    if (rnd() < 0.7) {
+      add({ kind: "sniff", dur: 0.9 + rnd() * 0.4, x0: x + step, x1: x + 2 * step, z });
+      add({ kind: "nibble", dur: 2.2 + rnd() * 0.5, x: x + 2 * step, z });
+    }
+    const at = beats[beats.length - 1] as { x: number };
+    add({ kind: "grab", dur: 0.6, x: at.x, z });
+    run(at.x, side * (post.edge + 1), z, z, true);
+    return { kind, side, beats, total: t, trying };
+  }
   add({ kind: "hopoff", dur: 0.55, y0: off, x1: sitAt });
   add({ kind: "sit", dur: 1.8 + rnd() * 0.5, x: sitAt, last: true });
   // Past the edge and on a little, so a wider view never sees it stop.
@@ -281,6 +326,8 @@ function ground(dir: number): CritterPose {
     legs: [0, 0],
     tail: [0.55, -0.15, -0.3],
     flick: 0,
+    eat: false,
+    carry: false,
   };
 }
 
@@ -299,6 +346,8 @@ function onPost(side: number, post: PostGeometry, y: number): CritterPose {
     legs: [0.35, 0.35],
     tail: [0.75, 0.6, 0.45],
     flick: 0,
+    eat: false,
+    carry: false,
   };
 }
 
@@ -351,6 +400,8 @@ function mix(a: CritterPose, b: CritterPose, k: number): CritterPose {
     legs: [m(a.legs[0], b.legs[0]), m(a.legs[1], b.legs[1])],
     tail: [m(a.tail[0], b.tail[0]), m(a.tail[1], b.tail[1]), m(a.tail[2], b.tail[2])],
     flick: m(a.flick, b.flick),
+    eat: b.eat,
+    carry: b.carry,
   };
 }
 
@@ -378,14 +429,14 @@ function beatPose(plan: CritterPlan, post: PostGeometry, b: Beat, t: number): Cr
     case "run": {
       const dir = Math.sign(b.x1 - b.x0) || -side;
       const p = ground(dir);
-      // Turned away from the post: first round on the spot, past the
-      // viewer, with a little hop.
-      const turn = dir === side ? TURN_S : 0;
+      p.carry = b.carry;
+      // Turned round: first on the spot, past the viewer, with a little hop.
+      const turn = b.turn;
       if (lt < turn) {
         const k = smooth(lt / turn);
         p.x = b.x0;
         p.z = b.z0;
-        p.yaw = lerp(facing(-side), facing(dir), k);
+        p.yaw = lerp(facing(-dir), facing(dir), k);
         p.y = 0.05 * Math.sin(PI * k);
         p.head = [0, 0, 0];
         p.tail = [0.9, 0.2, -0.3];
@@ -566,6 +617,64 @@ function beatPose(plan: CritterPlan, post: PostGeometry, b: Beat, t: number): Cr
       p.arms = [-0.55 + 0.35 * drop, -0.55 + 0.35 * drop];
       p.head = [0.15, side * 0.25, 0];
       p.tail = [0.6 + 0.3 * drop, 0.2, 0.3];
+      return p;
+    }
+    case "sniff": {
+      // Nose down, shuffling along and sniffing out a seed.
+      const dir = -side;
+      const p = ground(dir);
+      p.x = lerp(b.x0, b.x1, smooth(u));
+      p.z = b.z;
+      const shuffle = Math.sin(lt * PI * 2 * 2.2) * Math.sin(PI * u);
+      p.arms = [-0.3 * shuffle, 0.3 * shuffle];
+      p.legs = [0.2 * shuffle, -0.2 * shuffle];
+      p.body = 0.1;
+      p.head = [0.5 + 0.08 * Math.sin(lt * 31), 0.25 * Math.sin(lt * 3.1), 0];
+      p.tail = [0.95, 0.15, -0.55];
+      p.flick = flicks(lt, 0.2, 2, 0.4);
+      return p;
+    }
+    case "nibble": {
+      // Picks a seed up in its teeth, sits up and turns it in its paws,
+      // nibbling fast, with a glance at the viewer, and drops back down.
+      const dir = -side;
+      const p = sat(dir, b.x, b.z);
+      const rest = ground(dir);
+      const pick = Math.sin(clamp01(lt / 0.45) * PI);
+      const up = smooth((lt - 0.4) / 0.3) * (1 - smooth((lt - b.dur + 0.3) / 0.3));
+      p.body = lerp(rest.body + 0.12 * pick, p.body, up);
+      p.legs = [lerp(0, p.legs[0], up), lerp(0, p.legs[1], up)];
+      const chew = Math.sin(lt * 38);
+      // Paws up at the chin, turning the seed.
+      p.arms = [lerp(0, 0.25 + 0.1 * chew, up), lerp(0, 0.28 - 0.1 * chew, up)];
+      p.tail = [
+        lerp(rest.tail[0], p.tail[0], up),
+        lerp(rest.tail[1], p.tail[1], up),
+        lerp(rest.tail[2], p.tail[2], up),
+      ];
+      const glance = smooth((u - 0.5) / 0.1) * (1 - smooth((u - 0.72) / 0.1));
+      p.head = [
+        lerp(0.75 * pick, 1.05 + 0.07 * chew, up) - 0.3 * glance,
+        side * 0.7 * glance,
+        side * 0.3 * glance,
+      ];
+      p.eat = lt > 0.25 && lt < 0.4;
+      p.flick = flicks(lt, b.dur * 0.4, 2, 0.4);
+      return p;
+    }
+    case "grab": {
+      // One more, snatched up to take away.
+      const dir = -side;
+      const p = ground(dir);
+      p.x = b.x;
+      p.z = b.z;
+      const dip = Math.sin(clamp01(u / 0.7) * PI);
+      p.body = 0.15 * dip;
+      p.head = [0.8 * dip, 0, 0];
+      p.eat = u > 0.3 && u < 0.45;
+      p.carry = u >= 0.45;
+      p.tail = [0.9, 0.1, -0.4];
+      p.flick = flicks(lt, 0.35, 2, 0.5);
       return p;
     }
     case "hopoff": {
