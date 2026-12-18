@@ -33,6 +33,8 @@ import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 //   ?ground=1                  with ?demo=1: a turkey, a pheasant and a duck
 //                              among the cast, walking in to feed on the
 //                              ground (#794, #799)
+//   ?flyover=1                 with ?demo=1: hawks, geese, a heron, swallows and
+//                              more cross the sky over the feeder (#803)
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -100,6 +102,7 @@ export default async function FeederPage({
       windMph={windIn(one("wind"))}
       chatDemo={chat}
       groundDemo={one("ground") === "1"}
+      flyoverDemo={one("flyover") === "1"}
       debug={one("debug") === "1"}
     />
   );

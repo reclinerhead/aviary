@@ -49,10 +49,12 @@ import {
   type BirdPhase,
   type FeederBird,
   type GroundShape,
+  type Overhead,
   type PerchLayout,
   type TapTarget,
 } from "@/lib/feeder";
 import type { Sky } from "@/lib/feederSky";
+import { flyoverPose, planFlyover, type FlyPlan } from "@/lib/feederFlyover";
 import {
   FAIR,
   cageBuffet,
@@ -75,11 +77,14 @@ import {
   type Drift,
 } from "@/lib/feederSnow";
 import {
+  FLY_SHAPES,
   MARK_PREFIX,
   REGIONS,
+  flyKind,
   groundKind,
   speciesLook,
   wingEdgeColor,
+  type FlyShape,
   type GroundKind,
   type Mark,
   type Region,
@@ -93,6 +98,10 @@ export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
   duck: "/models/duck.glb",
 };
 export const THERMOMETER_URL = "/models/thermometer.glb";
+/** The birds that fly over (#803): tools/blender/flier.py's six shapes. */
+export const FLIER_MODEL_URLS: Record<FlyShape, string> = Object.fromEntries(
+  FLY_SHAPES.map((shape) => [shape, `/models/flier-${shape}.glb`]),
+) as Record<FlyShape, string>;
 
 /** A song as the stage sees it: how open the beak is, frame by frame, and a
  * clock saying how far into it we are (the audio's own clock when the sound
@@ -107,6 +116,8 @@ export type StageEvents = {
   /** A bird has landed, or finished a song: it is free to sing. */
   onPerched?: (species_sci: string) => void;
   onGone?: (species_sci: string) => void;
+  /** A pass over the yard (#803) has gone out of sight. */
+  onFlownOver?: (species_sci: string) => void;
   /** Something on stage made a small sound (#782): the cage was pushed
    * this hard, or a beak or a seed ticked at this perch. */
   onSound?: (sound: StageSound) => void;
@@ -274,6 +285,28 @@ type Walker = {
   strutIn: number;
 };
 
+/** One bird of a pass over the yard (#803): its model and the parts that
+ * move in flight. */
+type Flier = {
+  root: THREE.Group;
+  body: THREE.Object3D;
+  head: THREE.Object3D;
+  tail: THREE.Object3D;
+  wings: [THREE.Object3D, THREE.Object3D, THREE.Object3D, THREE.Object3D];
+  materials: THREE.Material[];
+};
+
+/** A pass: one species crossing the sky, alone or as a flock. */
+type Pass = {
+  bird: Overhead;
+  plan: FlyPlan;
+  t: number;
+  birds: Flier[];
+  label: HTMLDivElement;
+  /** Its name has been shown: the label fades once the leader is gone. */
+  seen: boolean;
+};
+
 type Parts = {
   body: THREE.Object3D;
   head: THREE.Object3D;
@@ -356,6 +389,19 @@ type Actor = {
   walker: Walker | null;
 };
 
+/** How far a bird passing over (#803) is tipped toward the viewer, radians. */
+const SHOW_TILT = 0.4;
+
+/** A bird's name on screen: under it on a shelf, over a ground bird's head,
+ * under a bird passing over. */
+const LABEL_CSS =
+  "position:absolute;left:0;top:0;white-space:pre;text-align:center;line-height:1.25;opacity:0;" +
+  "transition:opacity .6s;font-family:var(--font-mono),monospace;" +
+  "font-size:clamp(13px,2vmin,18px);letter-spacing:.06em;" +
+  "text-transform:uppercase;color:#fff;padding:.25em .6em;" +
+  "background:rgba(24,34,48,.62);border-radius:2px;pointer-events:none;" +
+  "will-change:transform";
+
 function rand01(seed: number): () => number {
   let s = seed >>> 0 || 1;
   return () => {
@@ -395,6 +441,10 @@ export class FeederStage {
   private feeder = new THREE.Group();
   private model: THREE.Object3D | null = null;
   private groundModels = new Map<GroundKind, THREE.Object3D>();
+  private flierModels = new Map<FlyShape, THREE.Object3D>();
+  /** Birds passing over (#803), and those heard before their model came. */
+  private passes: Pass[] = [];
+  private flyWaiting: { bird: Overhead; caption: string; seed: number }[] = [];
   /** Ground birds asked for before their model came: they walk in when it does. */
   private waiting: { bird: FeederBird; caption: string }[] = [];
   private actors = new Map<string, Actor>();
@@ -577,6 +627,22 @@ export class FeederStage {
         const due = this.waiting.filter((w) => groundKind(w.bird.species_sci) === kind);
         this.waiting = this.waiting.filter((w) => !due.includes(w));
         for (const w of due) this.arrive(w.bird, 0, w.caption);
+      }),
+    );
+  }
+
+  /** Fetch the flying birds' models (#803). Like the ground birds', the
+   * scene never waits on them: a hawk heard before its model has come
+   * flies over when it does, and with no model it is not drawn. */
+  async loadFliers(urls: Record<FlyShape, string> = FLIER_MODEL_URLS): Promise<void> {
+    await Promise.all(
+      (Object.keys(urls) as FlyShape[]).map(async (shape) => {
+        const gltf = await new GLTFLoader().loadAsync(urls[shape]);
+        if (this.disposed) return;
+        this.flierModels.set(shape, gltf.scene.getObjectByName("bird") ?? gltf.scene);
+        const due = this.flyWaiting.filter((w) => flyKind(w.bird.species_sci)?.shape === shape);
+        this.flyWaiting = this.flyWaiting.filter((w) => !due.includes(w));
+        for (const w of due) this.flyover(w.bird, w.caption, w.seed);
       }),
     );
   }
@@ -767,13 +833,7 @@ export class FeederStage {
     const label = document.createElement("div");
     // A replayed bird's label carries the time it was really heard.
     label.textContent = caption ? `${bird.species_common}\n${caption}` : bird.species_common;
-    label.style.cssText =
-      "position:absolute;left:0;top:0;white-space:pre;text-align:center;line-height:1.25;opacity:0;" +
-      "transition:opacity .6s;font-family:var(--font-mono),monospace;" +
-      "font-size:clamp(13px,2vmin,18px);letter-spacing:.06em;" +
-      "text-transform:uppercase;color:#fff;padding:.25em .6em;" +
-      "background:rgba(24,34,48,.62);border-radius:2px;pointer-events:none;" +
-      "will-change:transform";
+    label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
 
     this.actors.set(bird.species_sci, {
@@ -923,6 +983,170 @@ export class FeederStage {
     return Math.sign(b.root.position.x - a.root.position.x) || 1;
   }
 
+  // --- Over the yard (#803) --------------------------------------------------
+
+  /** A bird heard passing over: it crosses the sky above the feeder, alone
+   * or with its flock, and is gone. Nothing on the feeder moves for it, and
+   * the camera stays where it is. Returns the pass's plan, for its sound,
+   * or null when its model has not come yet (it flies when it does). */
+  flyover(bird: Overhead, caption = "", seed = hash(`${bird.species_sci}|${bird.ts}`)): FlyPlan | null {
+    const kind = flyKind(bird.species_sci);
+    if (!kind) return null;
+    const source = this.flierModels.get(kind.shape);
+    if (!source) {
+      this.flyWaiting.push({ bird, caption, seed });
+      return null;
+    }
+    const rnd = rand01(seed);
+    const plan = planFlyover(
+      kind,
+      {
+        cx: this.frame.cx,
+        cy: this.frame.cy,
+        halfH: this.frame.halfH,
+        aspect: this.aspect,
+        tanHalfFov: Math.tan(THREE.MathUtils.degToRad(FOV / 2)),
+      },
+      rnd,
+    );
+    const look = speciesLook(bird.species_sci);
+    const birds: Flier[] = plan.mates.map(() => {
+      const model = source.clone(true);
+      const materials = dressBird(model, look.colors, this.rim);
+      // The long neck is painted from the region the species names.
+      const neck = materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
+      const from = (kind.neck && look.colors[kind.neck]) || look.colors.back;
+      if (neck && from) neck.color.set(from);
+      model.traverse((o) => {
+        // Far beyond the sun's shadow box, and high in the air.
+        o.castShadow = false;
+        o.receiveShadow = false;
+        // Painted after the yard and before the thermometer, which paints
+        // over whatever was drawn before it (see loadThermometer): a bird
+        // passing behind the post is hidden by it, not drawn over it.
+        o.renderOrder = -0.85;
+      });
+      const root = new THREE.Group();
+      root.add(model);
+      root.scale.setScalar(plan.span);
+      root.visible = false;
+      this.scene.add(root);
+      const part = (name: string) => {
+        const o = model.getObjectByName(name);
+        if (!o) throw new Error(`the ${kind.shape} model has no part "${name}"`);
+        return o;
+      };
+      return {
+        root,
+        body: part("body"),
+        head: part("head"),
+        tail: part("tail"),
+        wings: [part("wing_L_1"), part("wing_L_2"), part("wing_R_1"), part("wing_R_2")],
+        materials,
+      };
+    });
+    const label = document.createElement("div");
+    label.textContent = caption ? `${bird.species_common}\n${caption}` : bird.species_common;
+    label.style.cssText = LABEL_CSS;
+    this.labels.appendChild(label);
+    // Heard again before the last pass is out of sight: that one goes on.
+    this.passes.push({ bird, plan, t: 0, birds, label, seen: false });
+    return plan;
+  }
+
+  /** How many passes are in the sky. */
+  get flying(): number {
+    return this.passes.length;
+  }
+
+  /** Clear the sky: for a switch between live and a replay. */
+  clearFlyovers(): void {
+    this.flyWaiting = [];
+    for (const pass of [...this.passes]) this.endPass(pass, false);
+  }
+
+  /** The bird passing over at this point of the canvas, or null. Its circle
+   * is generous: it is moving, and the audience includes older hands. */
+  pickFlyover(x: number, y: number): Overhead | null {
+    const targets: TapTarget[] = [];
+    this.passes.forEach((pass, i) => {
+      for (const f of pass.birds) {
+        if (!f.root.visible) continue;
+        const p = f.root.position;
+        this.tmp.copy(p).project(this.camera);
+        const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
+        const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+        this.tmp.set(p.x + pass.plan.span / 2, p.y, p.z).project(this.camera);
+        const r = Math.abs((this.tmp.x * 0.5 + 0.5) * this.width - cx);
+        targets.push({ id: String(i), x: cx, y: cy, r: Math.max(r, TAP_MIN_RADIUS * 1.4) });
+      }
+    });
+    const hit = tappedBird(targets, x, y);
+    return hit === null ? null : (this.passes[Number(hit)]?.bird ?? null);
+  }
+
+  private endPass(pass: Pass, told = true): void {
+    for (const f of pass.birds) {
+      this.scene.remove(f.root);
+      for (const m of f.materials) m.dispose();
+    }
+    pass.label.remove();
+    this.passes = this.passes.filter((p) => p !== pass);
+    if (told) this.events.onFlownOver?.(pass.bird.species_sci);
+  }
+
+  private flyPasses(dt: number): void {
+    for (const pass of [...this.passes]) {
+      pass.t += dt;
+      if (pass.t > pass.plan.durationS) {
+        this.endPass(pass);
+        continue;
+      }
+      pass.birds.forEach((f, i) => {
+        const pose = flyoverPose(pass.plan, i, pass.t);
+        f.root.visible = pose !== null;
+        if (!pose) return;
+        f.root.position.set(pose.x, pose.y, pose.z);
+        // Seen side on from the ground, a wing is a line. A bird over the
+        // yard is shown tipped toward the viewer, the wing nearer them
+        // raised, so its spread wings and its underside are seen: the
+        // view of a hawk overhead.
+        const cx = this.camera.position.x - pose.x;
+        const cz = this.camera.position.z - pose.z;
+        const near = (Math.cos(pose.heading) * cx - Math.sin(pose.heading) * cz) / Math.max(0.001, Math.hypot(cx, cz));
+        // Yaw to its heading, then the nose up or down, then the bank.
+        f.root.rotation.set(-pose.pitch, pose.heading, pose.bank + SHOW_TILT * near, "YXZ");
+        f.head.rotation.set(0, -pose.bank * 0.4, 0);
+        f.tail.scale.set(1 + pose.fan * 0.45, 1, 1);
+        f.tail.rotation.x = -pose.pitch * 0.5;
+        const [l1, l2, r1, r2] = f.wings;
+        l1.rotation.z = pose.arm;
+        l2.rotation.z = pose.hand;
+        r1.rotation.z = -pose.arm;
+        r2.rotation.z = -pose.hand;
+      });
+    }
+  }
+
+  /** A pass's name rides under its leader while the leader is in sight. */
+  private placeFlyLabels(): void {
+    for (const pass of this.passes) {
+      const lead = pass.birds.find((f) => f.root.visible);
+      if (!lead) {
+        pass.label.style.opacity = "0";
+        continue;
+      }
+      const p = lead.root.position;
+      this.tmp.set(p.x, p.y - pass.plan.span * 0.28, p.z).project(this.camera);
+      const x = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      const inside = x > this.width * 0.04 && x < this.width * 0.96 && y > 0 && y < this.height;
+      if (inside) pass.seen = true;
+      pass.label.style.opacity = inside ? "1" : "0";
+      pass.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,0)`;
+    }
+  }
+
   /** Stop a bird's song where it is, without the end-of-song callback:
    * for a filler song cut short by a real one. */
   hush(species_sci: string) {
@@ -1020,6 +1244,7 @@ export class FeederStage {
     this.clock += dt;
     this.swayCage(dt);
     for (const a of [...this.actors.values()]) this.animate(a, dt);
+    this.flyPasses(dt);
     this.dropSeeds(dt);
     this.driftSnow(dt);
     this.settleThermometer(dt);
@@ -1028,12 +1253,14 @@ export class FeederStage {
     this.placeThermometer(dt);
     this.renderer.render(this.scene, this.camera);
     this.placeLabels();
+    this.placeFlyLabels();
   }
 
   dispose(): void {
     this.disposed = true;
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
+    this.clearFlyovers();
     (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;

@@ -67,7 +67,9 @@ import {
   perchPan,
   type FeederBird,
   type FeederStep,
+  type Overhead,
 } from "@/lib/feeder";
+import { flyoverClipAt, flyoverDue, flyoverPan, type FlyPlan } from "@/lib/feederFlyover";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
@@ -81,7 +83,7 @@ import {
   type WeatherSample,
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
-import { LOOK_ENTRIES } from "@/lib/feederSpecies";
+import { LOOK_ENTRIES, flyKind } from "@/lib/feederSpecies";
 import { FeederCard } from "./FeederCard";
 import { FeederStage, type Song } from "./feederStage";
 
@@ -116,6 +118,8 @@ export type FeederSceneProps = {
   chatDemo?: boolean;
   /** The demo's cast is the ground birds and a few others (?ground=1, #794). */
   groundDemo?: boolean;
+  /** The demo's cast is birds that fly over and a few others (?flyover=1, #803). */
+  flyoverDemo?: boolean;
   debug: boolean;
 };
 
@@ -219,6 +223,24 @@ const DEMO_CAST: [string, string][] = [
   ["Zenaida macroura", "Mourning Dove"],
 ];
 
+/** The flyovers' demo (#803): one of each way of crossing the sky, with a
+ * few birds at the feeder under them. */
+const FLY_CAST: [string, string][] = [
+  ["Buteo jamaicensis", "Red-tailed Hawk"],
+  ["Poecile atricapillus", "Black-capped Chickadee"],
+  ["Branta canadensis", "Canada Goose"],
+  ["Ardea herodias", "Great Blue Heron"],
+  ["Cardinalis cardinalis", "Northern Cardinal"],
+  ["Tachycineta bicolor", "Tree Swallow"],
+  ["Haliaeetus leucocephalus", "Bald Eagle"],
+  ["Cygnus columbianus", "Tundra Swan"],
+  ["Junco hyemalis", "Dark-eyed Junco"],
+  ["Falco columbarius", "Merlin"],
+  ["Strix varia", "Barred Owl"],
+  ["Antigone canadensis", "Sandhill Crane"],
+  ["Larus argentatus", "Herring Gull"],
+];
+
 /** The ground birds' demo (#794): a turkey and a pheasant among the rest. */
 const GROUND_CAST: [string, string][] = [
   ["Meleagris gallopavo", "Wild Turkey"],
@@ -320,6 +342,7 @@ export function FeederScene({
   windMph = null,
   chatDemo = false,
   groundDemo = false,
+  flyoverDemo = false,
   debug,
 }: FeederSceneProps) {
   /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
@@ -332,8 +355,11 @@ export function FeederScene({
     goLive: () => void;
     replay: (p: BusyPeriod, visit?: SpecialVisit) => void;
     joinSongs: () => void;
-    /** The bird at a point of the canvas, if one is perched there. */
-    pick: (x: number, y: number) => { sci: string; common: string } | null;
+    /** The bird at a point of the canvas, if one is perched there, or
+     * passing over (#803). */
+    pick: (x: number, y: number) => { sci: string; common: string; over?: Overhead } | null;
+    /** Send a bird that flew over across the sky again, from its card. */
+    flyAgain: (bird: Overhead) => void;
     focus: (sci: string | null) => void;
     singNow: (sci: string) => void;
     /** The species' saved best recordings from its card: press 0 plays the
@@ -344,7 +370,7 @@ export function FeederScene({
     poke: (x: number, y: number) => void;
   } | null>(null);
   /** The bird whose card is up (#752), and whether it is still here. */
-  const [card, setCard] = useState<{ sci: string; common: string } | null>(null);
+  const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead } | null>(null);
   const [cardHere, setCardHere] = useState(true);
   const cardRef = useRef<string | null>(null);
   /** How many times "Best song" has been pressed on this card. */
@@ -367,6 +393,8 @@ export function FeederScene({
   const [featured, setFeatured] = useState<SpecialVisit | null>(null);
   const [visitsToday, setVisitsToday] = useState(0);
   const [picking, setPicking] = useState(false);
+  /** The last bird heard passing over (#803): its chip, for five minutes. */
+  const [flown, setFlown] = useState<Overhead | null>(null);
   /** A bird that arrived for real while a replay was on screen. */
   const [arrival, setArrival] = useState<string | null>(null);
   // The "just arrived" alert shows for ten seconds, then fades (#776).
@@ -390,6 +418,13 @@ export function FeederScene({
     let replayed: FeederBird[] = [];
     const replayedAt = new Map<string, number>();
     let mode: "live" | "replay" = "live";
+    /** When each species last flew over the live feeder, epoch seconds,
+     * and how many times this special visitor has crossed (#803). */
+    const lastPass = new Map<string, number>();
+    const replayedOver = new Map<string, Overhead>();
+    let specialPasses = 0;
+    /** Bumped when the sky is cleared, so a pass's late sound is dropped. */
+    let skyGen = 0;
     let replayTimers: ReturnType<typeof setTimeout>[] = [];
     let cuesLeft = 0;
     /** When the live feeder last had a bird, or a replay last ended, ms. */
@@ -458,6 +493,15 @@ export function FeederScene({
           playClink(sound.ctx, sound.master, level, perchPan(layout, SUET_PERCH));
           if (debug) console.info("[feeder] sound clink", level.toFixed(2));
         },
+        onFlownOver: (sci) => {
+          // A special visitor that flies over (#759, #803) crosses twice:
+          // its replay is about it alone, and one pass is soon over.
+          if (mode === "replay" && special?.event.species_sci === sci && specialPasses < 2) {
+            specialPasses++;
+            const o = replayedOver.get(sci);
+            if (o) flyOver(o, specialPasses * 7919);
+          }
+        },
         onGone: (sci) => {
           if (!onStage().some((b) => b.species_sci === sci)) {
             due.delete(sci);
@@ -495,6 +539,8 @@ export function FeederScene({
           );
         } else if (change.kind === "move") {
           stage.move(change.bird);
+        } else if (change.kind === "flyover") {
+          flyOver(change.bird);
         } else if (change.kind === "heard") {
           stage.heard(change.bird);
           // A new visit has a new clip: sing it as soon as the bird is free.
@@ -507,6 +553,56 @@ export function FeederScene({
           stage.leave(change.species_sci);
         }
       }
+    }
+
+    /** A bird passing over (#803): across the sky, with its clip panned
+     * along with it. Live, a species flies at most once a minute and a
+     * half, and only when it was heard just now; in a replay it always
+     * flies. `seed` varies a pass flown again. */
+    function flyOver(o: Overhead, seed?: number) {
+      const sci = o.species_sci;
+      if (mode === "live") {
+        if (seed === undefined && !flyoverDue(lastPass.get(sci), o.ts, Math.floor(Date.now() / 1000))) return;
+        lastPass.set(sci, o.ts);
+      } else {
+        replayedOver.set(sci, o);
+      }
+      // A bird overhead is something to watch: no replay starts under it.
+      quietSince = Date.now();
+      const at = mode === "replay" ? replayedAt.get(sci) : undefined;
+      const plan = stage.flyover(o, at === undefined ? "" : clockText(at), seed);
+      if (plan) void soundPass(o, plan);
+    }
+
+    /** The pass's clip, heard while the bird is overhead and panned from
+     * the side it came in on to the side it leaves by. */
+    async function soundPass(o: Overhead, plan: FlyPlan) {
+      const gen = skyGen;
+      const t0 = performance.now();
+      const voice = await songOf({
+        species_sci: o.species_sci,
+        species_common: o.species_common,
+        perch: 0,
+        arrived_ts: o.ts,
+        last_heard_ts: o.ts,
+        clip: o.clip,
+      });
+      if (!voice || dead || gen !== skyGen) return;
+      const atS = flyoverClipAt(plan, voice.durationS);
+      const pans = Array.from({ length: 16 }, (_, k) => flyoverPan(plan, atS + (k / 15) * voice.durationS));
+      const play = () => {
+        if (dead || gen !== skyGen) return;
+        const sound = soundRef.current;
+        if (sound && sound.ctx.state === "running") {
+          playVoice(sound, voice, pans[0], 0, 1, pans);
+        } else {
+          // Sound off: heard from where it has got to if it comes on.
+          const mute = { voice, pan: pans[8], t0: performance.now() };
+          muted.add(mute);
+          setTimeout(() => muted.delete(mute), voice.durationS * 1000);
+        }
+      };
+      setTimeout(play, Math.max(0, atS * 1000 - (performance.now() - t0)));
     }
 
     /** The live feeder moved. On screen if live is what is showing; if a
@@ -547,6 +643,11 @@ export function FeederScene({
         prev && prev.ts > event.ts ? prev : { name: event.species_common, ts: event.ts },
       );
       remember([event]);
+      if (flyKind(event.species_sci)) {
+        // Its chip (#803), whatever is on screen: it is there on going live.
+        const o: Overhead = { species_sci: event.species_sci, species_common: event.species_common, ts: event.ts, clip: event.clip ?? null };
+        setFlown((prev) => (prev && prev.ts > o.ts ? prev : o));
+      }
       applyLive(hearBird(live, event));
       // A bird the roster does not know, or knows only a few visits of, may
       // have just become a special visitor: ask again once the store has it.
@@ -561,6 +662,10 @@ export function FeederScene({
 
     function clearStage() {
       for (const b of onStage()) stage.leave(b.species_sci);
+      stage.clearFlyovers();
+      skyGen++;
+      replayedOver.clear();
+      specialPasses = 0;
       due.clear();
       unsung.clear();
       muted.clear();
@@ -627,8 +732,11 @@ export function FeederScene({
       pick: (x, y) => {
         const sci = stage.pick(x, y);
         const bird = sci ? onStage().find((b) => b.species_sci === sci) : undefined;
-        return bird ? { sci: bird.species_sci, common: bird.species_common } : null;
+        if (bird) return { sci: bird.species_sci, common: bird.species_common };
+        const over = stage.pickFlyover(x, y);
+        return over ? { sci: over.species_sci, common: over.species_common, over } : null;
       },
+      flyAgain: (o) => flyOver(o, Math.floor(Math.random() * 1e9)),
       focus: (sci) => stage.setFocus(sci),
       singBest: (sci, press) => void singBest(sci, press),
       touching: (x, y) => stage.touching(x, y) !== null,
@@ -791,7 +899,7 @@ export function FeederScene({
     /** Play a clip from `fromS` seconds in, up for the notes and down
      * between them, from where its bird sits. Returns the audio clock's
      * time at which the clip's own zero falls. */
-    function playVoice(sound: Sound, voice: Voice, pan: number, fromS: number, level = 1): number {
+    function playVoice(sound: Sound, voice: Voice, pan: number, fromS: number, level = 1, pans?: number[]): number {
       const buffer = sound.ctx.createBuffer(1, voice.samples.length, voice.sampleRate);
       buffer.getChannelData(0).set(voice.samples);
       const source = sound.ctx.createBufferSource();
@@ -807,6 +915,8 @@ export function FeederScene({
       gain.gain.setValueCurveAtTime(curve, start, Math.max(0.05, voice.durationS - fromS));
       const panner = sound.ctx.createStereoPanner();
       panner.pan.value = pan;
+      // A bird passing over (#803) is heard moving across.
+      if (pans && pans.length > 1) panner.pan.setValueCurveAtTime(pans, start, Math.max(0.05, voice.durationS - fromS));
       source.connect(gain).connect(panner).connect(sound.master);
       source.start(start, fromS);
       lastSource = source;
@@ -1233,7 +1343,7 @@ export function FeederScene({
           show(left);
         }
         // The last bird of the replay has gone: back to the feeder itself.
-        if (cuesLeft === 0 && replayed.length === 0) goLive();
+        if (cuesLeft === 0 && replayed.length === 0 && stage.flying === 0) goLive();
       } else if (
         live.length === 0 &&
         !dark &&
@@ -1300,7 +1410,9 @@ export function FeederScene({
           ? LOOK_ENTRIES.map((e) => [e.species_sci, e.species_common])
           : groundDemo
             ? GROUND_CAST
-            : DEMO_CAST;
+            : flyoverDemo
+              ? FLY_CAST
+              : DEMO_CAST;
       // A made-up morning to replay: three busy spells earlier today.
       const nowS = Math.floor(Date.now() / 1000);
       const earlier: BirdEvent[] = [];
@@ -1363,6 +1475,14 @@ export function FeederScene({
             );
           }
           const nowS = Math.floor(Date.now() / 1000);
+          // The last bird to pass over in the window keeps its chip (#803).
+          const over = rows
+            .filter((e) => flyKind(e.species_sci) && nowS - e.ts < presentS)
+            .reduce<BirdEvent | null>((a, b) => (a && a.ts > b.ts ? a : b), null);
+          if (over) {
+            const o: Overhead = { species_sci: over.species_sci, species_common: over.species_common, ts: over.ts, clip: over.clip ?? null };
+            setFlown((prev) => (prev && prev.ts > o.ts ? prev : o));
+          }
           const here = birdsFromRecent(rows, nowS, presentS);
           // Live arrivals may have beaten the record: they keep their place.
           let step: FeederStep = { birds: live, changes: [] };
@@ -1409,6 +1529,8 @@ export function FeederScene({
     stage.loadThermometer().catch((err) => console.debug("[feeder] thermometer", err));
     // Nor on the ground birds' models (#794): a turkey walks in when its own has come.
     stage.loadGroundBirds().catch((err) => console.debug("[feeder] ground birds", err));
+    // Nor on the birds that fly over (#803).
+    stage.loadFliers().catch((err) => console.debug("[feeder] fliers", err));
     stage
       .load()
       .then(() => {
@@ -1426,7 +1548,7 @@ export function FeederScene({
       .catch((err) => console.error("[feeder] model", err));
 
     if (debug) {
-      (window as unknown as Record<string, unknown>).__feeder = { stage, hear, sounds: { playTick, playClink, playDrip, Rain } };
+      (window as unknown as Record<string, unknown>).__feeder = { stage, hear, demoEvent, sounds: { playTick, playClink, playDrip, Rain } };
     }
 
     return () => {
@@ -1444,7 +1566,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -1476,11 +1598,13 @@ export function FeederScene({
     [],
   );
 
-  function openCard(bird: { sci: string; common: string }) {
+  function openCard(bird: { sci: string; common: string; over?: Overhead }) {
     if (cardRef.current !== bird.sci) bestPressRef.current = { sci: bird.sci, n: 0 };
     cardRef.current = bird.sci;
     setCard(bird);
-    setCardHere(true);
+    // A bird that flew over is not at the feeder to be asked to sing; its
+    // saved best songs still play from the card.
+    setCardHere(!bird.over);
     setPicking(false);
     controlsRef.current?.focus(bird.sci);
   }
@@ -1591,6 +1715,17 @@ export function FeederScene({
                 ? `★ ${specialLabel(featured.kind)}: ${featured.event.species_common}, ${specialWhen(featured.event.ts, now)}`
                 : `Replay: ${periodTitle(replaying, now)}`}
           </p>
+          {/* The last bird to pass over (#803), for five minutes: a tap opens
+              its card, which can send it over again. */}
+          {live && flown && now - flown.ts < presentS && !card && (
+            <button
+              type="button"
+              onClick={() => openCard({ sci: flown.species_sci, common: flown.species_common, over: flown })}
+              className={`${panel} pointer-events-auto min-h-12 cursor-pointer px-4 py-2 text-center font-mono text-base tracking-normal sm:text-lg sm:tracking-wide`}
+            >
+              Flew over: <span className="font-semibold">{flown.species_common}</span>, {clockText(flown.ts)}
+            </button>
+          )}
           {!live && arrival && (
             <div
               key={arrival}
@@ -1753,13 +1888,16 @@ export function FeederScene({
           entry={roster[card.sci] ?? null}
           here={cardHere}
           lastHeard={
-            cardHere
+            card.over
+              ? `Flew over ${agoText(Math.max(0, now - card.over.ts))}`
+              : cardHere
               ? "Here now"
               : roster[card.sci]?.last_ts
                 ? agoText(Math.max(0, now - (roster[card.sci].last_ts ?? now)))
                 : null
           }
           onSong={singFromCard}
+          onFlyAgain={card.over ? () => controlsRef.current?.flyAgain(card.over!) : undefined}
           onClose={closeCard}
         />
       )}

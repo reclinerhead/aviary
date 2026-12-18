@@ -199,8 +199,8 @@ export function suetAppeal(species_sci: string): 0 | 1 | 2 {
 // the Aviary does not fly up to a shelf: it has a model of its own
 // (tools/blender/gamebird.py, one script in three shapes) and comes in on
 // foot to feed on the ground under the feeder. By genus. Other ground birds
-// (grouse, quail) and the long-necked waterfowl (geese, swans) stay on the
-// songbird until they have a shape.
+// (grouse, quail) stay on the songbird until they have a shape; geese and
+// swans fly over (#803, below).
 export type GroundKind = "turkey" | "pheasant" | "duck";
 
 const DUCKS = [
@@ -222,3 +222,110 @@ export function groundKind(species_sci: string): GroundKind | null {
 
 /** Every species with its own look, for the demo's cast. */
 export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.species_sci);
+
+// Who flies over (#803). A hawk, a skein of geese or a heron heard by the
+// Aviary is a bird passing over the yard, not one coming down to it: it is
+// drawn crossing the sky above the feeder, once, and never takes a perch.
+// By genus, like the ground birds. Each has a shape (a model of its own,
+// tools/blender/flier.py), a way of flying, a wingspan in scene units (a
+// songbird is drawn about 1.2 across, and a
+// bird overhead is drawn smaller than life beside it: it is high and far), and how many fly together.
+//
+//   soar     circles on still wings as it drifts across: the buteos,
+//            eagles, the osprey, the vultures, and a hawk of the woods
+//            (an accipiter) flap-flap-gliding between circles
+//   dash     fast and straight on quick wingbeats: falcons, shorebirds,
+//            the kingfisher
+//   glide    slow and quiet, low over the yard, deep soft beats: owls
+//   skein    a V that holds its shape, honking: geese
+//   line     a loose line, slow deep beats: swans, cranes
+//   flap     one bird on steady beats: herons, gulls, terns, the loon
+//   dart     a few birds twisting and swooping after insects: swallows,
+//            martins, swifts, the nighthawk
+//
+// `neck` is the region a long neck is painted from (the models' own `neck`
+// material): the black of a Canada Goose's crown, a swan's white throat.
+export type FlyShape = "hawk" | "falcon" | "owl" | "goose" | "crane" | "heron";
+export type FlyStyle = "soar" | "dash" | "glide" | "skein" | "line" | "flap" | "dart";
+
+export type FlyKind = {
+  shape: FlyShape;
+  style: FlyStyle;
+  /** Wingspan, scene units. */
+  span: number;
+  /** How many fly together: the fewest and the most. */
+  flock: readonly [number, number];
+  neck?: Region;
+};
+
+const fly = (
+  shape: FlyShape,
+  style: FlyStyle,
+  span: number,
+  flock: readonly [number, number] = [1, 1],
+  neck?: Region,
+): FlyKind => ({ shape, style, span, flock, ...(neck ? { neck } : {}) });
+
+const SWALLOWS = ["Hirundo", "Tachycineta", "Petrochelidon", "Stelgidopteryx", "Riparia", "Progne"];
+const SHOREBIRDS = ["Charadrius", "Tringa", "Calidris", "Actitis", "Limosa", "Numenius", "Pluvialis", "Bartramia", "Gallinago", "Scolopax"];
+
+const FLY_KINDS: Readonly<Record<string, FlyKind>> = {
+  // Birds of prey.
+  Buteo: fly("hawk", "soar", 2.4),
+  Haliaeetus: fly("hawk", "soar", 3.0),
+  Aquila: fly("hawk", "soar", 3.0),
+  Pandion: fly("hawk", "soar", 2.6),
+  Circus: fly("hawk", "soar", 2.3),
+  Cathartes: fly("hawk", "soar", 3.0),
+  Coragyps: fly("hawk", "soar", 2.8),
+  Accipiter: fly("hawk", "soar", 1.7),
+  Astur: fly("hawk", "soar", 1.9),
+  Falco: fly("falcon", "dash", 1.4),
+  // Owls.
+  Strix: fly("owl", "glide", 2.1),
+  Bubo: fly("owl", "glide", 2.4),
+  Tyto: fly("owl", "glide", 2.0),
+  Asio: fly("owl", "glide", 1.9),
+  Megascops: fly("owl", "glide", 1.2),
+  Aegolius: fly("owl", "glide", 1.0),
+  // Geese, swans, cranes, the loon, cormorants.
+  Branta: fly("goose", "skein", 2.6, [5, 9], "crown"),
+  Anser: fly("goose", "skein", 2.6, [5, 9], "crown"),
+  Chen: fly("goose", "skein", 2.4, [5, 9], "crown"),
+  Anser_caerulescens: fly("goose", "skein", 2.4, [5, 9], "throat"),
+  Cygnus: fly("goose", "line", 3.0, [2, 4], "throat"),
+  Antigone: fly("crane", "line", 3.0, [2, 4], "breast"),
+  Grus: fly("crane", "line", 3.0, [2, 4], "breast"),
+  Gavia: fly("goose", "flap", 2.2, [1, 1], "crown"),
+  Phalacrocorax: fly("goose", "skein", 2.2, [3, 7], "back"),
+  Nannopterum: fly("goose", "skein", 2.2, [3, 7], "back"),
+  // Herons and egrets.
+  Ardea: fly("heron", "flap", 2.7, [1, 1], "breast"),
+  Egretta: fly("heron", "flap", 2.0, [1, 1], "throat"),
+  Nycticorax: fly("heron", "flap", 2.0, [1, 1], "breast"),
+  Butorides: fly("heron", "flap", 1.4, [1, 1], "breast"),
+  Botaurus: fly("heron", "flap", 2.0, [1, 1], "breast"),
+  // Gulls and terns.
+  Larus: fly("falcon", "flap", 2.4, [1, 3]),
+  Leucophaeus: fly("falcon", "flap", 1.9, [1, 3]),
+  Hydroprogne: fly("falcon", "flap", 2.1, [1, 2]),
+  Sterna: fly("falcon", "flap", 1.7, [1, 2]),
+  // The aerial insect-eaters.
+  ...Object.fromEntries(SWALLOWS.map((genus) => [genus, fly("falcon", "dart", 0.85, [2, 4])])),
+  Chaetura: fly("falcon", "dart", 0.8, [2, 4]),
+  Chordeiles: fly("falcon", "dart", 1.2, [1, 2]),
+  // Shorebirds and the kingfisher, calling as they go over.
+  ...Object.fromEntries(SHOREBIRDS.map((genus) => [genus, fly("falcon", "dash", 1.0, [1, 4])])),
+  Megaceryle: fly("falcon", "dash", 1.2),
+};
+
+/** How a species crosses the sky, or null for a bird that comes to the
+ * feeder (or the ground under it) like any other. A species entry
+ * (genus_species) wins over its genus: a Snow Goose's neck is white. */
+export function flyKind(species_sci: string): FlyKind | null {
+  const [genus, species] = species_sci.split(" ");
+  return FLY_KINDS[`${genus}_${species}`] ?? FLY_KINDS[genus] ?? null;
+}
+
+/** The shapes, for the stage's models. */
+export const FLY_SHAPES: readonly FlyShape[] = ["hawk", "falcon", "owl", "goose", "crane", "heron"];
