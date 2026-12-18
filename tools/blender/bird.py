@@ -790,14 +790,16 @@ def wing_marks(inner, outer):
         0.042,
         MARK_PREFIX + "wingpatch",
     )
-    # Two bars across the wing, each leaning back toward its trailing edge:
-    # the tips of two rows of coverts, as they show on a folded wing.
-    for x in (0.12, 0.26):
-        inner.plate(
-            [(x - 0.04, -0.092), (x + 0.04, -0.092), (x + 0.12, 0.15), (x + 0.04, 0.15)],
-            0.044,
-            MARK_PREFIX + "wingbars",
-        )
+    # Two bars: the pale tips of two rows of coverts. A covert row runs
+    # out along the span, parallel to the leading edge, so on the folded
+    # wing the bars lie along the bird, one above the other, the way they
+    # show on a goldfinch or a sparrow. (Bars across the span would stand
+    # upright on the folded wing, which no bird has.) The lower bar, the
+    # greater coverts', is the longer: it runs on past the wrist.
+    bars = MARK_PREFIX + "wingbars"
+    strip(inner, 0.0, 0.40, COVERT_EDGE + 0.006, COVERT_EDGE + 0.006, 0.036, 0.05, bars)
+    strip(outer, 0.0, 0.16, COVERT_EDGE + 0.006, COVERT_EDGE - 0.002, 0.034, 0.046, bars)
+    strip(inner, 0.05, 0.40, -0.052, -0.048, 0.03, 0.05, bars)
     # Spots in rows across the flight feathers, each row set off from the
     # last, closing up toward the tip as the feathers do.
     spots = MARK_PREFIX + "wingspots"
