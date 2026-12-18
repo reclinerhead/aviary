@@ -84,7 +84,7 @@ import {
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES, flyKind } from "@/lib/feederSpecies";
-import { CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
+import { CRITTER_BUSY_GAP_S, CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
 import { FeederCard } from "./FeederCard";
 import { FeederStage, type Song } from "./feederStage";
 
@@ -373,6 +373,7 @@ export function FeederScene({
     /** Scenery that answers a tap: is there any here, and tap it. */
     touching: (x: number, y: number) => boolean;
     poke: (x: number, y: number) => void;
+    shoo: (x: number, y: number) => boolean;
   } | null>(null);
   /** The bird whose card is up (#752), and whether it is still here. */
   const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead } | null>(null);
@@ -533,8 +534,12 @@ export function FeederScene({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      // Toward the cursor (#837): the point under it stays under it.
+      const box = canvas.getBoundingClientRect();
+      const ux = ((e.clientX - box.left) / box.width) * 2 - 1;
+      const uy = 1 - ((e.clientY - box.top) / box.height) * 2;
       // A trackpad pinch arrives as a wheel with ctrl held: larger steps.
-      stage.wheel(e.ctrlKey ? dy * 4 : dy);
+      stage.wheel(e.ctrlKey ? dy * 4 : dy, ux, uy);
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
 
@@ -763,6 +768,7 @@ export function FeederScene({
       singBest: (sci, press) => void singBest(sci, press),
       touching: (x, y) => stage.touching(x, y) !== null,
       poke: (x, y) => void stage.poke(x, y),
+      shoo: (x, y) => stage.shoo(x, y),
       // Asked for from its card: the bird sings as soon as it is free.
       singNow: (sci) => {
         if (due.get(sci) === Infinity || !onStage().some((b) => b.species_sci === sci)) return;
@@ -1394,11 +1400,17 @@ export function FeederScene({
           birds: live.length,
           dark,
           visiting: stage.critterVisiting,
+          groundBirds: stage.groundBirds,
           idleS: critterS ?? CRITTER_IDLE_S,
           gapS: critterS === null ? CRITTER_GAP_S : Math.max(30, critterS),
+          // With birds there too (#838): `?squirrel=` shortens this as well.
+          busyGapS: critterS === null ? CRITTER_BUSY_GAP_S : Math.max(30, critterS),
+          roll: critterS === null ? Math.random() : 0,
+          tickS: TICK_S,
         })
       ) {
-        // A quiet spell by day: a squirrel tries its luck at the post (#826).
+        // By day a squirrel tries its luck at the post (#826): in a quiet
+        // spell, and now and then with birds there too (#838).
         stage.critterVisit(Math.floor(Math.random() * 2 ** 31));
         noted();
       }
@@ -1674,6 +1686,8 @@ export function FeederScene({
     const y = e.clientY - box.top;
     const bird = controlsRef.current?.pick(x, y);
     if (bird) openCard(bird);
+    // The squirrel skitters off from a tap (#839), card or no card.
+    else if (controlsRef.current?.shoo(x, y)) return;
     else if (card) closeCard();
     // Not a bird, and no card to put away: the cage swings, the thermometer
     // drops its snow, seed goes over the edge (#769, #770, #771).

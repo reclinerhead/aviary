@@ -65,6 +65,7 @@ import {
   cardBlurb,
   focusFrame,
   lookFrame,
+  lookPan,
   stackLabels,
   LABEL_GAP,
   lookWheel,
@@ -1214,6 +1215,28 @@ describe("zooming the scene with the wheel (#831)", () => {
     const half = lookFrame(close, whole, (1 + whole.halfH / close.halfH) / 2, aspect);
     expect(Math.abs(half.cx - whole.cx)).toBeLessThan(Math.abs(close.cx - whole.cx));
     expect(Math.abs(half.cx - whole.cx)).toBeGreaterThan(0);
+  });
+
+  it("zooms toward the cursor, keeping the point under it still (#837)", () => {
+    // Cursor at the right, a third of the way up from the middle.
+    const ux = 0.8;
+    const uy = 0.3;
+    const under = { x: whole.cx + ux * whole.halfW, y: whole.cy + uy * whole.halfH };
+    for (const zoom of [0.6, 0.8, 1.3]) {
+      const next = lookFrame(whole, whole, zoom, aspect);
+      const pan = lookPan(whole, aspect, ux, uy, next);
+      const f = lookFrame(whole, whole, zoom, aspect, pan);
+      if (zoom < 1) {
+        expect(f.cx + ux * f.halfW).toBeCloseTo(under.x);
+        expect(f.cy + uy * f.halfH).toBeCloseTo(under.y);
+        expect(f.cx).toBeGreaterThan(whole.cx);
+      }
+      // Never off the scene: inside the furthest the wheel can see.
+      expect(f.cx + f.halfW).toBeLessThanOrEqual(whole.cx + whole.halfW * LOOK_ZOOM_REACH + 1e-9);
+    }
+    // The cursor in the middle is the plain zoom.
+    const next = lookFrame(whole, whole, 0.6, aspect);
+    expect(lookPan(whole, aspect, 0, 0, next)).toEqual({ x: 0, y: 0 });
   });
 
   it("closes in on the same middle", () => {
