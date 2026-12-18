@@ -22,7 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def good_reply(**over):
     body = {"plumage": "adult male, breeding", "crest": True, "size": 1.25,
-            "colors": {name: "#3F6FD0" for name in fl.REGION_NAMES}}
+            "colors": {name: "#3F6FD0" for name in fl.REGION_NAMES},
+            "marks": {}}
     body.update(over)
     return body
 
@@ -56,6 +57,40 @@ def test_the_regions_are_the_models_and_the_scenes():
         block = re.search(r"export const REGIONS = \[(.*?)\] as const",
                           f.read(), re.S)
     assert re.findall(r'"(\w+)"', block.group(1)) == list(fl.REGION_NAMES)
+
+
+def test_the_marks_are_the_models_and_the_scenes():
+    with open(os.path.join(HERE, "tools", "blender", "bird.py"),
+              encoding="utf-8") as f:
+        block = re.search(r"^MARKS = \{(.*?)^\}", f.read(), re.S | re.M)
+    assert re.findall(r'^\s+"(\w+)":', block.group(1), re.M) == list(
+        fl.MARK_NAMES)
+    with open(os.path.join(HERE, "web", "lib", "feederSpecies.ts"),
+              encoding="utf-8") as f:
+        block = re.search(r"export const MARKS = \[(.*?)\] as const",
+                          f.read(), re.S)
+    assert re.findall(r'"(\w+)"', block.group(1)) == list(fl.MARK_NAMES)
+    # A mark is never also a region: one name, one place in an entry.
+    assert not set(fl.MARK_NAMES) & set(fl.REGION_NAMES)
+
+
+def test_the_shipped_model_carries_every_mark_and_region():
+    """The committed songbird.glb is the script's: a mark the table names
+    and the file lacks would be a bird silently missing its stripe."""
+    import struct
+    with open(os.path.join(HERE, "web", "public", "models", "songbird.glb"),
+              "rb") as f:
+        data = f.read()
+    size = struct.unpack("<I", data[12:16])[0]
+    names = {m["name"] for m in json.loads(data[20:20 + size])["materials"]}
+    assert names == (set(fl.REGION_NAMES) | {"glint", "wingedge"}
+                     | {"mark_" + name for name in fl.MARK_NAMES})
+
+
+def test_the_prompt_places_every_mark_on_the_model():
+    for name, where in fl.MARKS:
+        assert f"- {name}: {where}" in fl.SYSTEM
+    assert '"marks": {' in fl.SYSTEM and str(fl.MAX_MARKS) in fl.SYSTEM
 
 
 def test_the_prompt_places_every_region_on_the_model():
@@ -104,6 +139,37 @@ def test_a_reply_parses_out_of_a_fence_or_prose():
     assert fl.parse_reply("{not json}") is None
     assert fl.parse_reply("[1, 2]") is None
     assert fl.parse_reply(None) is None
+
+
+def test_marks_are_kept_in_the_models_order_and_lowercased():
+    look, problems = fl.check_look(good_reply(
+        marks={"wingspots": "#F3F1EA", "eyestripe": "#1c1b1e"}),
+        need_marks=True)
+    assert problems == []
+    assert list(look["marks"].items()) == [("eyestripe", "#1c1b1e"),
+                                           ("wingspots", "#f3f1ea")]
+    assert fl.check_look(good_reply(), need_marks=True)[0]["marks"] == {}
+
+
+def test_a_bad_mark_fails_the_whole_reply():
+    look, problems = fl.check_look(good_reply(marks={"monocle": "#ffffff"}))
+    assert look is None and problems == ["unknown mark 'monocle'"]
+    look, problems = fl.check_look(good_reply(marks={"nape": "red"}))
+    assert look is None and problems[0].startswith("mark nape is not")
+    look, problems = fl.check_look(good_reply(marks=["nape"]))
+    assert look is None and problems == ["marks is not an object"]
+    many = {name: "#ffffff" for name in fl.MARK_NAMES[:fl.MAX_MARKS + 1]}
+    look, problems = fl.check_look(good_reply(marks=many))
+    assert look is None and "more than" in problems[0]
+
+
+def test_a_reply_must_say_its_marks_and_an_old_entry_need_not():
+    body = good_reply()
+    del body["marks"]
+    look, problems = fl.check_look(body)
+    assert problems == [] and "marks" not in look
+    look, problems = fl.check_look(body, need_marks=True)
+    assert look is None and problems == ["no marks object"]
 
 
 def test_an_unknown_region_fails_the_whole_reply():
@@ -173,7 +239,8 @@ def test_look_for_shows_the_model_the_portrait_and_writes_an_entry():
     assert writer.calls[0][2] == [("image/jpeg", b"jpeg")]
     assert list(entry) == ["species_sci", "species_common", "source", "model",
                            "generated", "basis", "plumage", "crest", "size",
-                           "colors"]
+                           "colors", "marks"]
+    assert entry["marks"] == {}
     assert entry["source"] == "generated" and entry["model"] == "anthropic/test"
     assert entry["generated"] == "2026-12-17"
     assert entry["basis"] == "portrait+description"
@@ -235,6 +302,25 @@ def test_refresh_names_one_species_whatever_the_table_holds():
     assert fl.todo([("A a", "Aa")], table, refresh="A a") == [("A a", "Aa")]
     # Not on any life list any more: the table's own name is used.
     assert fl.todo([], table, refresh="A a") == [("A a", "A A")]
+
+
+def test_refresh_takes_several_species_once_each():
+    table = {"version": 1, "species": [entry("A a"), entry("B b"),
+                                       entry("H h", source="hand")]}
+    assert fl.todo([("B b", "Bb")], table,
+                   refresh=["B b", "A a", "B b", "H h"]) == \
+        [("B b", "Bb"), ("A a", "A A")]
+
+
+def test_a_marks_run_redoes_generated_looks_older_than_the_marks():
+    old = entry("A a")
+    del old["marks"]
+    hand = entry("H h", source="hand")
+    del hand["marks"]
+    table = {"version": 1, "species": [old, entry("B b"), hand]}
+    union = [("A a", "Aa"), ("B b", "Bb"), ("N n", "Nn")]
+    assert fl.todo(union, table) == [("N n", "Nn")]
+    assert fl.todo(union, table, marks=True) == [("N n", "Nn"), ("A a", "Aa")]
 
 
 def test_a_hand_corrected_entry_survives_a_plain_run_and_a_refresh():

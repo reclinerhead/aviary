@@ -46,7 +46,7 @@ function drawLooks(
       for (const { key, look } of looks) {
         if (dead) break;
         const bird = model.clone(true);
-        const materials = dressBird(bird, look.colors, rim);
+        const materials = dressBird(bird, look.colors, rim, look.marks);
         poseAtRest(bird, Boolean(look.crest));
         const root = new THREE.Group();
         root.add(bird);
@@ -123,6 +123,20 @@ function Card({ entry, shot }: { entry: LookEntry; shot: string | undefined }) {
           {entry.plumage ?? "no plumage note"} · size {entry.size}
           {entry.crest ? " · crest" : ""}
         </p>
+        {entry.marks && Object.keys(entry.marks).length > 0 && (
+          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-neutral-600">
+            {Object.entries(entry.marks).map(([mark, color]) => (
+              <span key={mark} className="inline-flex items-center gap-1">
+                <span
+                  className="inline-block h-2.5 w-2.5 rounded-sm border border-black/20"
+                  style={{ background: color }}
+                  aria-hidden="true"
+                />
+                {mark}
+              </span>
+            ))}
+          </p>
+        )}
         <div className="mt-2 flex gap-px" aria-hidden="true">
           {REGIONS.map((region) => (
             <span

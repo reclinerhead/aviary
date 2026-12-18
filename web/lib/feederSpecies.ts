@@ -35,9 +35,42 @@ export const REGIONS = [
 
 export type Region = (typeof REGIONS)[number];
 
+/** The model's marks (#801): what a flat colour per region cannot say, such
+ * as an eye stripe, a nape patch or spots on the wing. Each is geometry
+ * the model already carries (material `mark_<name>`, bird.py's MARKS),
+ * hidden unless a species gives it a colour. The names are a contract
+ * with bird.py and tools/feeder_looks.py. */
+export const MARKS = [
+  "eyestripe",
+  "eyebrow",
+  "moustache",
+  "eyering",
+  "crownstripe",
+  "forehead",
+  "nape",
+  "bib",
+  "backstripe",
+  "backbars",
+  "rump",
+  "flanks",
+  "streaks",
+  "spots",
+  "wingbars",
+  "wingspots",
+  "wingpatch",
+  "tailsides",
+] as const;
+
+export type Mark = (typeof MARKS)[number];
+
+/** A mark's material on the model is this, then its name. */
+export const MARK_PREFIX = "mark_";
+
 export type SpeciesLook = {
   /** Colours for the regions that differ from the plain bird. */
   colors: Partial<Record<Region, string>>;
+  /** The marks this species shows, each with its colour; none is usual. */
+  marks?: Partial<Record<Mark, string>>;
   crest?: boolean;
   /** Size against the plain bird (a sparrow-sized 1). Kept gentle: a true
    * crow beside a true chickadee would not fit one feeder. */
@@ -60,6 +93,9 @@ export type LookEntry = {
   crest: boolean;
   size: number;
   colors: Record<string, string>;
+  /** The marks it shows and their colours; absent on an entry written
+   * before the model had marks. */
+  marks?: Record<string, string | undefined>;
 };
 
 /** Every entry in the table, in the file's order (by scientific name). */
@@ -76,7 +112,12 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
     const color = entry.colors[region];
     if (typeof color === "string" && HEX.test(color)) colors[region] = color;
   }
-  return { colors, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
+  const marks: Partial<Record<Mark, string>> = {};
+  for (const mark of MARKS) {
+    const color = entry.marks?.[mark];
+    if (typeof color === "string" && HEX.test(color)) marks[mark] = color;
+  }
+  return { colors, marks, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
 }
 
 const LOOKS: ReadonlyMap<string, SpeciesLook> = new Map(LOOK_ENTRIES.map((e) => [e.species_sci, lookFrom(e)]));
