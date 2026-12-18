@@ -329,3 +329,23 @@ export function flyKind(species_sci: string): FlyKind | null {
 
 /** The shapes, for the stage's models. */
 export const FLY_SHAPES: readonly FlyShape[] = ["hawk", "falcon", "owl", "goose", "crane", "heron"];
+
+// --- The bird on a species page (#812) ----------------------------------------
+
+/** How a species is shown: perched on a branch like the feeder's songbirds,
+ * standing on the ground like its turkeys and ducks, or in the air like the
+ * hawks and geese that only ever pass over it. */
+export type BirdShow =
+  | { kind: "perch" }
+  | { kind: "ground"; ground: GroundKind }
+  | { kind: "flier"; fly: FlyKind };
+
+/** The same choice the feeder makes, by genus: a bird that walks under the
+ * feeder stands here, one that flies over flies here, and the rest perch. */
+export function birdShow(species_sci: string): BirdShow {
+  const ground = groundKind(species_sci);
+  if (ground) return { kind: "ground", ground };
+  const fly = flyKind(species_sci);
+  if (fly) return { kind: "flier", fly };
+  return { kind: "perch" };
+}

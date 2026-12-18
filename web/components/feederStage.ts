@@ -141,9 +141,9 @@ const SWOOP_IN_S = 5.2;
 const FOLD_S = 0.4;
 // A full dip at the seed: how far the body tips forward, the head goes down
 // and the tail comes up, radians.
-const PECK_BODY = 0.95;
-const PECK_HEAD = 0.68;
-const PECK_TAIL = 0.3;
+export const PECK_BODY = 0.95;
+export const PECK_HEAD = 0.68;
+export const PECK_TAIL = 0.3;
 // The shelf each row of birds stands on, and the seed scattered on it.
 const SHELF_DEPTH = 0.62;
 const SHELF_Z = 0.14;
@@ -202,10 +202,10 @@ const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
 // tail, stood on edge against the flank, and shortened and narrowed, since
 // rigid plates cannot tuck the way feathers do.
-const FOLD_YAW = 1.76;
-const FOLD_ROLL = -1.9;
-const FOLD_SCALE = 0.62;
-const FOLD_CHORD = 0.62;
+export const FOLD_YAW = 1.76;
+export const FOLD_ROLL = -1.9;
+export const FOLD_SCALE = 0.62;
+export const FOLD_CHORD = 0.62;
 // What falls (#737). Flakes and drops live in a box that rides with the
 // camera, each at a fixed place in it, wrapping round as it falls: nothing
 // is ever spawned or thrown away.
@@ -232,7 +232,7 @@ const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 // body, neck and tail at rest, radians; and how far it rolls from side to
 // side as it walks (a duck waddles, #799). Their sizes are the models'
 // own, in lib/feeder.ts (GROUND_SHAPES).
-const GROUND_BIRDS: Record<
+export const GROUND_BIRDS: Record<
   GroundKind,
   GroundShape & { pace: number; body: number; neck: number; tail: number; waddle: number }
 > = {
@@ -242,22 +242,22 @@ const GROUND_BIRDS: Record<
 };
 // Walking, a ground bird is nearly side on to the viewer; standing, it is
 // turned a little more toward them.
-const WALK_YAW = 1.4;
-const STAND_YAW = 1.12;
+export const WALK_YAW = 1.4;
+export const STAND_YAW = 1.12;
 /** A stroll is slower than the walk in, and the walk off a little faster. */
 const STROLL_PACE = 0.42;
 const LEAVE_PACE = 1.2;
 // A full dip to the snow: how far the body tips, the neck swings down and
 // the head turns to bring the beak to the ground, radians.
-const GROUND_PECK = {
+export const GROUND_PECK = {
   turkey: { body: 0.82, neck: 1.5, head: -0.42 },
   pheasant: { body: 0.75, neck: 1.2, head: -0.2 },
   duck: { body: 0.6, neck: 0.9, head: -0.3 },
 } as const;
 /** How long a turkey holds its tail fanned, seconds, and how long the fan
  * takes to rise or fall. */
-const STRUT_S = 7.5;
-const STRUT_EASE_S = 0.9;
+export const STRUT_S = 7.5;
+export const STRUT_EASE_S = 0.9;
 
 /** What a bird on the ground has that a bird on the feeder does not. */
 type Walker = {
