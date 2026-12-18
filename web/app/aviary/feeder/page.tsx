@@ -3,6 +3,7 @@ import { FeederScene } from "@/components/FeederScene";
 import { stationBrandingFromEnv } from "@/lib/aviary";
 import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
+import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 
 // The feeder scene (#725): a simulated live view of the feeder, full
 // screen, and replays of the day's busy spells for when it is quiet (#728).
@@ -35,6 +36,9 @@ import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 //                              ground (#794, #799)
 //   ?flyover=1                 with ?demo=1: hawks, geese, a heron, swallows and
 //                              more cross the sky over the feeder (#803)
+//   ?squirrel=<seconds>        how long the live feeder must be empty before a
+//                              squirrel comes to try the post (#826); 120 by
+//                              default. ?demo=quiet&squirrel=5 shows one soon
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -103,6 +107,7 @@ export default async function FeederPage({
       chatDemo={chat}
       groundDemo={one("ground") === "1"}
       flyoverDemo={one("flyover") === "1"}
+      critterS={one("squirrel") === undefined ? null : numberIn(one("squirrel"), CRITTER_IDLE_S, 1, 3600)}
       debug={one("debug") === "1"}
     />
   );

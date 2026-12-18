@@ -84,6 +84,7 @@ import {
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES, flyKind } from "@/lib/feederSpecies";
+import { CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
 import { FeederCard } from "./FeederCard";
 import { FeederStage, type Song } from "./feederStage";
 
@@ -120,6 +121,9 @@ export type FeederSceneProps = {
   groundDemo?: boolean;
   /** The demo's cast is birds that fly over and a few others (?flyover=1, #803). */
   flyoverDemo?: boolean;
+  /** Seconds of empty live feeder before a squirrel comes (?squirrel=, #826);
+   * null is the usual wait. A shorter wait also shortens the gap between two. */
+  critterS?: number | null;
   debug: boolean;
 };
 
@@ -343,6 +347,7 @@ export function FeederScene({
   chatDemo = false,
   groundDemo = false,
   flyoverDemo = false,
+  critterS = null,
   debug,
 }: FeederSceneProps) {
   /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
@@ -381,6 +386,8 @@ export function FeederScene({
   const [listening, setListening] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liveCount, setLiveCount] = useState(0);
+  /** A squirrel is at the post (#826): the empty-feeder note stands aside. */
+  const [squirrel, setSquirrel] = useState(false);
   const [last, setLast] = useState<LastHeard | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [clipNote, setClipNote] = useState("");
@@ -429,6 +436,9 @@ export function FeederScene({
     let cuesLeft = 0;
     /** When the live feeder last had a bird, or a replay last ended, ms. */
     let quietSince = Date.now();
+    /** When the last squirrel ran off (#826), ms, and whether one is here. */
+    let critterGoneAt = 0;
+    let critterWas = false;
     let dark = false;
     /** The last day's detections, by key: what the tiles are cut from. */
     const record = new Map<string, BirdEvent>();
@@ -699,6 +709,8 @@ export function FeederScene({
     function replay(period: BusyPeriod, visit?: SpecialVisit) {
       replayTimers.forEach(clearTimeout);
       clearStage();
+      // The squirrel is live only: it is not part of what is replayed.
+      stage.clearCritter();
       replayed = [];
       replayedAt.clear();
       mode = "replay";
@@ -1348,10 +1360,32 @@ export function FeederScene({
         live.length === 0 &&
         !dark &&
         offered.length > 0 &&
-        Date.now() - quietSince > quietS * 1000
+        Date.now() - quietSince > quietS * 1000 &&
+        // A squirrel on its way up the post is let finish first.
+        !stage.critterVisiting
       ) {
         // Nobody for a good while: show the most recent busy spell.
         replay(offered[0]);
+      } else if (
+        critterDue({
+          nowMs: Date.now(),
+          quietSinceMs: quietSince,
+          lastGoneMs: critterGoneAt,
+          live: mode === "live",
+          birds: live.length,
+          dark,
+          visiting: stage.critterVisiting,
+          idleS: critterS ?? CRITTER_IDLE_S,
+          gapS: critterS === null ? CRITTER_GAP_S : Math.max(30, critterS),
+        })
+      ) {
+        // A quiet spell by day: a squirrel tries its luck at the post (#826).
+        stage.critterVisit(Math.floor(Math.random() * 2 ** 31));
+      }
+      if (critterWas !== stage.critterVisiting) {
+        if (critterWas) critterGoneAt = Date.now();
+        critterWas = stage.critterVisiting;
+        setSquirrel(critterWas);
       }
       // A bird heard again while it sings a filler drops it for the new song.
       if (filler && unsung.has(filler.sci) && (due.get(filler.sci) ?? Infinity) <= Date.now()) {
@@ -1531,6 +1565,8 @@ export function FeederScene({
     stage.loadGroundBirds().catch((err) => console.debug("[feeder] ground birds", err));
     // Nor on the birds that fly over (#803).
     stage.loadFliers().catch((err) => console.debug("[feeder] fliers", err));
+    // Nor on the squirrel (#826).
+    stage.loadCritters().catch((err) => console.debug("[feeder] critters", err));
     stage
       .load()
       .then(() => {
@@ -1566,7 +1602,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -1750,7 +1786,7 @@ export function FeederScene({
         </div>
       )}
 
-      {loaded && live && liveCount === 0 && !picking && (
+      {loaded && live && liveCount === 0 && !picking && !squirrel && (
         <div className="pointer-events-none absolute inset-x-0 bottom-36 flex justify-center px-3 sm:bottom-24">
           <div className={`${panel} flex max-w-2xl flex-col items-center gap-2 px-6 py-4 text-center`}>
             <p className="font-display text-3xl sm:text-4xl">

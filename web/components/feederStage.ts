@@ -56,6 +56,14 @@ import {
 import type { Sky } from "@/lib/feederSky";
 import { flyoverPose, planFlyover, type FlyPlan } from "@/lib/feederFlyover";
 import {
+  CRITTER_MODEL_URLS,
+  critterPose,
+  planVisit,
+  type CritterKind,
+  type CritterPlan,
+  type PostGeometry,
+} from "@/lib/feederCritter";
+import {
   FAIR,
   cageBuffet,
   columnHeight,
@@ -134,6 +142,14 @@ const FOV = 26;
  * species' own size (0.8 to 1.5 in the looks table) is taken from there. */
 const BIRD_DRAWN = 0.52;
 const PERCH_Z = 0;
+// The post the feeder stands on: half its width, and its depth. A squirrel
+// climbs it (#826).
+const POST_HALF = 0.1;
+const POST_Z = -0.22;
+// While a squirrel is here the camera holds at least this far either side
+// of the post, and comes down to the ground this long before it runs in.
+const CRITTER_FRAME_HALF_W = 2.0;
+const CRITTER_LEAD_S = 1.4;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
 /** A special visitor's entrance (#759): longer, so it can be watched. */
@@ -297,6 +313,21 @@ type Flier = {
 };
 
 /** A pass: one species crossing the sky, alone or as a flock. */
+/** The squirrel at the post (#826): its visit, how far into it, and the
+ * parts the stage turns. */
+type Critter = {
+  plan: CritterPlan;
+  post: PostGeometry;
+  t: number;
+  root: THREE.Object3D;
+  body: THREE.Object3D;
+  head: THREE.Object3D;
+  arms: [THREE.Object3D, THREE.Object3D];
+  legs: [THREE.Object3D, THREE.Object3D];
+  tail: [THREE.Object3D, THREE.Object3D, THREE.Object3D];
+  materials: THREE.Material[];
+};
+
 type Pass = {
   bird: Overhead;
   plan: FlyPlan;
@@ -447,6 +478,9 @@ export class FeederStage {
   private flyWaiting: { bird: Overhead; caption: string; seed: number }[] = [];
   /** Ground birds asked for before their model came: they walk in when it does. */
   private waiting: { bird: FeederBird; caption: string }[] = [];
+  /** The squirrel's model (#826), and the squirrel at the feeder, if one is. */
+  private critterModels = new Map<CritterKind, THREE.Object3D>();
+  private critter: Critter | null = null;
   private actors = new Map<string, Actor>();
   private layout: PerchLayout = perchLayout(1.6);
   private aspect = 1.6;
@@ -656,6 +690,18 @@ export class FeederStage {
         const due = this.flyWaiting.filter((w) => flyKind(w.bird.species_sci)?.shape === shape);
         this.flyWaiting = this.flyWaiting.filter((w) => !due.includes(w));
         for (const w of due) this.flyover(w.bird, w.caption, w.seed);
+      }),
+    );
+  }
+
+  /** Fetch the squirrel (#826). The scene never waits on it: with no
+   * model (yesterday's files, a failed fetch) no squirrel comes. */
+  async loadCritters(urls: Record<CritterKind, string> = CRITTER_MODEL_URLS): Promise<void> {
+    await Promise.all(
+      (Object.keys(urls) as CritterKind[]).map(async (kind) => {
+        const gltf = await new GLTFLoader().loadAsync(urls[kind]);
+        if (this.disposed) return;
+        this.critterModels.set(kind, gltf.scene.getObjectByName("critter") ?? gltf.scene);
       }),
     );
   }
@@ -1083,6 +1129,118 @@ export class FeederStage {
     for (const pass of [...this.passes]) this.endPass(pass, false);
   }
 
+  // --- A squirrel at the post (#826) ----------------------------------------
+
+  /** The post, the bottom shelf and how far out of view the squirrel
+   * starts, for the feeder as it is built for this screen. */
+  private postGeometry(): PostGeometry {
+    const frame = this.critterFrame();
+    // The view is a little wider at the post's depth than at the perches'.
+    const distance = frame.halfH / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const wide = (frame.halfH * this.aspect * (distance - POST_Z)) / distance;
+    return {
+      half: POST_HALF,
+      z: POST_Z,
+      shelf: Math.min(...this.layout.perches.map((p) => p.y)) - 0.06,
+      edge: Math.abs(frame.cx) + wide + 0.45,
+    };
+  }
+
+  /** What the camera holds while the squirrel is here: the ground, the post
+   * and the bottom shelf, wide enough for its run in and out. */
+  private critterFrame(): { cx: number; cy: number; halfW: number; halfH: number } {
+    const shelf = Math.min(...this.layout.perches.map((p) => p.y));
+    const y0 = -0.35;
+    const y1 = shelf + 0.75;
+    let halfH = (y1 - y0) / 2;
+    // A tall screen needs only the ground beside the post, not the shelf's
+    // whole width.
+    let halfW = this.aspect < 1 ? CRITTER_FRAME_HALF_W / 2 : CRITTER_FRAME_HALF_W;
+    if (halfW / halfH < this.aspect) halfW = halfH * this.aspect;
+    else halfH = halfW / this.aspect;
+    // Any room to spare goes over the shelf, not under the ground, but the
+    // eye stays under the shelf: the squirrel climbs at the post's depth,
+    // behind the shelf's middle, and from above it would seem to be past it.
+    return { cx: 0, cy: Math.min(y0 + halfH, shelf - 0.3), halfW, halfH };
+  }
+
+  /** Send a squirrel in. False when one is here already or the model has
+   * not come. `seed` picks its side and its tries. */
+  critterVisit(seed: number, kind: CritterKind = "squirrel"): boolean {
+    const source = this.critterModels.get(kind);
+    if (this.critter || !source) return false;
+    const post = this.postGeometry();
+    const plan = planVisit(seed, post, kind);
+    const root = source.clone(true);
+    const materials: THREE.Material[] = [];
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const from = mesh.material as THREE.MeshStandardMaterial;
+      const m = new THREE.MeshLambertMaterial({ color: from.color, flatShading: true });
+      addRim(m, this.rim);
+      mesh.material = m;
+      mesh.castShadow = true;
+      materials.push(m);
+    });
+    root.rotation.order = "YXZ";
+    root.visible = false;
+    const part = (name: string) => root.getObjectByName(name) ?? new THREE.Object3D();
+    this.scene.add(root);
+    this.critter = {
+      plan,
+      post,
+      // The camera goes down to the ground first; then it runs in.
+      t: -CRITTER_LEAD_S,
+      root,
+      body: part("body"),
+      head: part("head"),
+      arms: [part("arm_L"), part("arm_R")],
+      legs: [part("leg_L"), part("leg_R")],
+      tail: [part("tail_1"), part("tail_2"), part("tail_3")],
+      materials,
+    };
+    return true;
+  }
+
+  /** A squirrel is at the feeder (or on its way in or out). */
+  get critterVisiting(): boolean {
+    return this.critter !== null;
+  }
+
+  /** Take the squirrel away at once: for a switch to a replay. */
+  clearCritter(): void {
+    const c = this.critter;
+    if (!c) return;
+    this.scene.remove(c.root);
+    for (const m of c.materials) m.dispose();
+    this.critter = null;
+  }
+
+  private moveCritter(dt: number): void {
+    const c = this.critter;
+    if (!c) return;
+    c.t += dt;
+    if (c.t < 0) return;
+    const pose = critterPose(c.plan, c.post, c.t);
+    if (!pose) {
+      this.clearCritter();
+      return;
+    }
+    c.root.visible = true;
+    c.root.position.set(pose.x, pose.y, pose.z);
+    c.root.rotation.set(pose.pitch, pose.yaw, pose.roll);
+    c.body.rotation.x = pose.body;
+    c.head.rotation.set(pose.head[0], pose.head[1], pose.head[2]);
+    c.arms[0].rotation.x = pose.arms[0];
+    c.arms[1].rotation.x = pose.arms[1];
+    c.legs[0].rotation.x = pose.legs[0];
+    c.legs[1].rotation.x = pose.legs[1];
+    c.tail[0].rotation.x = pose.tail[0];
+    c.tail[1].rotation.set(pose.tail[1], pose.flick * 0.6, 0);
+    c.tail[2].rotation.set(pose.tail[2], pose.flick, 0);
+  }
+
   /** The bird passing over at this point of the canvas, or null. Its circle
    * is generous: it is moving, and the audience includes older hands. */
   pickFlyover(x: number, y: number): Overhead | null {
@@ -1263,6 +1421,7 @@ export class FeederStage {
     this.swayCage(dt);
     for (const a of [...this.actors.values()]) this.animate(a, dt);
     this.flyPasses(dt);
+    this.moveCritter(dt);
     this.dropSeeds(dt);
     this.driftSnow(dt);
     this.settleThermometer(dt);
@@ -1280,6 +1439,7 @@ export class FeederStage {
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
     this.clearFlyovers();
+    this.clearCritter();
     (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -2004,6 +2164,22 @@ export class FeederStage {
             : undefined,
         )
       : sceneFrame(this.layout, occupied, this.aspect);
+    // A squirrel at the post (#826): the camera comes down to the ground
+    // for it, and takes in whatever birds are here too.
+    if (this.critter && !close) {
+      const box = this.critterFrame();
+      if (occupied.length === 0) Object.assign(want, box);
+      else {
+        const x0 = Math.min(want.cx - want.halfW, box.cx - box.halfW);
+        const x1 = Math.max(want.cx + want.halfW, box.cx + box.halfW);
+        const y0 = Math.min(want.cy - want.halfH, box.cy - box.halfH);
+        const y1 = Math.max(want.cy + want.halfH, box.cy + box.halfH);
+        want.cx = (x0 + x1) / 2;
+        want.cy = (y0 + y1) / 2;
+        want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / this.aspect);
+        want.halfW = want.halfH * this.aspect;
+      }
+    }
     // Pull back to watch a bird come in or go, as far as the whole feeder
     // and a little more; past that it simply crosses the edge of the frame.
     const whole = sceneFrame(this.layout, [], this.aspect);
@@ -2108,7 +2284,7 @@ export class FeederStage {
       this.feeder.add(m);
       return m;
     };
-    add(new THREE.BoxGeometry(0.2, top, 0.2), dark, 0, top / 2, -0.22);
+    add(new THREE.BoxGeometry(POST_HALF * 2, top, POST_HALF * 2), dark, 0, top / 2, POST_Z);
     for (const y of ys) {
       // A shelf, not a rail: somewhere for the seed to lie (and the birds'
       // shadows to fall).
