@@ -84,7 +84,7 @@ import {
   type WeatherSample,
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
-import { LOOK_ENTRIES, flyKind } from "@/lib/feederSpecies";
+import { LOOK_ENTRIES, flyKind, groundKind } from "@/lib/feederSpecies";
 import { CRITTER_BUSY_GAP_S, CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
@@ -1832,7 +1832,7 @@ export function FeederScene({
   // again when the step is left, however it is left.
   useEffect(() => {
     if (tourMark !== "bird") return;
-    const pick = tourBird(roster);
+    const pick = tourBird(roster, (sci) => !groundKind(sci) && !flyKind(sci));
     const bird = controlsRef.current?.guest(pick.sci, pick.common);
     if (!bird) return;
     // Long enough to watch it land first.
