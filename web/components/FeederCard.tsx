@@ -26,6 +26,8 @@ export type FeederCardProps = {
   /** "12 min ago", in the scene's own words, or null. */
   lastHeard: string | null;
   onSong: () => void;
+  /** A bird that flew over (#803): send it across the sky again. */
+  onFlyAgain?: () => void;
   onClose: () => void;
 };
 
@@ -38,7 +40,7 @@ function Stat({ label, value }: { label: string; value: number | null }) {
   );
 }
 
-export function FeederCard({ species_sci, species_common, entry, here, lastHeard, onSong, onClose }: FeederCardProps) {
+export function FeederCard({ species_sci, species_common, entry, here, lastHeard, onSong, onFlyAgain, onClose }: FeederCardProps) {
   const colors = cardColors(speciesLook(species_sci));
   const blurb = cardBlurb(entry?.description);
   const first = entry?.first_ts
@@ -112,6 +114,16 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {onFlyAgain && (
+            <button
+              type="button"
+              onClick={onFlyAgain}
+              className="min-h-14 flex-1 cursor-pointer rounded-md px-3 font-mono text-lg tracking-wide whitespace-nowrap shadow"
+              style={{ background: colors.band, color: colors.ink }}
+            >
+              ↻ Watch it again
+            </button>
+          )}
           {here || (entry?.showcase?.length ?? 0) > 0 ? (
             <button
               type="button"
@@ -122,7 +134,9 @@ export function FeederCard({ species_sci, species_common, entry, here, lastHeard
               ▶ Best song
             </button>
           ) : (
-            <p className="flex min-h-14 flex-1 items-center rounded-md bg-[#17212c]/10 px-4 text-lg">It has flown off for now.</p>
+            <p className="flex min-h-14 flex-1 items-center rounded-md bg-[#17212c]/10 px-4 text-lg">
+              {onFlyAgain ? "It flew over the yard." : "It has flown off for now."}
+            </p>
           )}
           {entry && (
             <Link

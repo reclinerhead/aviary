@@ -10,7 +10,7 @@ import {
   type RosterEntry,
 } from "./aviary";
 import type { BirdEvent } from "./bus";
-import { groundKind, suetAppeal, type GroundKind } from "./feederSpecies";
+import { flyKind, groundKind, suetAppeal, type GroundKind } from "./feederSpecies";
 
 // --- Who is at the feeder ---------------------------------------------------
 
@@ -55,7 +55,19 @@ export type FeederChange =
   /** A bird already here gives up the suet cage for a shelf perch. */
   | { kind: "move"; bird: FeederBird }
   | { kind: "heard"; bird: FeederBird }
-  | { kind: "leave"; species_sci: string };
+  | { kind: "leave"; species_sci: string }
+  /** A bird heard passing over (#803): it crosses the sky and is gone. It
+   * takes no perch and is never one of `birds`. */
+  | { kind: "flyover"; bird: Overhead };
+
+/** A bird heard flying over the yard (#803), as the scene keeps it. */
+export type Overhead = {
+  species_sci: string;
+  species_common: string;
+  /** Epoch seconds: when it was heard. */
+  ts: number;
+  clip: string | null;
+};
 
 export type FeederStep = { birds: FeederBird[]; changes: FeederChange[] };
 
@@ -65,6 +77,8 @@ export type FeederStep = { birds: FeederBird[]; changes: FeederChange[] };
  * A bird that eats suet takes the cage instead when it is free, and a
  * woodpecker takes it from any bird but another woodpecker, which hops
  * down to the lowest free shelf perch (#762).
+ * A bird that flies over (#803) changes nothing on the feeder: the step
+ * says it passed, and the scene draws it crossing the sky.
  * A ground bird (#794) takes the first free spot on the ground instead,
  * and when both are taken, the place of the ground bird heard longest ago:
  * it never costs a bird on the feeder its perch, nor the other way about.
@@ -75,6 +89,16 @@ export function hearBird(
   event: BirdEvent,
   perches: number = PERCHES,
 ): FeederStep {
+  // A bird passing over (#803) is not at the feeder at all.
+  if (flyKind(event.species_sci)) {
+    const bird: Overhead = {
+      species_sci: event.species_sci,
+      species_common: event.species_common,
+      ts: event.ts,
+      clip: event.clip ?? null,
+    };
+    return { birds: [...birds], changes: [{ kind: "flyover", bird }] };
+  }
   const here = birds.find((b) => b.species_sci === event.species_sci);
   if (here) {
     if (event.ts <= here.last_heard_ts) return { birds: [...birds], changes: [] };
