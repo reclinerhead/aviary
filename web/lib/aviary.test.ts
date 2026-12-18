@@ -103,6 +103,7 @@ import {
   LIFE_LIST_QUERY_KEY,
   readLifeListQuery,
   speciesMatches,
+  archivePills,
   standingFor,
   writeLifeListQuery,
   tallyVisits,
@@ -3691,5 +3692,54 @@ describe("pickCover (#697)", () => {
         expect(shown.size).toBe(size);
       }
     }
+  });
+});
+
+// --- Archive species pills (#792) --------------------------------------------
+
+describe("archivePills", () => {
+  const names: [string, string][] = [
+    ["Cyanocitta cristata", "Blue Jay"],
+    ["Cardinalis cardinalis", "Northern Cardinal"],
+    ["Dryobates villosus", "Hairy Woodpecker"],
+    ["Dryobates pubescens", "Downy Woodpecker"],
+    ["Catharus fuscescens", "Veery"],
+  ];
+  const roster = Object.fromEntries(
+    names.map(([sci, common]) => [sci, entry(sci, common, 1)]),
+  );
+  const order = names.map(([sci]) => sci);
+  const none = new Set<string>();
+
+  it("at rest shows only the busiest few and counts the rest", () => {
+    const r = archivePills(order, roster, none, "", false, 2);
+    expect(r.shown).toEqual(order.slice(0, 2));
+    expect(r.more).toBe(3);
+  });
+  it("keeps a selected species visible, in its roster seat", () => {
+    const r = archivePills(order, roster, new Set([order[4]]), "", false, 2);
+    expect(r.shown).toEqual([order[0], order[1], order[4]]);
+    expect(r.more).toBe(2);
+  });
+  it("a query shows its matches, plus the selection, and no toggle", () => {
+    const r = archivePills(order, roster, new Set([order[0]]), "wood", false, 2);
+    expect(r.shown).toEqual([order[0], order[2], order[3]]);
+    expect(r.matches).toBe(2);
+    expect(r.more).toBe(0);
+  });
+  it("a fruitless query reports zero matches", () => {
+    const r = archivePills(order, roster, none, "penguin", false, 2);
+    expect(r.shown).toEqual([]);
+    expect(r.matches).toBe(0);
+  });
+  it("open shows everything", () => {
+    const r = archivePills(order, roster, none, "", true, 2);
+    expect(r.shown).toEqual(order);
+    expect(r.more).toBe(0);
+  });
+  it("skips species the roster does not hold", () => {
+    const r = archivePills(["Nope nope", ...order], roster, none, "", false, 2);
+    expect(r.shown).toEqual(order.slice(0, 2));
+    expect(r.more).toBe(3);
   });
 });

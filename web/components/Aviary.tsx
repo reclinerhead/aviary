@@ -110,6 +110,8 @@ import {
   removalUrl,
   rivalLine,
   rosterOrder,
+  archivePills,
+  ARCHIVE_PILL_TOP,
   undismissNotice,
   ruleStamp,
   RULE_THRESHOLD_STEPS,
@@ -4481,7 +4483,8 @@ export function SpeciesProfile({
 
 /** The Full Record: the archive the ticker isn't. The ticker shows the last
  * 80 moments and forgets; this page walks the whole store -- newest first
- * under sticky local-day headers, filtered by species pills (combinable),
+ * under sticky local-day headers, filtered by species pills (combinable;
+ * the busiest few, a search box and an opener for the rest, #792),
  * repositioned by a jump-to-date, paged backward by an IntersectionObserver
  * as the viewer scrolls. Filters live in the query string (replaceState, read
  * once on mount), so a filtered view is a shareable URL -- the /weather page
@@ -4511,6 +4514,11 @@ export function AviaryEvents({
   // reshuffles as you use it is house rule #1 broken in a control.
   const [pillOrder, setPillOrder] = useState<string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // The pill bar's own search box and open/closed state (#792). Neither is
+  // a filter on the record -- they only decide which pills are on show --
+  // so neither rides the query string.
+  const [pillQuery, setPillQuery] = useState("");
+  const [pillsOpen, setPillsOpen] = useState(false);
   // The date input's own value ("" = live); dayAnchor turns it into a cursor.
   const [anchorDay, setAnchorDay] = useState("");
   const [rows, setRows] = useState<ArchiveRow[]>([]);
@@ -4707,12 +4715,14 @@ export function AviaryEvents({
     });
 
   const pillClass = (on: boolean) =>
-    `stamp flex items-baseline gap-1.5 rounded-sm border px-2 py-1 text-[10px] transition-colors ${
+    `stamp flex items-baseline gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1 text-[10px] transition-colors ${
       on
         ? "border-linebright bg-panel2 text-squirrel"
         : "border-line text-inkdim hover:border-linebright hover:text-ink"
     }`;
 
+  const pills = archivePills(pillOrder, roster, selected, pillQuery, pillsOpen);
+  const pillTotal = pillOrder.filter((sci) => roster[sci]).length;
   const soloSci = selected.size === 1 ? [...selected][0] : null;
   const solo = soloSci !== null ? roster[soloSci] : undefined;
   const groups = dayGroups(rows);
@@ -4726,11 +4736,61 @@ export function AviaryEvents({
           right={<AudioControls player={player} />}
         />
 
-        {/* The controls: species pills (combinable), then the date leg.
-            Wrapping flex -- on a phone the date group drops to its own
-            line rather than crushing the pills. */}
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 pb-3">
-          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+        {/* The controls (#792): a search box, "all birds" and the open/close
+            toggle on one line with the date leg, then the species pills
+            (combinable) on their own. The pills used to be the whole life
+            list -- some 180 of them, nineteen rows, the record below the
+            fold. archivePills picks the few worth showing; the box they
+            sit in is capped and scrolls, so even the opened list leaves
+            the record in view. Wrapping flex -- below `sm` the search group
+            takes the whole line and the date group drops to its own. */}
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 pb-2">
+          <div className="flex min-w-0 flex-1 basis-full flex-wrap items-center gap-1.5 sm:basis-0">
+            {/* The life list's search box (#352), same chrome. */}
+            <span className="relative flex items-center">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                className="pointer-events-none absolute left-2 h-3 w-3 text-inkfaint"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-4.4-4.4" />
+              </svg>
+              <input
+                type="text"
+                value={pillQuery}
+                onChange={(ev) => setPillQuery(ev.target.value)}
+                onKeyDown={(ev) => {
+                  // Enter on a single match picks it: type "veery", Enter.
+                  if (ev.key !== "Enter") return;
+                  const hits = pillOrder.filter((sci) =>
+                    speciesMatches(roster[sci], pillQuery),
+                  );
+                  if (pillQuery.trim() !== "" && hits.length === 1) {
+                    if (!selected.has(hits[0])) togglePill(hits[0]);
+                    setPillQuery("");
+                  }
+                }}
+                placeholder="find a bird"
+                aria-label="Search the species filter"
+                className="stamp w-40 rounded-sm border border-line bg-panel2 py-1 pl-7 pr-6 text-[10px] text-ink transition-colors placeholder:text-inkfaint focus:border-linebright focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setPillQuery("")}
+                aria-label="Clear search"
+                tabIndex={pillQuery === "" ? -1 : 0}
+                className={`absolute right-1.5 text-[10px] transition-colors ${
+                  pillQuery === "" ? "invisible" : "text-inkfaint hover:text-ink"
+                }`}
+              >
+                ✕
+              </button>
+            </span>
             <button
               type="button"
               onClick={() => setSelected(new Set())}
@@ -4739,24 +4799,17 @@ export function AviaryEvents({
             >
               all birds
             </button>
-            {pillOrder.map((sci) => {
-              const e = roster[sci];
-              if (!e) return null;
-              return (
-                <button
-                  key={sci}
-                  type="button"
-                  onClick={() => togglePill(sci)}
-                  aria-pressed={selected.has(sci)}
-                  className={pillClass(selected.has(sci))}
-                >
-                  <span>{e.species_common}</span>
-                  <span className="text-inkfaint">
-                    {e.visits.toLocaleString("en-US")}
-                  </span>
-                </button>
-              );
-            })}
+            {/* Always rendered, merely disabled while a search is doing its
+                job (the now-control idiom), so it never pops in or out. */}
+            <button
+              type="button"
+              onClick={() => setPillsOpen((v) => !v)}
+              disabled={pillQuery.trim() !== "" || pillTotal <= ARCHIVE_PILL_TOP}
+              aria-expanded={pillsOpen}
+              className="stamp whitespace-nowrap rounded-sm border border-line px-2 py-1 text-[10px] text-inkdim transition-colors enabled:hover:border-linebright enabled:hover:text-ink disabled:opacity-40"
+            >
+              {pillsOpen ? "show fewer ↑" : `show all ${pillTotal} ↓`}
+            </button>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <label className="flex items-center gap-1.5">
@@ -4786,6 +4839,36 @@ export function AviaryEvents({
               now
             </button>
           </div>
+        </div>
+
+        {/* The pills themselves: capped at about five rows (eight on a
+            phone, where the resting ten already take that many) and
+            scrolling past that, whether opened, searched or heavily
+            selected. */}
+        <div className="mx-4 mb-3 flex max-h-64 flex-wrap gap-1.5 overflow-y-auto sm:max-h-40">
+          {pills.shown.map((sci) => {
+            const e = roster[sci];
+            if (!e) return null;
+            return (
+              <button
+                key={sci}
+                type="button"
+                onClick={() => togglePill(sci)}
+                aria-pressed={selected.has(sci)}
+                className={pillClass(selected.has(sci))}
+              >
+                <span>{e.species_common}</span>
+                <span className="text-inkfaint">
+                  {e.visits.toLocaleString("en-US")}
+                </span>
+              </button>
+            );
+          })}
+          {pillQuery.trim() !== "" && pills.matches === 0 && (
+            <span className="stamp py-1 text-[10px] text-inkfaint">
+              no bird on the list matches “{pillQuery.trim()}”
+            </span>
+          )}
         </div>
 
         {/* The solo band (#211): one selected bird earns its context --
