@@ -2,6 +2,37 @@
   "version": 1,
   "species": [
     {
+      "species_sci": "Acanthis flammea",
+      "species_common": "Common Redpoll",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#75685b",
+        "breast": "#d95b65",
+        "belly": "#eeece6",
+        "crown": "#8e8377",
+        "cheek": "#a69589",
+        "throat": "#23201f",
+        "eye": "#1c1b1e",
+        "beak": "#dcb332",
+        "crest": "#8e8377",
+        "wing": "#4a423b",
+        "wingtip": "#332e2a",
+        "tail": "#38332f",
+        "tailtip": "#302b28",
+        "leg": "#292524"
+      },
+      "marks": {
+        "forehead": "#c61a21",
+        "wingbars": "#efede6"
+      }
+    },
+    {
       "species_sci": "Accipiter cooperii",
       "species_common": "Cooper's Hawk",
       "source": "generated",
@@ -26,6 +57,34 @@
         "tail": "#6e7580",
         "tailtip": "#3b3e44",
         "leg": "#e8b830"
+      },
+      "marks": {}
+    },
+    {
+      "species_sci": "Accipiter striatus",
+      "species_common": "Sharp-shinned Hawk",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male",
+      "crest": false,
+      "size": 1.3,
+      "colors": {
+        "back": "#4c5460",
+        "breast": "#c26c49",
+        "belly": "#d69174",
+        "crown": "#3d434d",
+        "cheek": "#b36649",
+        "throat": "#f0ede6",
+        "eye": "#a82419",
+        "beak": "#2a2d32",
+        "crest": "#3d434d",
+        "wing": "#48505b",
+        "wingtip": "#33373e",
+        "tail": "#525a66",
+        "tailtip": "#2b2e33",
+        "leg": "#dfb324"
       },
       "marks": {}
     },
@@ -91,6 +150,38 @@
       "marks": {
         "wingbars": "#e8d9a0",
         "wingpatch": "#d8361f"
+      }
+    },
+    {
+      "species_sci": "Aix sponsa",
+      "species_common": "Wood Duck",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": true,
+      "size": 1.5,
+      "colors": {
+        "back": "#1e241f",
+        "breast": "#6e2c22",
+        "belly": "#f3f1ea",
+        "crown": "#1f4d30",
+        "cheek": "#211c26",
+        "throat": "#f3f1ea",
+        "eye": "#d9261c",
+        "beak": "#e0463a",
+        "crest": "#1a3b28",
+        "wing": "#1c2838",
+        "wingtip": "#3b4c63",
+        "tail": "#1c201e",
+        "tailtip": "#1c201e",
+        "leg": "#cf962b"
+      },
+      "marks": {
+        "eyebrow": "#f3f1ea",
+        "eyering": "#e32b1e",
+        "flanks": "#c9bc97"
       }
     },
     {
@@ -221,6 +312,37 @@
       }
     },
     {
+      "species_sci": "Anas rubripes",
+      "species_common": "American Black Duck",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#382e28",
+        "breast": "#3d322b",
+        "belly": "#352b25",
+        "crown": "#362d26",
+        "cheek": "#a69680",
+        "throat": "#b0a18b",
+        "eye": "#1c1b1e",
+        "beak": "#bfc258",
+        "crest": "#362d26",
+        "wing": "#3d332c",
+        "wingtip": "#26211e",
+        "tail": "#332a24",
+        "tailtip": "#453a32",
+        "leg": "#cf5838"
+      },
+      "marks": {
+        "eyestripe": "#362d26",
+        "eyebrow": "#b8a892"
+      }
+    },
+    {
       "species_sci": "Anser albifrons",
       "species_common": "Greater White-fronted Goose",
       "source": "generated",
@@ -251,6 +373,34 @@
         "rump": "#f3f1ea",
         "spots": "#2a2522"
       }
+    },
+    {
+      "species_sci": "Anser caerulescens",
+      "species_common": "Snow Goose",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult white morph",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#f3f1ea",
+        "breast": "#f3f1ea",
+        "belly": "#eceae2",
+        "crown": "#f3f1ea",
+        "cheek": "#f3f1ea",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#d46b64",
+        "crest": "#f3f1ea",
+        "wing": "#f3f1ea",
+        "wingtip": "#1c1b1e",
+        "tail": "#f3f1ea",
+        "tailtip": "#f3f1ea",
+        "leg": "#9e5858"
+      },
+      "marks": {}
     },
     {
       "species_sci": "Anthus rubescens",
@@ -406,6 +556,159 @@
       }
     },
     {
+      "species_sci": "Aythya affinis",
+      "species_common": "Lesser Scaup",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#dcded9",
+        "breast": "#1c1b1e",
+        "belly": "#f3f1ea",
+        "crown": "#1e1c24",
+        "cheek": "#1e1c24",
+        "throat": "#1c1b1e",
+        "eye": "#f2bd16",
+        "beak": "#95acc2",
+        "crest": "#1e1c24",
+        "wing": "#989a9c",
+        "wingtip": "#2d2a29",
+        "tail": "#222021",
+        "tailtip": "#222021",
+        "leg": "#4d5359"
+      },
+      "marks": {
+        "backbars": "#2e2d30",
+        "rump": "#1e1d1f"
+      }
+    },
+    {
+      "species_sci": "Aythya americana",
+      "species_common": "Redhead",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#7d7e7d",
+        "breast": "#1c1b1e",
+        "belly": "#efede6",
+        "crown": "#9c3414",
+        "cheek": "#9c3414",
+        "throat": "#9c3414",
+        "eye": "#f5b800",
+        "beak": "#b2c6d1",
+        "crest": "#9c3414",
+        "wing": "#8c8d8b",
+        "wingtip": "#6b6259",
+        "tail": "#1c1b1e",
+        "tailtip": "#1c1b1e",
+        "leg": "#667078"
+      },
+      "marks": {
+        "rump": "#1c1b1e",
+        "flanks": "#b8b8b3"
+      }
+    },
+    {
+      "species_sci": "Aythya collaris",
+      "species_common": "Ring-necked Duck",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#1c1b1e",
+        "breast": "#1c1b1e",
+        "belly": "#f3f1ea",
+        "crown": "#1f1c24",
+        "cheek": "#1f1c24",
+        "throat": "#1c1b1e",
+        "eye": "#f5a600",
+        "beak": "#7e8c99",
+        "crest": "#1f1c24",
+        "wing": "#222421",
+        "wingtip": "#363836",
+        "tail": "#232225",
+        "tailtip": "#1c1b1e",
+        "leg": "#686e73"
+      },
+      "marks": {
+        "flanks": "#b8b7b0"
+      }
+    },
+    {
+      "species_sci": "Aythya marila",
+      "species_common": "Greater Scaup",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#c0c2c4",
+        "breast": "#1c1b1e",
+        "belly": "#f3f1ea",
+        "crown": "#18281d",
+        "cheek": "#1d3123",
+        "throat": "#19231c",
+        "eye": "#f5c211",
+        "beak": "#9eb2c7",
+        "crest": "#18281d",
+        "wing": "#b0b3b6",
+        "wingtip": "#29292c",
+        "tail": "#1c1b1e",
+        "tailtip": "#1c1b1e",
+        "leg": "#545a60"
+      },
+      "marks": {
+        "rump": "#1c1b1e"
+      }
+    },
+    {
+      "species_sci": "Aythya valisineria",
+      "species_common": "Canvasback",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#e5e5e2",
+        "breast": "#1e1d20",
+        "belly": "#ebeae4",
+        "crown": "#5c2614",
+        "cheek": "#873a19",
+        "throat": "#6e2d14",
+        "eye": "#e31b1b",
+        "beak": "#212123",
+        "crest": "#5c2614",
+        "wing": "#dedfda",
+        "wingtip": "#98999b",
+        "tail": "#1e1d20",
+        "tailtip": "#1e1d20",
+        "leg": "#5c6268"
+      },
+      "marks": {
+        "forehead": "#241c19",
+        "rump": "#1e1d20"
+      }
+    },
+    {
       "species_sci": "Baeolophus bicolor",
       "species_common": "Tufted Titmouse",
       "source": "hand",
@@ -468,6 +771,70 @@
       }
     },
     {
+      "species_sci": "Bonasa umbellus",
+      "species_common": "Ruffed Grouse",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, rufous morph",
+      "crest": true,
+      "size": 1.45,
+      "colors": {
+        "back": "#785a42",
+        "breast": "#bfa27e",
+        "belly": "#d9c8ae",
+        "crown": "#73563f",
+        "cheek": "#9c8269",
+        "throat": "#cbb79b",
+        "eye": "#362218",
+        "beak": "#3d3936",
+        "crest": "#59402c",
+        "wing": "#6e5139",
+        "wingtip": "#3b322b",
+        "tail": "#b8763d",
+        "tailtip": "#1e1d1f",
+        "leg": "#7d746b"
+      },
+      "marks": {
+        "eyebrow": "#e3d6c1",
+        "nape": "#171c22",
+        "spots": "#59402b"
+      }
+    },
+    {
+      "species_sci": "Botaurus lentiginosus",
+      "species_common": "American Bittern",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#6b4c30",
+        "breast": "#e5d4b3",
+        "belly": "#ebddc2",
+        "crown": "#75482b",
+        "cheek": "#ae936c",
+        "throat": "#f0eadc",
+        "eye": "#dfb838",
+        "beak": "#a59449",
+        "crest": "#75482b",
+        "wing": "#63462b",
+        "wingtip": "#2f2d2c",
+        "tail": "#6b4c30",
+        "tailtip": "#5c4027",
+        "leg": "#858d3b"
+      },
+      "marks": {
+        "eyebrow": "#dec89f",
+        "moustache": "#222120",
+        "streaks": "#884a20"
+      }
+    },
+    {
       "species_sci": "Branta canadensis",
       "species_common": "Canada Goose",
       "source": "generated",
@@ -497,6 +864,72 @@
         "eyestripe": "#1c1b1e",
         "bib": "#1c1b1e",
         "rump": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Branta hutchinsii",
+      "species_common": "Cackling Goose",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#6b5c4f",
+        "breast": "#7c6d5f",
+        "belly": "#f3f1ea",
+        "crown": "#1c1b1e",
+        "cheek": "#f3f1ea",
+        "throat": "#f3f1ea",
+        "eye": "#181617",
+        "beak": "#232326",
+        "crest": "#1c1b1e",
+        "wing": "#6e5f52",
+        "wingtip": "#222021",
+        "tail": "#1c1b1e",
+        "tailtip": "#1c1b1e",
+        "leg": "#2b2a2d"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "nape": "#1c1b1e",
+        "bib": "#1c1b1e",
+        "rump": "#f3f1ea",
+        "flanks": "#635549"
+      }
+    },
+    {
+      "species_sci": "Bucephala albeola",
+      "species_common": "Bufflehead",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.35,
+      "colors": {
+        "back": "#1c1b1e",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#f3f1ea",
+        "cheek": "#1f3629",
+        "throat": "#2b1c30",
+        "eye": "#161416",
+        "beak": "#8e96a0",
+        "crest": "#f3f1ea",
+        "wing": "#1c1b1e",
+        "wingtip": "#1c1b1e",
+        "tail": "#585a5e",
+        "tailtip": "#585a5e",
+        "leg": "#d68a92"
+      },
+      "marks": {
+        "forehead": "#1e1b2e",
+        "nape": "#f3f1ea",
+        "wingpatch": "#f3f1ea"
       }
     },
     {
@@ -737,6 +1170,101 @@
       }
     },
     {
+      "species_sci": "Calidris pusilla",
+      "species_common": "Semipalmated Sandpiper",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6b5947",
+        "breast": "#d1c8bc",
+        "belly": "#f3f1ea",
+        "crown": "#66503d",
+        "cheek": "#a89a8c",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#212124",
+        "crest": "#66503d",
+        "wing": "#80705f",
+        "wingtip": "#2b2623",
+        "tail": "#594f46",
+        "tailtip": "#332e2a",
+        "leg": "#232426"
+      },
+      "marks": {
+        "eyestripe": "#544437",
+        "eyebrow": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Cardellina canadensis",
+      "species_common": "Canada Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#5e6b78",
+        "breast": "#f2d218",
+        "belly": "#edd226",
+        "crown": "#56626e",
+        "cheek": "#56626e",
+        "throat": "#f5d616",
+        "eye": "#1c1b1e",
+        "beak": "#4a484c",
+        "crest": "#56626e",
+        "wing": "#55616d",
+        "wingtip": "#464f59",
+        "tail": "#525e6a",
+        "tailtip": "#464f59",
+        "leg": "#d98850"
+      },
+      "marks": {
+        "moustache": "#1c1b1e",
+        "eyering": "#f3f1ea",
+        "forehead": "#23252b",
+        "bib": "#1c1b1e"
+      }
+    },
+    {
+      "species_sci": "Cardellina pusilla",
+      "species_common": "Wilson's Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6d7c1e",
+        "breast": "#e8c115",
+        "belly": "#dec018",
+        "crown": "#1c1c1e",
+        "cheek": "#efc314",
+        "throat": "#f5c814",
+        "eye": "#18171a",
+        "beak": "#695b53",
+        "crest": "#1c1c1e",
+        "wing": "#57651b",
+        "wingtip": "#414a1a",
+        "tail": "#58661c",
+        "tailtip": "#46501a",
+        "leg": "#85654d"
+      },
+      "marks": {
+        "eyebrow": "#ffd114",
+        "frontlet": "#f7b812"
+      }
+    },
+    {
       "species_sci": "Cardinalis cardinalis",
       "species_common": "Northern Cardinal",
       "source": "generated",
@@ -767,6 +1295,34 @@
       }
     },
     {
+      "species_sci": "Cathartes aura",
+      "species_common": "Turkey Vulture",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#242226",
+        "breast": "#242124",
+        "belly": "#262325",
+        "crown": "#a8293b",
+        "cheek": "#b82d3e",
+        "throat": "#a8293b",
+        "eye": "#382522",
+        "beak": "#ece6dc",
+        "crest": "#a8293b",
+        "wing": "#3c312b",
+        "wingtip": "#4a413b",
+        "tail": "#292525",
+        "tailtip": "#292525",
+        "leg": "#a68984"
+      },
+      "marks": {}
+    },
+    {
       "species_sci": "Catharus fuscescens",
       "species_common": "Veery",
       "source": "generated",
@@ -793,6 +1349,38 @@
         "leg": "#cfa89c"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Catharus guttatus",
+      "species_common": "Hermit Thrush",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 1.05,
+      "colors": {
+        "back": "#7a6146",
+        "breast": "#f2efe6",
+        "belly": "#f0ede4",
+        "crown": "#7a5f42",
+        "cheek": "#8a7055",
+        "throat": "#f3f0e6",
+        "eye": "#1c1b1e",
+        "beak": "#38302c",
+        "crest": "#7a5f42",
+        "wing": "#7d6040",
+        "wingtip": "#5c432c",
+        "tail": "#9c4f27",
+        "tailtip": "#914722",
+        "leg": "#ad8376"
+      },
+      "marks": {
+        "eyering": "#f3eee1",
+        "flanks": "#a39586",
+        "spots": "#3d281a"
+      }
     },
     {
       "species_sci": "Catharus minimus",
@@ -822,6 +1410,74 @@
       },
       "marks": {
         "spots": "#3a3330"
+      }
+    },
+    {
+      "species_sci": "Catharus ustulatus",
+      "species_common": "Swainson's Thrush",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 1.05,
+      "colors": {
+        "back": "#6e6353",
+        "breast": "#e6d3b8",
+        "belly": "#eeece6",
+        "crown": "#6e6353",
+        "cheek": "#85755f",
+        "throat": "#ecd6b4",
+        "eye": "#1c1b1e",
+        "beak": "#38322d",
+        "crest": "#6e6353",
+        "wing": "#665b4c",
+        "wingtip": "#50463a",
+        "tail": "#685d4e",
+        "tailtip": "#685d4e",
+        "leg": "#a88574"
+      },
+      "marks": {
+        "moustache": "#453b30",
+        "eyering": "#f2d8aa",
+        "flanks": "#8a8173",
+        "spots": "#4a4035"
+      }
+    },
+    {
+      "species_sci": "Centronyx henslowii",
+      "species_common": "Henslow's Sparrow",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6b4a35",
+        "breast": "#d8cdb0",
+        "belly": "#eae7de",
+        "crown": "#2b2721",
+        "cheek": "#96954f",
+        "throat": "#edeae0",
+        "eye": "#1c1b1e",
+        "beak": "#bfa6a0",
+        "crest": "#2b2721",
+        "wing": "#914d31",
+        "wingtip": "#696144",
+        "tail": "#7d543c",
+        "tailtip": "#694835",
+        "leg": "#dbb8b2"
+      },
+      "marks": {
+        "eyestripe": "#24211d",
+        "eyebrow": "#a8a548",
+        "moustache": "#24211d",
+        "eyering": "#efece2",
+        "crownstripe": "#dbd5b6",
+        "streaks": "#29241f"
       }
     },
     {
@@ -980,6 +1636,69 @@
       "marks": {}
     },
     {
+      "species_sci": "Chroicocephalus philadelphia",
+      "species_common": "Bonaparte's Gull",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.35,
+      "colors": {
+        "back": "#b7bcc4",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#202125",
+        "cheek": "#202125",
+        "throat": "#202125",
+        "eye": "#161618",
+        "beak": "#1c1b1e",
+        "crest": "#202125",
+        "wing": "#b7bcc4",
+        "wingtip": "#202125",
+        "tail": "#f3f1ea",
+        "tailtip": "#f3f1ea",
+        "leg": "#cc4e2a"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "rump": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Circus hudsonius",
+      "species_common": "Northern Harrier",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#6e7075",
+        "breast": "#f1efe8",
+        "belly": "#f3f1ea",
+        "crown": "#73757a",
+        "cheek": "#8a8c91",
+        "throat": "#a0a2a7",
+        "eye": "#f5c700",
+        "beak": "#2b2c30",
+        "crest": "#73757a",
+        "wing": "#76787d",
+        "wingtip": "#222124",
+        "tail": "#7e8085",
+        "tailtip": "#505155",
+        "leg": "#eba81b"
+      },
+      "marks": {
+        "bib": "#a4a6ab",
+        "rump": "#f3f1ea",
+        "spots": "#b56b43"
+      }
+    },
+    {
       "species_sci": "Cistothorus palustris",
       "species_common": "Marsh Wren",
       "source": "generated",
@@ -1042,6 +1761,39 @@
       }
     },
     {
+      "species_sci": "Clangula hyemalis",
+      "species_common": "Long-tailed Duck",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, spring",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#eae8e1",
+        "breast": "#1e1c1e",
+        "belly": "#f2f0e8",
+        "crown": "#f0ede4",
+        "cheek": "#3d322c",
+        "throat": "#f2f0e8",
+        "eye": "#7a3322",
+        "beak": "#e26d69",
+        "crest": "#f0ede4",
+        "wing": "#eceae2",
+        "wingtip": "#36241c",
+        "tail": "#1c1b1e",
+        "tailtip": "#1c1b1e",
+        "leg": "#5a636b"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "bib": "#f2f0e8",
+        "backstripe": "#1e1c1e",
+        "tailsides": "#f3f1ea"
+      }
+    },
+    {
       "species_sci": "Coccyzus americanus",
       "species_common": "Yellow-billed Cuckoo",
       "source": "generated",
@@ -1068,6 +1820,36 @@
         "leg": "#8a8f99"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Coccyzus erythropthalmus",
+      "species_common": "Black-billed Cuckoo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.25,
+      "colors": {
+        "back": "#6b5341",
+        "breast": "#f2f0e8",
+        "belly": "#eae8e0",
+        "crown": "#6e594b",
+        "cheek": "#756050",
+        "throat": "#ede7d8",
+        "eye": "#1c1b1e",
+        "beak": "#26292e",
+        "crest": "#6e594b",
+        "wing": "#694e3a",
+        "wingtip": "#594130",
+        "tail": "#665141",
+        "tailtip": "#786556",
+        "leg": "#6b7682"
+      },
+      "marks": {
+        "eyering": "#db1f1f"
+      }
     },
     {
       "species_sci": "Colaptes auratus",
@@ -1102,6 +1884,39 @@
         "backbars": "#1c1b1e",
         "rump": "#f3f1ea",
         "spots": "#1c1b1e"
+      }
+    },
+    {
+      "species_sci": "Colinus virginianus",
+      "species_common": "Northern Bobwhite",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.2,
+      "colors": {
+        "back": "#8a4835",
+        "breast": "#b5745e",
+        "belly": "#e8e1d5",
+        "crown": "#593124",
+        "cheek": "#1e1c1e",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#2d2e30",
+        "crest": "#593124",
+        "wing": "#824532",
+        "wingtip": "#635248",
+        "tail": "#73787d",
+        "tailtip": "#666b70",
+        "leg": "#8a7e73"
+      },
+      "marks": {
+        "eyebrow": "#f3f1ea",
+        "bib": "#1e1c1e",
+        "flanks": "#9c4228",
+        "streaks": "#292322"
       }
     },
     {
@@ -1164,6 +1979,34 @@
       "marks": {
         "wingbars": "#cfcbbf"
       }
+    },
+    {
+      "species_sci": "Coragyps atratus",
+      "species_common": "Black Vulture",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#211f21",
+        "breast": "#211f21",
+        "belly": "#1e1c1e",
+        "crown": "#595554",
+        "cheek": "#615c5a",
+        "throat": "#595554",
+        "eye": "#3a231a",
+        "beak": "#827d76",
+        "crest": "#595554",
+        "wing": "#242224",
+        "wingtip": "#1b1a1c",
+        "tail": "#1b1a1c",
+        "tailtip": "#1b1a1c",
+        "leg": "#9c9b94"
+      },
+      "marks": {}
     },
     {
       "species_sci": "Corthylio calendula",
@@ -1535,6 +2378,37 @@
       "marks": {}
     },
     {
+      "species_sci": "Empidonax alnorum",
+      "species_common": "Alder Flycatcher",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 0.9,
+      "colors": {
+        "back": "#75705c",
+        "breast": "#c7c4b4",
+        "belly": "#eae8d8",
+        "crown": "#6b6654",
+        "cheek": "#7d7866",
+        "throat": "#f0eee6",
+        "eye": "#1c1b1e",
+        "beak": "#7a5b3e",
+        "crest": "#6b6654",
+        "wing": "#363029",
+        "wingtip": "#453e35",
+        "tail": "#574f44",
+        "tailtip": "#574f44",
+        "leg": "#262528"
+      },
+      "marks": {
+        "eyering": "#ebe7dc",
+        "wingbars": "#e6e2d5"
+      }
+    },
+    {
       "species_sci": "Empidonax minimus",
       "species_common": "Least Flycatcher",
       "source": "generated",
@@ -1755,6 +2629,70 @@
       }
     },
     {
+      "species_sci": "Fulica americana",
+      "species_common": "American Coot",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.45,
+      "colors": {
+        "back": "#3f3e41",
+        "breast": "#3b393b",
+        "belly": "#373638",
+        "crown": "#1c1b1e",
+        "cheek": "#1c1b1e",
+        "throat": "#1c1b1e",
+        "eye": "#ba1e26",
+        "beak": "#f2ebe2",
+        "crest": "#1c1b1e",
+        "wing": "#3f3e41",
+        "wingtip": "#2c2b2e",
+        "tail": "#2a292c",
+        "tailtip": "#2a292c",
+        "leg": "#9a9b36"
+      },
+      "marks": {
+        "frontlet": "#f2ebe2"
+      }
+    },
+    {
+      "species_sci": "Gallinago delicata",
+      "species_common": "Wilson's Snipe",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.2,
+      "colors": {
+        "back": "#3b291d",
+        "breast": "#ab8865",
+        "belly": "#f0eee6",
+        "crown": "#36251a",
+        "cheek": "#cfb593",
+        "throat": "#ede7db",
+        "eye": "#1c1b1e",
+        "beak": "#4f443e",
+        "crest": "#36251a",
+        "wing": "#6e5038",
+        "wingtip": "#3d2e24",
+        "tail": "#8c5432",
+        "tailtip": "#d9c4a3",
+        "leg": "#8c9182"
+      },
+      "marks": {
+        "eyestripe": "#36251a",
+        "eyebrow": "#ead9ba",
+        "crownstripe": "#ead9ba",
+        "backstripe": "#e6d4b3",
+        "flanks": "#6b5340"
+      }
+    },
+    {
       "species_sci": "Gavia immer",
       "species_common": "Common Loon",
       "source": "generated",
@@ -1783,6 +2721,40 @@
       "marks": {
         "backbars": "#f3f1ea",
         "wingspots": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Geothlypis formosa",
+      "species_common": "Kentucky Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.88,
+      "colors": {
+        "back": "#5d6b34",
+        "breast": "#f2d310",
+        "belly": "#dfc51c",
+        "crown": "#1e2022",
+        "cheek": "#5d6b34",
+        "throat": "#fae008",
+        "eye": "#18171a",
+        "beak": "#484346",
+        "crest": "#1e2022",
+        "wing": "#566331",
+        "wingtip": "#434a2d",
+        "tail": "#535f30",
+        "tailtip": "#464f2a",
+        "leg": "#dfb9b8"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "eyebrow": "#fae008",
+        "moustache": "#1c1b1e",
+        "eyering": "#fae008",
+        "flanks": "#869336"
       }
     },
     {
@@ -1846,6 +2818,38 @@
         "rump": "#c3433f",
         "streaks": "#866650",
         "wingbars": "#e2d6c4"
+      }
+    },
+    {
+      "species_sci": "Haemorhous purpureus",
+      "species_common": "Purple Finch",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.95,
+      "colors": {
+        "back": "#8c3636",
+        "breast": "#de546d",
+        "belly": "#f0ece6",
+        "crown": "#be1931",
+        "cheek": "#8f2030",
+        "throat": "#cc2943",
+        "eye": "#1c1b1e",
+        "beak": "#b38e74",
+        "crest": "#be1931",
+        "wing": "#693c34",
+        "wingtip": "#3d2c26",
+        "tail": "#47352e",
+        "tailtip": "#47352e",
+        "leg": "#4d3b3a"
+      },
+      "marks": {
+        "rump": "#db3b56",
+        "flanks": "#e38695",
+        "wingbars": "#bd555a"
       }
     },
     {
@@ -1970,6 +2974,39 @@
       }
     },
     {
+      "species_sci": "Icteria virens",
+      "species_common": "Yellow-breasted Chat",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.05,
+      "colors": {
+        "back": "#6b6d3e",
+        "breast": "#f2cf13",
+        "belly": "#f2f0e8",
+        "crown": "#636642",
+        "cheek": "#535652",
+        "throat": "#f5d311",
+        "eye": "#1c1b1e",
+        "beak": "#222225",
+        "crest": "#636642",
+        "wing": "#616239",
+        "wingtip": "#4c4c33",
+        "tail": "#656442",
+        "tailtip": "#5c5b3d",
+        "leg": "#4a4c4e"
+      },
+      "marks": {
+        "eyestripe": "#232326",
+        "eyebrow": "#f3f1ea",
+        "moustache": "#f3f1ea",
+        "eyering": "#f3f1ea"
+      }
+    },
+    {
       "species_sci": "Icterus galbula",
       "species_common": "Baltimore Oriole",
       "source": "generated",
@@ -2003,6 +3040,38 @@
       }
     },
     {
+      "species_sci": "Icterus spurius",
+      "species_common": "Orchard Oriole",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.0,
+      "colors": {
+        "back": "#1e1d21",
+        "breast": "#9e3e1e",
+        "belly": "#ad4b22",
+        "crown": "#1c1b1f",
+        "cheek": "#1c1b1f",
+        "throat": "#1c1b1f",
+        "eye": "#110f12",
+        "beak": "#768391",
+        "crest": "#1c1b1f",
+        "wing": "#242226",
+        "wingtip": "#2c292d",
+        "tail": "#211f24",
+        "tailtip": "#211f24",
+        "leg": "#525e69"
+      },
+      "marks": {
+        "bib": "#1c1b1f",
+        "rump": "#a3421f",
+        "wingpatch": "#a84622"
+      }
+    },
+    {
       "species_sci": "Junco hyemalis",
       "species_common": "Dark-eyed Junco",
       "source": "generated",
@@ -2030,6 +3099,37 @@
       },
       "marks": {
         "tailsides": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Lanius borealis",
+      "species_common": "Northern Shrike",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.2,
+      "colors": {
+        "back": "#979da4",
+        "breast": "#e9e9e4",
+        "belly": "#efeee9",
+        "crown": "#9ea4ab",
+        "cheek": "#efeee8",
+        "throat": "#f2f1eb",
+        "eye": "#161518",
+        "beak": "#222125",
+        "crest": "#9ea4ab",
+        "wing": "#1c1b1e",
+        "wingtip": "#1c1b1e",
+        "tail": "#1c1b1e",
+        "tailtip": "#1c1b1e",
+        "leg": "#333438"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "tailsides": "#f2f1eb"
       }
     },
     {
@@ -2088,6 +3188,163 @@
       },
       "marks": {
         "eyering": "#c63a2e"
+      }
+    },
+    {
+      "species_sci": "Leiothlypis celata",
+      "species_common": "Orange-crowned Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#7d8244",
+        "breast": "#b5b74a",
+        "belly": "#bcb942",
+        "crown": "#8d8f72",
+        "cheek": "#a9a890",
+        "throat": "#b7b68e",
+        "eye": "#1c1a19",
+        "beak": "#6b675e",
+        "crest": "#8d8f72",
+        "wing": "#656839",
+        "wingtip": "#464731",
+        "tail": "#626539",
+        "tailtip": "#4e5030",
+        "leg": "#7d6443"
+      },
+      "marks": {
+        "eyestripe": "#686a52",
+        "eyering": "#e6e4d5"
+      }
+    },
+    {
+      "species_sci": "Leiothlypis peregrina",
+      "species_common": "Tennessee Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#8f9940",
+        "breast": "#eeece4",
+        "belly": "#f3f1ea",
+        "crown": "#899199",
+        "cheek": "#9fa5ab",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#3b3b3e",
+        "crest": "#899199",
+        "wing": "#838c3d",
+        "wingtip": "#54533f",
+        "tail": "#646646",
+        "tailtip": "#525140",
+        "leg": "#4d4443"
+      },
+      "marks": {
+        "eyestripe": "#43464a",
+        "eyebrow": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Leiothlypis ruficapilla",
+      "species_common": "Nashville Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6d782b",
+        "breast": "#d8bc10",
+        "belly": "#e3cf36",
+        "crown": "#6b7073",
+        "cheek": "#707577",
+        "throat": "#dec212",
+        "eye": "#1c1b1e",
+        "beak": "#363837",
+        "crest": "#6b7073",
+        "wing": "#5a6328",
+        "wingtip": "#434632",
+        "tail": "#4b5036",
+        "tailtip": "#434731",
+        "leg": "#4e4b44"
+      },
+      "marks": {
+        "eyering": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Lophodytes cucullatus",
+      "species_common": "Hooded Merganser",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": true,
+      "size": 1.45,
+      "colors": {
+        "back": "#1e1d20",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#1c1b1e",
+        "cheek": "#1c1b1e",
+        "throat": "#1c1b1e",
+        "eye": "#f5b816",
+        "beak": "#2b2c30",
+        "crest": "#f3f1ea",
+        "wing": "#212023",
+        "wingtip": "#2e2b29",
+        "tail": "#463f3a",
+        "tailtip": "#3b3531",
+        "leg": "#8c7343"
+      },
+      "marks": {
+        "nape": "#f3f1ea",
+        "flanks": "#a8683e",
+        "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Mareca americana",
+      "species_common": "American Wigeon",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#8a7969",
+        "breast": "#a17467",
+        "belly": "#f3f1ea",
+        "crown": "#f3efe2",
+        "cheek": "#9a8c7a",
+        "throat": "#7d7062",
+        "eye": "#241a16",
+        "beak": "#bccad4",
+        "crest": "#f3efe2",
+        "wing": "#9c8f80",
+        "wingtip": "#211f21",
+        "tail": "#2b2827",
+        "tailtip": "#1f1d1e",
+        "leg": "#6d7378"
+      },
+      "marks": {
+        "eyestripe": "#197a38",
+        "nape": "#197a38",
+        "flanks": "#a4786a",
+        "wingpatch": "#f3f1ea"
       }
     },
     {
@@ -2283,6 +3540,41 @@
       }
     },
     {
+      "species_sci": "Melospiza lincolnii",
+      "species_common": "Lincoln's Sparrow",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.95,
+      "colors": {
+        "back": "#75583c",
+        "breast": "#d9b37e",
+        "belly": "#ece7dd",
+        "crown": "#664026",
+        "cheek": "#7d6d5c",
+        "throat": "#f0ede4",
+        "eye": "#1c1917",
+        "beak": "#59534d",
+        "crest": "#664026",
+        "wing": "#7c5333",
+        "wingtip": "#4d392a",
+        "tail": "#5c4532",
+        "tailtip": "#543e2d",
+        "leg": "#7a5848"
+      },
+      "marks": {
+        "eyebrow": "#99958c",
+        "moustache": "#e0ba84",
+        "eyering": "#f0e6d2",
+        "crownstripe": "#8f8b82",
+        "flanks": "#d4b07f",
+        "streaks": "#261e18"
+      }
+    },
+    {
       "species_sci": "Melospiza melodia",
       "species_common": "Song Sparrow",
       "source": "generated",
@@ -2314,6 +3606,36 @@
         "moustache": "#5e3f2e",
         "bib": "#5a3a2a",
         "streaks": "#6a4532"
+      }
+    },
+    {
+      "species_sci": "Mergus merganser",
+      "species_common": "Common Merganser",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#1e1e21",
+        "breast": "#f6f0e4",
+        "belly": "#f6f0e4",
+        "crown": "#1e3023",
+        "cheek": "#1f2e23",
+        "throat": "#1d2920",
+        "eye": "#1c1917",
+        "beak": "#cc2424",
+        "crest": "#1e3023",
+        "wing": "#f3f1ea",
+        "wingtip": "#1e1e21",
+        "tail": "#6e737a",
+        "tailtip": "#6e737a",
+        "leg": "#d93824"
+      },
+      "marks": {
+        "rump": "#7c8187"
       }
     },
     {
@@ -2381,6 +3703,42 @@
       }
     },
     {
+      "species_sci": "Mniotilta varia",
+      "species_common": "Black-and-white Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#1f2024",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#1c1b1e",
+        "cheek": "#222225",
+        "throat": "#1c1b1e",
+        "eye": "#141315",
+        "beak": "#3a3b3e",
+        "crest": "#1c1b1e",
+        "wing": "#232224",
+        "wingtip": "#363230",
+        "tail": "#232224",
+        "tailtip": "#232224",
+        "leg": "#58534c"
+      },
+      "marks": {
+        "eyebrow": "#f3f1ea",
+        "moustache": "#f3f1ea",
+        "eyering": "#f3f1ea",
+        "crownstripe": "#f3f1ea",
+        "backstripe": "#f3f1ea",
+        "streaks": "#1c1b1e",
+        "wingbars": "#f3f1ea"
+      }
+    },
+    {
       "species_sci": "Molothrus ater",
       "species_common": "Brown-headed Cowbird",
       "source": "generated",
@@ -2439,6 +3797,36 @@
       }
     },
     {
+      "species_sci": "Nannopterum auritum",
+      "species_common": "Double-crested Cormorant",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#212322",
+        "breast": "#1e2020",
+        "belly": "#1c1e1e",
+        "crown": "#1f2220",
+        "cheek": "#212422",
+        "throat": "#f28c18",
+        "eye": "#1fa68e",
+        "beak": "#635d56",
+        "crest": "#1f2220",
+        "wing": "#38332e",
+        "wingtip": "#262423",
+        "tail": "#1d1e1f",
+        "tailtip": "#1d1e1f",
+        "leg": "#252627"
+      },
+      "marks": {
+        "frontlet": "#f28c18"
+      }
+    },
+    {
       "species_sci": "Nycticorax nycticorax",
       "species_common": "Black-crowned Night-Heron",
       "source": "generated",
@@ -2465,6 +3853,38 @@
         "leg": "#e0c56a"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Oxyura jamaicensis",
+      "species_common": "Ruddy Duck",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.45,
+      "colors": {
+        "back": "#8c3119",
+        "breast": "#822c17",
+        "belly": "#dfdcd2",
+        "crown": "#1c1b1e",
+        "cheek": "#f3f1ea",
+        "throat": "#7a2817",
+        "eye": "#1c1b1e",
+        "beak": "#6bb6f0",
+        "crest": "#1c1b1e",
+        "wing": "#852f19",
+        "wingtip": "#332d2b",
+        "tail": "#242122",
+        "tailtip": "#242122",
+        "leg": "#4d5359"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "nape": "#1c1b1e",
+        "flanks": "#8c3119"
+      }
     },
     {
       "species_sci": "Pandion haliaetus",
@@ -2494,6 +3914,72 @@
       },
       "marks": {
         "eyestripe": "#2e221b"
+      }
+    },
+    {
+      "species_sci": "Parkesia motacilla",
+      "species_common": "Louisiana Waterthrush",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.95,
+      "colors": {
+        "back": "#544a3c",
+        "breast": "#f3f1ea",
+        "belly": "#e8d2b0",
+        "crown": "#4a4033",
+        "cheek": "#bfb5a6",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#2e2925",
+        "crest": "#4a4033",
+        "wing": "#4c4235",
+        "wingtip": "#3b3328",
+        "tail": "#4c4235",
+        "tailtip": "#4c4235",
+        "leg": "#c49786"
+      },
+      "marks": {
+        "eyestripe": "#362d23",
+        "eyebrow": "#f3f1ea",
+        "moustache": "#3d3328",
+        "streaks": "#3d3328"
+      }
+    },
+    {
+      "species_sci": "Parkesia noveboracensis",
+      "species_common": "Northern Waterthrush",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 0.92,
+      "colors": {
+        "back": "#5c4b33",
+        "breast": "#efe19d",
+        "belly": "#ede09e",
+        "crown": "#4d3e29",
+        "cheek": "#786547",
+        "throat": "#f1e6b2",
+        "eye": "#1c1b1e",
+        "beak": "#3d3430",
+        "crest": "#4d3e29",
+        "wing": "#55442d",
+        "wingtip": "#483925",
+        "tail": "#55442d",
+        "tailtip": "#4e3e29",
+        "leg": "#8c6356"
+      },
+      "marks": {
+        "eyestripe": "#36291a",
+        "eyebrow": "#f0cf7b",
+        "moustache": "#36291a",
+        "streaks": "#2b2015"
       }
     },
     {
@@ -2529,6 +4015,40 @@
         "nape": "#7d3420",
         "bib": "#1c1b1e",
         "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Passerculus sandwichensis",
+      "species_common": "Savannah Sparrow",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.9,
+      "colors": {
+        "back": "#6e5540",
+        "breast": "#f2eee4",
+        "belly": "#f3f1ea",
+        "crown": "#453021",
+        "cheek": "#b89f82",
+        "throat": "#f3f0e8",
+        "eye": "#1c1b1e",
+        "beak": "#a88b80",
+        "crest": "#453021",
+        "wing": "#8c603e",
+        "wingtip": "#594230",
+        "tail": "#5c4635",
+        "tailtip": "#5c4635",
+        "leg": "#d49c8e"
+      },
+      "marks": {
+        "eyestripe": "#4f3928",
+        "eyebrow": "#e6cc44",
+        "moustache": "#3d291d",
+        "crownstripe": "#e8dfc8",
+        "streaks": "#4a3323"
       }
     },
     {
@@ -2620,6 +4140,36 @@
         "leg": "#4a494d"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Pelecanus erythrorhynchos",
+      "species_common": "American White Pelican",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.5,
+      "colors": {
+        "back": "#f3f1ea",
+        "breast": "#f5f2e6",
+        "belly": "#f3f1ea",
+        "crown": "#f3f1ea",
+        "cheek": "#f3f1ea",
+        "throat": "#f3f1ea",
+        "eye": "#242220",
+        "beak": "#eb8426",
+        "crest": "#f5f2e6",
+        "wing": "#f3f1ea",
+        "wingtip": "#1c1b1e",
+        "tail": "#f3f1ea",
+        "tailtip": "#f3f1ea",
+        "leg": "#f08c1d"
+      },
+      "marks": {
+        "eyering": "#f2b718"
+      }
     },
     {
       "species_sci": "Petrochelidon pyrrhonota",
@@ -2777,6 +4327,126 @@
       "marks": {}
     },
     {
+      "species_sci": "Piranga rubra",
+      "species_common": "Summer Tanager",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.08,
+      "colors": {
+        "back": "#c92812",
+        "breast": "#dd3314",
+        "belly": "#d62f12",
+        "crown": "#d92e14",
+        "cheek": "#de3316",
+        "throat": "#e03616",
+        "eye": "#1c1b1e",
+        "beak": "#bda057",
+        "crest": "#d92e14",
+        "wing": "#ab2918",
+        "wingtip": "#872418",
+        "tail": "#b82916",
+        "tailtip": "#9e2617",
+        "leg": "#474442"
+      },
+      "marks": {}
+    },
+    {
+      "species_sci": "Plectrophenax nivalis",
+      "species_common": "Snow Bunting",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.05,
+      "colors": {
+        "back": "#1d1c20",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#f3f1ea",
+        "cheek": "#f3f1ea",
+        "throat": "#f3f1ea",
+        "eye": "#141316",
+        "beak": "#232327",
+        "crest": "#f3f1ea",
+        "wing": "#f3f1ea",
+        "wingtip": "#1d1c20",
+        "tail": "#1d1c20",
+        "tailtip": "#1d1c20",
+        "leg": "#212024"
+      },
+      "marks": {
+        "tailsides": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Podiceps auritus",
+      "species_common": "Horned Grebe",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": true,
+      "size": 1.35,
+      "colors": {
+        "back": "#2b2c2f",
+        "breast": "#9e3d1b",
+        "belly": "#efede6",
+        "crown": "#222225",
+        "cheek": "#1d1d20",
+        "throat": "#1d1d20",
+        "eye": "#e61922",
+        "beak": "#242528",
+        "crest": "#f08b32",
+        "wing": "#333336",
+        "wingtip": "#28282b",
+        "tail": "#262629",
+        "tailtip": "#262629",
+        "leg": "#3c3e42"
+      },
+      "marks": {
+        "eyebrow": "#f08b32",
+        "flanks": "#a3401c"
+      }
+    },
+    {
+      "species_sci": "Podilymbus podiceps",
+      "species_common": "Pied-billed Grebe",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 1.35,
+      "colors": {
+        "back": "#3d332b",
+        "breast": "#8c765f",
+        "belly": "#edeae0",
+        "crown": "#473d35",
+        "cheek": "#877562",
+        "throat": "#1c1b1e",
+        "eye": "#1c1b1e",
+        "beak": "#dfded7",
+        "crest": "#473d35",
+        "wing": "#453a31",
+        "wingtip": "#332b25",
+        "tail": "#453a31",
+        "tailtip": "#453a31",
+        "leg": "#4a4d47"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "flanks": "#7d5c3f"
+      }
+    },
+    {
       "species_sci": "Poecile atricapillus",
       "species_common": "Black-capped Chickadee",
       "source": "generated",
@@ -2868,6 +4538,38 @@
       }
     },
     {
+      "species_sci": "Porzana carolina",
+      "species_common": "Sora",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.15,
+      "colors": {
+        "back": "#6b4629",
+        "breast": "#7b8794",
+        "belly": "#ede7d8",
+        "crown": "#6e492c",
+        "cheek": "#7b8794",
+        "throat": "#1e1d20",
+        "eye": "#7a281d",
+        "beak": "#f0d418",
+        "crest": "#6e492c",
+        "wing": "#734b2b",
+        "wingtip": "#4a3321",
+        "tail": "#5c3c24",
+        "tailtip": "#4a3321",
+        "leg": "#7d8c38"
+      },
+      "marks": {
+        "crownstripe": "#1e1d20",
+        "frontlet": "#1e1d20",
+        "flanks": "#5e5146"
+      }
+    },
+    {
       "species_sci": "Progne subis",
       "species_common": "Purple Martin",
       "source": "generated",
@@ -2894,6 +4596,36 @@
         "leg": "#3d3032"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Protonotaria citrea",
+      "species_common": "Prothonotary Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.88,
+      "colors": {
+        "back": "#9fa230",
+        "breast": "#f5cd11",
+        "belly": "#ebd642",
+        "crown": "#ffc800",
+        "cheek": "#ffd008",
+        "throat": "#ffd008",
+        "eye": "#18171a",
+        "beak": "#232429",
+        "crest": "#ffc800",
+        "wing": "#737b86",
+        "wingtip": "#4e545e",
+        "tail": "#666d78",
+        "tailtip": "#535963",
+        "leg": "#46484f"
+      },
+      "marks": {
+        "rump": "#737b86"
+      }
     },
     {
       "species_sci": "Quiscalus quiscula",
@@ -3015,6 +4747,39 @@
       "marks": {}
     },
     {
+      "species_sci": "Scolopax minor",
+      "species_common": "American Woodcock",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 1.25,
+      "colors": {
+        "back": "#2e231c",
+        "breast": "#c6844c",
+        "belly": "#be7940",
+        "crown": "#241d18",
+        "cheek": "#b3967b",
+        "throat": "#d9c7b2",
+        "eye": "#171516",
+        "beak": "#916b5d",
+        "crest": "#241d18",
+        "wing": "#786d64",
+        "wingtip": "#594332",
+        "tail": "#26201c",
+        "tailtip": "#bab3aa",
+        "leg": "#b88276"
+      },
+      "marks": {
+        "eyestripe": "#291f18",
+        "eyering": "#ede9e0",
+        "forehead": "#bfb3a4",
+        "backbars": "#ba8958"
+      }
+    },
+    {
       "species_sci": "Seiurus aurocapilla",
       "species_common": "Ovenbird",
       "source": "generated",
@@ -3048,6 +4813,71 @@
       }
     },
     {
+      "species_sci": "Setophaga americana",
+      "species_common": "Northern Parula",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.82,
+      "colors": {
+        "back": "#586e87",
+        "breast": "#f7ce16",
+        "belly": "#f2f0e8",
+        "crown": "#566c85",
+        "cheek": "#50657d",
+        "throat": "#f7ce16",
+        "eye": "#1c1b1e",
+        "beak": "#c79a36",
+        "crest": "#566c85",
+        "wing": "#52667d",
+        "wingtip": "#333b45",
+        "tail": "#465463",
+        "tailtip": "#3b4654",
+        "leg": "#9c6b3e"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "bib": "#8a4117",
+        "backstripe": "#7b9148",
+        "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Setophaga caerulescens",
+      "species_common": "Black-throated Blue Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#3b598a",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#3b598a",
+        "cheek": "#1c1b1e",
+        "throat": "#1c1b1e",
+        "eye": "#141416",
+        "beak": "#1c1b1e",
+        "crest": "#3b598a",
+        "wing": "#344e7a",
+        "wingtip": "#2c3340",
+        "tail": "#314870",
+        "tailtip": "#26334a",
+        "leg": "#252429"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "nape": "#3b598a",
+        "flanks": "#1c1b1e"
+      }
+    },
+    {
       "species_sci": "Setophaga castanea",
       "species_common": "Bay-breasted Warbler",
       "source": "generated",
@@ -3078,6 +4908,71 @@
         "bib": "#8a3a22",
         "flanks": "#9a4a2a",
         "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Setophaga cerulea",
+      "species_common": "Cerulean Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#3f86b3",
+        "breast": "#f1f2f0",
+        "belly": "#eef0ef",
+        "crown": "#3489bd",
+        "cheek": "#4d8cb3",
+        "throat": "#f2f3f1",
+        "eye": "#1c1b1e",
+        "beak": "#3b464f",
+        "crest": "#3489bd",
+        "wing": "#2a3e4d",
+        "wingtip": "#363d42",
+        "tail": "#2c4254",
+        "tailtip": "#263847",
+        "leg": "#3f454a"
+      },
+      "marks": {
+        "bib": "#1e2d38",
+        "streaks": "#284152",
+        "wingbars": "#f2f3f1"
+      }
+    },
+    {
+      "species_sci": "Setophaga citrina",
+      "species_common": "Hooded Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#63761e",
+        "breast": "#f2da18",
+        "belly": "#ebd41d",
+        "crown": "#1c1b1e",
+        "cheek": "#f7df16",
+        "throat": "#1c1b1e",
+        "eye": "#18171a",
+        "beak": "#262628",
+        "crest": "#1c1b1e",
+        "wing": "#53631d",
+        "wingtip": "#363b26",
+        "tail": "#58681e",
+        "tailtip": "#58681e",
+        "leg": "#dfbeba"
+      },
+      "marks": {
+        "forehead": "#f7df16",
+        "nape": "#1c1b1e",
+        "bib": "#1c1b1e",
+        "tailsides": "#f3f1ea"
       }
     },
     {
@@ -3116,6 +5011,110 @@
       }
     },
     {
+      "species_sci": "Setophaga discolor",
+      "species_common": "Prairie Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#787724",
+        "breast": "#f4d10d",
+        "belly": "#e6c817",
+        "crown": "#969219",
+        "cheek": "#f4d20e",
+        "throat": "#f5d40f",
+        "eye": "#1c1b1e",
+        "beak": "#353437",
+        "crest": "#969219",
+        "wing": "#4e4a2b",
+        "wingtip": "#3b3726",
+        "tail": "#423e2f",
+        "tailtip": "#363328",
+        "leg": "#3d3532"
+      },
+      "marks": {
+        "eyestripe": "#1f1e1c",
+        "eyebrow": "#f5d612",
+        "moustache": "#1f1e1c",
+        "streaks": "#1f1e1c",
+        "wingbars": "#ead457",
+        "tailsides": "#f2f0e8"
+      }
+    },
+    {
+      "species_sci": "Setophaga dominica",
+      "species_common": "Yellow-throated Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#525b63",
+        "breast": "#f2f0e8",
+        "belly": "#f2f0e8",
+        "crown": "#4c555d",
+        "cheek": "#1e1f22",
+        "throat": "#f7cf16",
+        "eye": "#161618",
+        "beak": "#1c1d20",
+        "crest": "#4c555d",
+        "wing": "#272a2e",
+        "wingtip": "#222528",
+        "tail": "#2b2f33",
+        "tailtip": "#2b2f33",
+        "leg": "#3b3530"
+      },
+      "marks": {
+        "eyebrow": "#f3f1ea",
+        "eyering": "#f3f1ea",
+        "forehead": "#1e1f22",
+        "bib": "#f7cf16",
+        "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Setophaga fusca",
+      "species_common": "Blackburnian Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#1f1f26",
+        "breast": "#f5e49c",
+        "belly": "#f2efe4",
+        "crown": "#1c1c22",
+        "cheek": "#ff8c00",
+        "throat": "#ff6f00",
+        "eye": "#141416",
+        "beak": "#333136",
+        "crest": "#1c1c22",
+        "wing": "#222229",
+        "wingtip": "#282830",
+        "tail": "#222229",
+        "tailtip": "#222229",
+        "leg": "#4a4042"
+      },
+      "marks": {
+        "eyestripe": "#1c1c22",
+        "eyebrow": "#ff8c00",
+        "crownstripe": "#ff9500",
+        "bib": "#ff7b00",
+        "wingpatch": "#f3f1ea",
+        "tailsides": "#f3f1ea"
+      }
+    },
+    {
       "species_sci": "Setophaga magnolia",
       "species_common": "Magnolia Warbler",
       "source": "generated",
@@ -3151,6 +5150,166 @@
       }
     },
     {
+      "species_sci": "Setophaga palmarum",
+      "species_common": "Palm Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding (eastern)",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6a6845",
+        "breast": "#e3ce22",
+        "belly": "#cdd02c",
+        "crown": "#8f3819",
+        "cheek": "#6f6a52",
+        "throat": "#f4d616",
+        "eye": "#1c1b1e",
+        "beak": "#2d2926",
+        "crest": "#8f3819",
+        "wing": "#5e563b",
+        "wingtip": "#413c2f",
+        "tail": "#3b3c37",
+        "tailtip": "#343530",
+        "leg": "#3b332e"
+      },
+      "marks": {
+        "eyestripe": "#433626",
+        "eyebrow": "#f2d61d",
+        "rump": "#9ba62b",
+        "streaks": "#7d3c1d"
+      }
+    },
+    {
+      "species_sci": "Setophaga pensylvanica",
+      "species_common": "Chestnut-sided Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#6b703d",
+        "breast": "#f2f0ea",
+        "belly": "#f2f0ea",
+        "crown": "#dbd22c",
+        "cheek": "#f2f0ea",
+        "throat": "#f2f0ea",
+        "eye": "#1c1b1e",
+        "beak": "#343438",
+        "crest": "#dbd22c",
+        "wing": "#3b3a32",
+        "wingtip": "#2b2926",
+        "tail": "#353436",
+        "tailtip": "#353436",
+        "leg": "#46464c"
+      },
+      "marks": {
+        "eyestripe": "#1f1e21",
+        "moustache": "#1f1e21",
+        "flanks": "#9e3d24",
+        "wingbars": "#e6e595"
+      }
+    },
+    {
+      "species_sci": "Setophaga petechia",
+      "species_common": "Yellow Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#b4be10",
+        "breast": "#f9da08",
+        "belly": "#f5d40a",
+        "crown": "#964119",
+        "cheek": "#fce008",
+        "throat": "#fde208",
+        "eye": "#1c1b1e",
+        "beak": "#4b5054",
+        "crest": "#964119",
+        "wing": "#96a012",
+        "wingtip": "#5a6016",
+        "tail": "#98a114",
+        "tailtip": "#6b7217",
+        "leg": "#b5863b"
+      },
+      "marks": {
+        "eyebrow": "#fce008",
+        "streaks": "#9c4518"
+      }
+    },
+    {
+      "species_sci": "Setophaga pinus",
+      "species_common": "Pine Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.88,
+      "colors": {
+        "back": "#858536",
+        "breast": "#e2c312",
+        "belly": "#eceae2",
+        "crown": "#9fa01e",
+        "cheek": "#8d8c27",
+        "throat": "#e8ca10",
+        "eye": "#1c1b1e",
+        "beak": "#2b2c2f",
+        "crest": "#9fa01e",
+        "wing": "#4c4c4a",
+        "wingtip": "#383837",
+        "tail": "#4f504e",
+        "tailtip": "#3b3c3a",
+        "leg": "#3a3530"
+      },
+      "marks": {
+        "eyering": "#f5df2d",
+        "wingbars": "#f0efe8",
+        "tailsides": "#f0efe8"
+      }
+    },
+    {
+      "species_sci": "Setophaga ruticilla",
+      "species_common": "American Redstart",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#1e1e21",
+        "breast": "#1e1e21",
+        "belly": "#f3f1ea",
+        "crown": "#1e1e21",
+        "cheek": "#1e1e21",
+        "throat": "#1e1e21",
+        "eye": "#161414",
+        "beak": "#2a292d",
+        "crest": "#1e1e21",
+        "wing": "#1e1e21",
+        "wingtip": "#2c2623",
+        "tail": "#f58714",
+        "tailtip": "#1e1e21",
+        "leg": "#2b292c"
+      },
+      "marks": {
+        "flanks": "#f58714",
+        "wingbars": "#f58714"
+      }
+    },
+    {
       "species_sci": "Setophaga striata",
       "species_common": "Blackpoll Warbler",
       "source": "generated",
@@ -3180,6 +5339,74 @@
         "moustache": "#1c1b1e",
         "streaks": "#1c1b1e",
         "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Setophaga tigrina",
+      "species_common": "Cape May Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#696624",
+        "breast": "#f2c116",
+        "belly": "#ebe4a4",
+        "crown": "#211f1d",
+        "cheek": "#b84d16",
+        "throat": "#f5c214",
+        "eye": "#1a191a",
+        "beak": "#262528",
+        "crest": "#211f1d",
+        "wing": "#383328",
+        "wingtip": "#2c2822",
+        "tail": "#332f29",
+        "tailtip": "#292622",
+        "leg": "#2b2725"
+      },
+      "marks": {
+        "eyebrow": "#f2a616",
+        "nape": "#f7c914",
+        "rump": "#edc118",
+        "streaks": "#1e1d1b",
+        "wingpatch": "#f2f0ea"
+      }
+    },
+    {
+      "species_sci": "Setophaga virens",
+      "species_common": "Black-throated Green Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#888c1f",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#888c1f",
+        "cheek": "#f7d10e",
+        "throat": "#1c1b1e",
+        "eye": "#18171a",
+        "beak": "#232225",
+        "crest": "#888c1f",
+        "wing": "#3e3d40",
+        "wingtip": "#2d2c30",
+        "tail": "#363538",
+        "tailtip": "#2d2c30",
+        "leg": "#2f2e31"
+      },
+      "marks": {
+        "eyestripe": "#70731d",
+        "eyebrow": "#f7d10e",
+        "bib": "#1c1b1e",
+        "wingbars": "#f3f1ea",
+        "tailsides": "#f3f1ea"
       }
     },
     {
@@ -3499,6 +5726,37 @@
       }
     },
     {
+      "species_sci": "Spizella pusilla",
+      "species_common": "Field Sparrow",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.9,
+      "colors": {
+        "back": "#7d5238",
+        "breast": "#cbbba6",
+        "belly": "#efece4",
+        "crown": "#8f492c",
+        "cheek": "#9e968d",
+        "throat": "#dfd7cc",
+        "eye": "#1c1b1e",
+        "beak": "#df8475",
+        "crest": "#8f492c",
+        "wing": "#734a32",
+        "wingtip": "#524236",
+        "tail": "#6e5e50",
+        "tailtip": "#645548",
+        "leg": "#c98a76"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "wingbars": "#efeae0"
+      }
+    },
+    {
       "species_sci": "Spizelloides arborea",
       "species_common": "American Tree Sparrow",
       "source": "generated",
@@ -3558,6 +5816,39 @@
         "leg": "#3a3230"
       },
       "marks": {}
+    },
+    {
+      "species_sci": "Sterna forsteri",
+      "species_common": "Forster's Tern",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 1.35,
+      "colors": {
+        "back": "#cfd4dc",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#1c1b1e",
+        "cheek": "#f3f1ea",
+        "throat": "#f3f1ea",
+        "eye": "#141416",
+        "beak": "#ee4b18",
+        "crest": "#1c1b1e",
+        "wing": "#d4d8e0",
+        "wingtip": "#9ea4ae",
+        "tail": "#c6ccd5",
+        "tailtip": "#b8bec8",
+        "leg": "#f04816"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "nape": "#1c1b1e",
+        "rump": "#f3f1ea",
+        "tailsides": "#f3f1ea"
+      }
     },
     {
       "species_sci": "Sterna hirundo",
@@ -3840,6 +6131,39 @@
       }
     },
     {
+      "species_sci": "Tringa semipalmata",
+      "species_common": "Willet",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 1.35,
+      "colors": {
+        "back": "#786f64",
+        "breast": "#d2cdc4",
+        "belly": "#edeae3",
+        "crown": "#524a42",
+        "cheek": "#877f75",
+        "throat": "#e3dfd7",
+        "eye": "#1c1b1e",
+        "beak": "#5a5c63",
+        "crest": "#524a42",
+        "wing": "#786f64",
+        "wingtip": "#2e2b28",
+        "tail": "#9c958c",
+        "tailtip": "#7a736b",
+        "leg": "#6e767a"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "backbars": "#3b342d",
+        "rump": "#f3f1ea",
+        "streaks": "#4a423a"
+      }
+    },
+    {
       "species_sci": "Tringa solitaria",
       "species_common": "Solitary Sandpiper",
       "source": "generated",
@@ -3991,6 +6315,198 @@
       "marks": {}
     },
     {
+      "species_sci": "Vermivora chrysoptera",
+      "species_common": "Golden-winged Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#73777c",
+        "breast": "#eff0ec",
+        "belly": "#dcdfe0",
+        "crown": "#73777c",
+        "cheek": "#f3f1ea",
+        "throat": "#1c1b1e",
+        "eye": "#181719",
+        "beak": "#262729",
+        "crest": "#73777c",
+        "wing": "#5d6061",
+        "wingtip": "#3b3c39",
+        "tail": "#5e6266",
+        "tailtip": "#4e5155",
+        "leg": "#3a3936"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "eyebrow": "#f3f1ea",
+        "forehead": "#f6d014",
+        "bib": "#1c1b1e",
+        "wingpatch": "#e5c51a"
+      }
+    },
+    {
+      "species_sci": "Vermivora cyanoptera",
+      "species_common": "Blue-winged Warbler",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.85,
+      "colors": {
+        "back": "#7e8e26",
+        "breast": "#f0cf07",
+        "belly": "#e6ca12",
+        "crown": "#f4c800",
+        "cheek": "#edd00a",
+        "throat": "#f4ce04",
+        "eye": "#1c1b1e",
+        "beak": "#26282b",
+        "crest": "#f4c800",
+        "wing": "#566a78",
+        "wingtip": "#43525d",
+        "tail": "#4f616d",
+        "tailtip": "#43525d",
+        "leg": "#58554c"
+      },
+      "marks": {
+        "eyestripe": "#1c1b1e",
+        "wingbars": "#f2f0e8"
+      }
+    },
+    {
+      "species_sci": "Vireo flavifrons",
+      "species_common": "Yellow-throated Vireo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.95,
+      "colors": {
+        "back": "#7d8743",
+        "breast": "#e6cf22",
+        "belly": "#f2f1eb",
+        "crown": "#8c962e",
+        "cheek": "#9aa32e",
+        "throat": "#edd61f",
+        "eye": "#1c1b1e",
+        "beak": "#4d565e",
+        "crest": "#8c962e",
+        "wing": "#484a47",
+        "wingtip": "#2e2f2d",
+        "tail": "#454745",
+        "tailtip": "#363836",
+        "leg": "#57636c"
+      },
+      "marks": {
+        "eyering": "#fae628",
+        "rump": "#767d80",
+        "wingbars": "#f3f1ea"
+      }
+    },
+    {
+      "species_sci": "Vireo gilvus",
+      "species_common": "Warbling Vireo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.9,
+      "colors": {
+        "back": "#8c8872",
+        "breast": "#eeede3",
+        "belly": "#e7e5cc",
+        "crown": "#888474",
+        "cheek": "#b0aa98",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#968579",
+        "crest": "#888474",
+        "wing": "#7d7661",
+        "wingtip": "#67604e",
+        "tail": "#7a7460",
+        "tailtip": "#7a7460",
+        "leg": "#6b6e75"
+      },
+      "marks": {
+        "eyebrow": "#f3f1ea",
+        "flanks": "#dddaa4"
+      }
+    },
+    {
+      "species_sci": "Vireo griseus",
+      "species_common": "White-eyed Vireo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult, breeding",
+      "crest": false,
+      "size": 0.88,
+      "colors": {
+        "back": "#6b7430",
+        "breast": "#f1efe6",
+        "belly": "#ecead9",
+        "crown": "#6e7438",
+        "cheek": "#8d8f86",
+        "throat": "#f2f0e8",
+        "eye": "#eff1f3",
+        "beak": "#2b2c2f",
+        "crest": "#6e7438",
+        "wing": "#3d3f2c",
+        "wingtip": "#363828",
+        "tail": "#53582d",
+        "tailtip": "#484c28",
+        "leg": "#4d5259"
+      },
+      "marks": {
+        "eyering": "#e5c717",
+        "frontlet": "#e5c717",
+        "flanks": "#dbd43b",
+        "wingbars": "#f2f0e4"
+      }
+    },
+    {
+      "species_sci": "Vireo olivaceus",
+      "species_common": "Red-eyed Vireo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult breeding",
+      "crest": false,
+      "size": 0.95,
+      "colors": {
+        "back": "#6d7442",
+        "breast": "#f2f0e8",
+        "belly": "#eeede3",
+        "crown": "#676d70",
+        "cheek": "#9e997b",
+        "throat": "#f3f1ea",
+        "eye": "#9a1f24",
+        "beak": "#48494b",
+        "crest": "#676d70",
+        "wing": "#636a3c",
+        "wingtip": "#464935",
+        "tail": "#565b3d",
+        "tailtip": "#4c5037",
+        "leg": "#646973"
+      },
+      "marks": {
+        "eyestripe": "#373834",
+        "eyebrow": "#f3f1ea"
+      }
+    },
+    {
       "species_sci": "Vireo philadelphicus",
       "species_common": "Philadelphia Vireo",
       "source": "generated",
@@ -4019,6 +6535,38 @@
       "marks": {
         "eyestripe": "#4e4d48",
         "eyebrow": "#eeeadc"
+      }
+    },
+    {
+      "species_sci": "Vireo solitarius",
+      "species_common": "Blue-headed Vireo",
+      "source": "generated",
+      "model": "google/gemini-4-carbon",
+      "generated": "2026-12-18",
+      "basis": "portrait+description",
+      "plumage": "adult male, breeding",
+      "crest": false,
+      "size": 0.9,
+      "colors": {
+        "back": "#7d8645",
+        "breast": "#f3f1ea",
+        "belly": "#f3f1ea",
+        "crown": "#687382",
+        "cheek": "#687382",
+        "throat": "#f3f1ea",
+        "eye": "#1c1b1e",
+        "beak": "#3e434a",
+        "crest": "#687382",
+        "wing": "#3f4236",
+        "wingtip": "#494c3c",
+        "tail": "#494c3c",
+        "tailtip": "#494c3c",
+        "leg": "#555e6b"
+      },
+      "marks": {
+        "eyering": "#f3f1ea",
+        "flanks": "#cbd14e",
+        "wingbars": "#f2f2d9"
       }
     },
     {

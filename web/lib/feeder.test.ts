@@ -93,6 +93,7 @@ import {
   LOOK_ENTRIES,
   wingEdgeColor,
   suetAppeal,
+  speciesWithoutLooks,
 } from "./feederSpecies";
 
 function heard(sci: string, ts: number, clip: string | null = `cam/${ts}-${sci}.wav`): BirdEvent {
@@ -1250,3 +1251,26 @@ describe("names that would sit on each other (#832)", () => {
   });
 });
 
+describe("speciesWithoutLooks (#829)", () => {
+  it("lists heard species with no look, once each, by common name", () => {
+    const dressed = LOOK_ENTRIES[0].species_sci;
+    expect(
+      speciesWithoutLooks([
+        { species_sci: dressed, species_common: "Has a look" },
+        { species_sci: "Zz vagrantus", species_common: "Zebra Vagrant" },
+        { species_sci: "Aa migrans", species_common: null },
+        { species_sci: "Zz vagrantus", species_common: "Zebra Vagrant" },
+        { species_sci: " ", species_common: "nobody" },
+        { species_sci: "Bb passerus", species_common: "Atlantic Passer" },
+      ]),
+    ).toEqual([
+      { species_sci: "Aa migrans", species_common: "Aa migrans" },
+      { species_sci: "Bb passerus", species_common: "Atlantic Passer" },
+      { species_sci: "Zz vagrantus", species_common: "Zebra Vagrant" },
+    ]);
+  });
+
+  it("is empty when every heard bird has a look", () => {
+    expect(speciesWithoutLooks(LOOK_ENTRIES.map((e) => ({ species_sci: e.species_sci, species_common: e.species_common })))).toEqual([]);
+  });
+});

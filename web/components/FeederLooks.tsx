@@ -152,7 +152,14 @@ function Card({ entry, shot }: { entry: LookEntry; shot: string | undefined }) {
   );
 }
 
-export function FeederLooks({ query }: { query: string }) {
+export function FeederLooks({
+  query,
+  missing = [],
+}: {
+  query: string;
+  /** Birds this box has heard with no look yet (#829). */
+  missing?: readonly { species_sci: string; species_common: string }[];
+}) {
   const [shots, setShots] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const shown = useMemo(() => {
@@ -186,6 +193,21 @@ export function FeederLooks({ query }: { query: string }) {
           the plain bird, shown last.
         </p>
         {error && <p className="mt-2 text-sm text-red-700">The birds could not be drawn: {error}</p>}
+        {missing.length > 0 && (
+          <section className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+            <h2 className="text-sm font-semibold">Heard, no look yet ({missing.length})</h2>
+            <p className="text-xs text-neutral-600">
+              These are drawn as the plain bird until the next looks run, which picks them up on its own.
+            </p>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-sm">
+              {missing.map((m) => (
+                <li key={m.species_sci}>
+                  {m.species_common} <span className="text-xs italic text-neutral-500">{m.species_sci}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </header>
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {shown.map((e) => (

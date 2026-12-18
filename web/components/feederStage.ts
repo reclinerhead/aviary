@@ -70,6 +70,7 @@ import {
   type CritterPlan,
   type PostGeometry,
 } from "@/lib/feederCritter";
+import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
   FAIR,
   cageBuffet,
@@ -202,6 +203,10 @@ const PUSH_PECK = 0.09;
 const WIND_LEAN = 0.06;
 // Seeds in the air at once (#767). More knocked than this simply stay put.
 const LOOSE_SEEDS = 10;
+// A knocked seed lands on the ground and lies there this long, seconds; at
+// most this many lie there at once, the oldest taken first (#835).
+const FALLEN_S = 180;
+const FALLEN_MAX = 40;
 // A bird shaken off the cage by a hard tap (#769) hovers beside it this
 // long, this far out, then takes hold again.
 const FLUTTER_S = 1.4;
@@ -333,6 +338,9 @@ type Critter = {
   legs: [THREE.Object3D, THREE.Object3D];
   tail: [THREE.Object3D, THREE.Object3D, THREE.Object3D];
   materials: THREE.Material[];
+  /** The seed in its teeth (#835), and whether it was taking one last frame. */
+  mouthful: THREE.Object3D;
+  ate: boolean;
 };
 
 type Pass = {
@@ -1169,7 +1177,8 @@ export class FeederStage {
    * and the bottom shelf, wide enough for its run in and out. */
   private critterFrame(): { cx: number; cy: number; halfW: number; halfH: number } {
     const shelf = Math.min(...this.layout.perches.map((p) => p.y));
-    const y0 = -0.35;
+    // Room under its feet for the seed in front of the post (#835).
+    const y0 = -0.55;
     const y1 = shelf + 0.75;
     let halfH = (y1 - y0) / 2;
     // A tall screen needs only the ground beside the post, not the shelf's
@@ -1198,6 +1207,10 @@ export class FeederStage {
       const from = mesh.material as THREE.MeshStandardMaterial;
       const m = new THREE.MeshLambertMaterial({ color: from.color, flatShading: true });
       addRim(m, this.rim);
+      // Like a bird at the feeder, never painted over by it (#808): on the
+      // ground in front of the post, where it eats (#835), the post must not
+      // cut across it.
+      markAsBird(m);
       mesh.material = m;
       mesh.castShadow = true;
       materials.push(m);
@@ -1218,8 +1231,24 @@ export class FeederStage {
       legs: [part("leg_L"), part("leg_R")],
       tail: [part("tail_1"), part("tail_2"), part("tail_3")],
       materials,
+      mouthful: this.mouthful(part("head"), materials),
+      ate: false,
     };
     return true;
+  }
+
+  /** A seed held in the squirrel's teeth (#835), hidden until it has one. */
+  private mouthful(head: THREE.Object3D, materials: THREE.Material[]): THREE.Object3D {
+    const m = new THREE.MeshLambertMaterial({ color: SEED_COLORS[1], flatShading: true });
+    markAsBird(m);
+    materials.push(m);
+    const seed = new THREE.Mesh(new THREE.IcosahedronGeometry(0.03, 0), m);
+    // At the front of the mouth, across it: the model's nose is +Z.
+    seed.position.set(0, -0.03, 0.15);
+    seed.scale.set(1.9, 0.75, 1.1);
+    seed.visible = false;
+    head.add(seed);
+    return seed;
   }
 
   /** A squirrel is at the feeder (or on its way in or out). */
@@ -1233,6 +1262,7 @@ export class FeederStage {
     if (!c) return;
     this.scene.remove(c.root);
     for (const m of c.materials) m.dispose();
+    (c.mouthful as THREE.Mesh).geometry.dispose();
     this.critter = null;
   }
 
@@ -1258,6 +1288,15 @@ export class FeederStage {
     c.tail[0].rotation.x = pose.tail[0];
     c.tail[1].rotation.set(pose.tail[1], pose.flick * 0.6, 0);
     c.tail[2].rotation.set(pose.tail[2], pose.flick, 0);
+    c.mouthful.visible = pose.carry;
+    if (pose.eat && !c.ate) {
+      c.root.updateMatrixWorld(true);
+      c.head.getWorldPosition(this.tmp2);
+      // The snout is a little ahead of the head's joint.
+      const ahead = Math.sin(pose.yaw) * 0.18;
+      this.eatGroundSeed(this.tmp2.x + ahead, this.tmp2.z + Math.cos(pose.yaw) * 0.18);
+    }
+    c.ate = pose.eat;
   }
 
   /** The bird passing over at this point of the canvas, or null. Its circle
@@ -1471,6 +1510,7 @@ export class FeederStage {
     this.flyPasses(dt);
     this.moveCritter(dt);
     this.dropSeeds(dt);
+    this.refillGroundSeed();
     this.driftSnow(dt);
     this.settleThermometer(dt);
     this.aim(dt);
@@ -1963,7 +2003,14 @@ export class FeederStage {
           const pose = peckPose(a.peckT, a.pecks);
           if (pose.done) a.peckT = -1;
           const touch = pose.dip > 0.95;
-          if (touch && !a.struck) this.events.onSound?.({ kind: "tick", what: "peck", perch: a.bird.perch });
+          if (touch && !a.struck) {
+            this.events.onSound?.({ kind: "tick", what: "peck", perch: a.bird.perch });
+            // Every other jab or so takes a seed off the ground (#835).
+            if (rand01(a.seed + Math.floor(this.clock * 131))() < 0.5) {
+              a.parts.beakUpper.getWorldPosition(this.tmp2);
+              this.eatGroundSeed(this.tmp2.x, this.tmp2.z);
+            }
+          }
           a.struck = touch;
           dipTo = pose.dip;
           beakTo = pose.beak;
@@ -2400,6 +2447,7 @@ export class FeederStage {
       this.seedHome.push(m);
     }
     this.buildDrifts(ys, span, top);
+    this.buildGroundSeed(span / 2);
     add(new THREE.BoxGeometry(1.0, 0.5, 0.6), wood, 0, top + 0.25, -0.22);
     add(new THREE.BoxGeometry(1.5, 0.07, 0.95), dark, 0, top - 0.02, -0.22);
     const roof = add(new THREE.ConeGeometry(1.05, 0.55, 4), "#8a3a2e", 0, top + 0.78, -0.22);
@@ -2760,6 +2808,126 @@ export class FeederStage {
     return { x: px + (x - px) * c - (y - py) * s, y: py + (x - px) * s + (y - py) * c };
   }
 
+  // --- Seed on the ground (#835) ---------------------------------------------
+
+  private groundSeeds: THREE.InstancedMesh | null = null;
+  private groundSeedAt: GroundSeed[] = [];
+  /** Seeds eaten off the ground, and when each is back. */
+  private groundEaten = new Map<number, number>();
+
+  /** Lay the spill under the shelves and the ground birds' patches. Part of
+   * the feeder, so it is laid again when the feeder is rebuilt. */
+  private buildGroundSeed(half: number): void {
+    const at = groundScatter(4241, half, POST_Z, this.layout.ground, GROUND_WANDER);
+    const mesh = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.03, 0),
+      new THREE.MeshLambertMaterial({ flatShading: true }),
+      at.length,
+    );
+    const o = new THREE.Object3D();
+    const tint = new THREE.Color();
+    at.forEach((seed, i) => {
+      o.position.set(seed.x, 0.012, seed.z);
+      o.rotation.set(0, seed.turn, 0);
+      o.scale.set(1, 0.6, seed.kind === 0 ? 1.8 : 1.2);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+      mesh.setColorAt(i, tint.set(SEED_COLORS[seed.kind]));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.receiveShadow = true;
+    this.feeder.add(mesh);
+    this.groundSeeds = mesh;
+    this.groundSeedAt = at;
+    this.groundEaten.clear();
+  }
+
+  /** Seeds knocked off a shelf that have landed on the ground (#835): where
+   * each lies, and until when. Taken in turn, the oldest first. */
+  private fallen: { mesh: THREE.InstancedMesh; at: { x: number; z: number; until: number }[]; next: number } | null =
+    null;
+
+  private landSeed(x: number, z: number, turn: number, color: THREE.Color): void {
+    if (!this.fallen) {
+      const mesh = new THREE.InstancedMesh(
+        new THREE.IcosahedronGeometry(0.03, 0),
+        new THREE.MeshLambertMaterial({ flatShading: true }),
+        FALLEN_MAX,
+      );
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      const none = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (let i = 0; i < FALLEN_MAX; i++) mesh.setMatrixAt(i, none);
+      this.scene.add(mesh);
+      this.fallen = { mesh, at: [], next: 0 };
+    }
+    const f = this.fallen;
+    const slot = f.next;
+    f.next = (f.next + 1) % FALLEN_MAX;
+    f.at[slot] = { x, z, until: this.clock + FALLEN_S };
+    const o = this.tmpObject;
+    o.position.set(x, 0.012, z);
+    o.rotation.set(0, turn, 0);
+    o.scale.set(1, 0.6, 1.5);
+    o.updateMatrix();
+    f.mesh.setMatrixAt(slot, o.matrix);
+    f.mesh.setColorAt(slot, color);
+    f.mesh.instanceMatrix.needsUpdate = true;
+    if (f.mesh.instanceColor) f.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Take a fallen seed away: eaten, or its time is up. */
+  private liftFallen(slot: number): void {
+    const f = this.fallen;
+    if (!f) return;
+    f.at[slot].until = -1;
+    f.mesh.setMatrixAt(slot, this.tmpMatrix.makeScale(0, 0, 0));
+    f.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Something ate the seed nearest this point on the ground, if one is in
+   * reach: it is gone until more has fallen. A seed knocked down from a
+   * shelf goes first, as the freshest. */
+  private eatGroundSeed(x: number, z: number): void {
+    const f = this.fallen;
+    if (f) {
+      const gone = new Set<number>();
+      f.at.forEach((s, i) => s.until < this.clock && gone.add(i));
+      const k = nearestSeed(f.at, x, z, gone);
+      if (k >= 0) {
+        this.liftFallen(k);
+        return;
+      }
+    }
+    const mesh = this.groundSeeds;
+    if (!mesh) return;
+    const i = nearestSeed(this.groundSeedAt, x, z, new Set(this.groundEaten.keys()));
+    if (i < 0) return;
+    this.groundEaten.set(i, this.clock + GROUND_SEED_BACK_S);
+    mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private refillGroundSeed(): void {
+    const f = this.fallen;
+    if (f) f.at.forEach((s, i) => s.until >= 0 && s.until < this.clock && this.liftFallen(i));
+    const mesh = this.groundSeeds;
+    if (!mesh || this.groundEaten.size === 0) return;
+    const o = this.tmpObject;
+    for (const [i, backAt] of this.groundEaten) {
+      if (this.clock < backAt) continue;
+      const seed = this.groundSeedAt[i];
+      o.position.set(seed.x, 0.012, seed.z);
+      o.rotation.set(0, seed.turn, 0);
+      o.scale.set(1, 0.6, seed.kind === 0 ? 1.8 : 1.2);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+      mesh.instanceMatrix.needsUpdate = true;
+      this.groundEaten.delete(i);
+    }
+  }
+
   private seeds: THREE.InstancedMesh | null = null;
   private seedHome: THREE.Matrix4[] = [];
   /** Seeds off the shelf: index to the clock time each is back. */
@@ -2828,7 +2996,7 @@ export class FeederStage {
     this.seedOut.set(pick, this.clock + SEED_BACK_S.min + rnd() * SEED_BACK_S.more);
   }
 
-  /** Knocked seeds tumble down to the snow and are gone; the shelf gets
+  /** Knocked seeds tumble down to the snow and lie there a while (#835); the shelf gets
    * each one back in its own time. */
   private dropSeeds(dt: number): void {
     const loose = this.loose;
@@ -2843,6 +3011,9 @@ export class FeederStage {
         if (p.y <= 0.02) {
           loose.t[i] = -1;
           o.scale.set(0, 0, 0);
+          // It lands in the snow and lies there with the rest (#835).
+          loose.mesh.getColorAt(i, this.tmpColor);
+          this.landSeed(p.x, p.z, loose.spin[i], this.tmpColor);
         } else {
           o.position.set(p.x, p.y, p.z);
           o.rotation.set(loose.t[i] * loose.spin[i], loose.t[i] * loose.spin[i] * 0.7, 0);
