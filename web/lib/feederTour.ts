@@ -81,12 +81,26 @@ export function tourDue(stored: string | null, demo: boolean, param: string | nu
 }
 
 /** The bird brought in for the "tap a bird" step: a cardinal, or a blue
- * jay if the yard has heard a jay and never a cardinal. */
+ * jay if the yard has heard a jay and never a cardinal. A yard that has
+ * heard neither gets its own most-visited bird that perches at the feeder
+ * and has a portrait, so the card it opens is full; with no record at all,
+ * the cardinal. `perches` says which species sit on a shelf (not the ground
+ * birds or the ones that fly over). */
 export const TOUR_BIRDS: readonly { sci: string; common: string }[] = [
   { sci: "Cardinalis cardinalis", common: "Northern Cardinal" },
   { sci: "Cyanocitta cristata", common: "Blue Jay" },
 ];
 
-export function tourBird(roster: Readonly<Record<string, Pick<RosterEntry, "visits">>>): { sci: string; common: string } {
-  return TOUR_BIRDS.find((b) => (roster[b.sci]?.visits ?? 0) > 0) ?? TOUR_BIRDS[0];
+type TourRow = Pick<RosterEntry, "species_sci" | "species_common" | "visits" | "image_file">;
+
+export function tourBird(
+  roster: Readonly<Record<string, TourRow>>,
+  perches: (sci: string) => boolean = () => true,
+): { sci: string; common: string } {
+  const known = TOUR_BIRDS.find((b) => (roster[b.sci]?.visits ?? 0) > 0);
+  if (known) return known;
+  const own = Object.values(roster)
+    .filter((r) => r.visits > 0 && r.image_file && perches(r.species_sci))
+    .sort((a, b) => b.visits - a.visits)[0];
+  return own ? { sci: own.species_sci, common: own.species_common } : TOUR_BIRDS[0];
 }
