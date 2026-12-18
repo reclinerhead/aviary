@@ -28,6 +28,8 @@ import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 //   ?chat=1                    every song by two or three settled birds starts a
 //                              conversation (#788); with ?demo=1 two birds come
 //                              and stay, and a third joins them after 90 s
+//   ?ground=1                  with ?demo=1: a turkey and a pheasant among the
+//                              cast, walking in to feed on the ground (#794)
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -88,6 +90,7 @@ export default async function FeederPage({
       wx={weatherIn(one("wx"))}
       temp={tempIn(one("temp"))}
       chatDemo={chat}
+      groundDemo={one("ground") === "1"}
       debug={one("debug") === "1"}
     />
   );

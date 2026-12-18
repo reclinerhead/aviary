@@ -154,5 +154,23 @@ export function suetAppeal(species_sci: string): 0 | 1 | 2 {
   return SUET_FIRST.includes(genus) ? 2 : SUET_ALSO.includes(genus) ? 1 : 0;
 }
 
+// Who walks (#794). A turkey or a pheasant heard by the Aviary does not fly
+// up to a shelf: it has a model of its own (tools/blender/gamebird.py, one
+// script in two shapes) and comes in on foot to feed on the ground under
+// the feeder. By genus. Other ground birds (grouse, quail, ducks) stay on
+// the songbird until they have a shape.
+export type GroundKind = "turkey" | "pheasant";
+
+const GROUND_KINDS: Readonly<Record<string, GroundKind>> = {
+  Meleagris: "turkey",
+  Phasianus: "pheasant",
+};
+
+/** Which ground bird a species is drawn as, or null for a bird that flies
+ * to the feeder like any other. */
+export function groundKind(species_sci: string): GroundKind | null {
+  return GROUND_KINDS[species_sci.split(" ")[0]] ?? null;
+}
+
 /** Every species with its own look, for the demo's cast. */
 export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.species_sci);

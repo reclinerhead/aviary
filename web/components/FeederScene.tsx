@@ -111,6 +111,8 @@ export type FeederSceneProps = {
   /** Every song by two or three settled birds starts a conversation
    * (?chat=1, #788), and the demo brings just two birds, then a third. */
   chatDemo?: boolean;
+  /** The demo's cast is the ground birds and a few others (?ground=1, #794). */
+  groundDemo?: boolean;
   debug: boolean;
 };
 
@@ -214,6 +216,15 @@ const DEMO_CAST: [string, string][] = [
   ["Zenaida macroura", "Mourning Dove"],
 ];
 
+/** The ground birds' demo (#794): a turkey and a pheasant among the rest. */
+const GROUND_CAST: [string, string][] = [
+  ["Meleagris gallopavo", "Wild Turkey"],
+  ["Poecile atricapillus", "Black-capped Chickadee"],
+  ["Phasianus colchicus", "Ring-necked Pheasant"],
+  ["Cardinalis cardinalis", "Northern Cardinal"],
+  ["Junco hyemalis", "Dark-eyed Junco"],
+];
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function seedOf(text: string): number {
@@ -303,6 +314,7 @@ export function FeederScene({
   wx,
   temp,
   chatDemo = false,
+  groundDemo = false,
   debug,
 }: FeederSceneProps) {
   /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
@@ -1280,7 +1292,9 @@ export function FeederScene({
       const cast: [string, string][] =
         castAll && LOOK_ENTRIES.length
           ? LOOK_ENTRIES.map((e) => [e.species_sci, e.species_common])
-          : DEMO_CAST;
+          : groundDemo
+            ? GROUND_CAST
+            : DEMO_CAST;
       // A made-up morning to replay: three busy spells earlier today.
       const nowS = Math.floor(Date.now() / 1000);
       const earlier: BirdEvent[] = [];
@@ -1387,6 +1401,8 @@ export function FeederScene({
 
     // The scene is whole without its thermometer, so it never waits on it.
     stage.loadThermometer().catch((err) => console.debug("[feeder] thermometer", err));
+    // Nor on the ground birds' models (#794): a turkey walks in when its own has come.
+    stage.loadGroundBirds().catch((err) => console.debug("[feeder] ground birds", err));
     stage
       .load()
       .then(() => {
@@ -1422,7 +1438,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, chatDemo, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, chatDemo, groundDemo, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
