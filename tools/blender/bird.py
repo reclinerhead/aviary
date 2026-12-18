@@ -573,9 +573,10 @@ FACE_FRONT = 0.215
 
 # The eye, from the skull's middle: out to the side, forward, and up.
 EYE = (0.142, -0.095, 0.035)
-# The frontlet mark: how far back of the skull's middle it reaches (the
-# face is at -FACE_FRONT) and how far to each side.
-FRONTLET_BACK, FRONTLET_HALF = -0.155, 0.06
+# The frontlet mark, a rounded patch from the face back: how far back of
+# the skull's middle it reaches (the face is at -FACE_FRONT) and how far
+# to each side.
+FRONTLET_BACK, FRONTLET_HALF = -0.15, 0.055
 
 
 def _to_line(u, v, a, b):
@@ -640,7 +641,8 @@ def head_marks(m):
         # A small patch just above the beak's root, not reaching the eye:
         # a titmouse's black spot, where `forehead` would be a whole cap.
         u, v = y - HEAD_Y, z - HEAD_Z
-        return min(FRONTLET_BACK - u, v - beak[1] - 0.012, FRONTLET_HALF - abs(x))
+        round_ = 1.0 - math.hypot(x / FRONTLET_HALF, (u + FACE_FRONT) / (FRONTLET_BACK + FACE_FRONT))
+        return min(round_, v - beak[1] - 0.012)
 
     def nape(x, y, z):
         u, v = y - HEAD_Y, z - HEAD_Z
