@@ -1348,6 +1348,15 @@ export function FeederScene({
       }
       const gone = expireBirds(live, nowS, presentS);
       if (gone.changes.length) applyLive(gone);
+      // The squirrel came or went since the last tick (#826). Noted before
+      // anything asks whether another is due, so the gap counts from now.
+      const noted = () => {
+        if (critterWas === stage.critterVisiting) return;
+        if (critterWas) critterGoneAt = Date.now();
+        critterWas = stage.critterVisiting;
+        setSquirrel(critterWas);
+      };
+      noted();
       if (mode === "replay") {
         const left = expireBirds(replayed, nowS, special ? SPECIAL_PRESENT_S : REPLAY_PRESENT_S);
         if (left.changes.length) {
@@ -1381,11 +1390,7 @@ export function FeederScene({
       ) {
         // A quiet spell by day: a squirrel tries its luck at the post (#826).
         stage.critterVisit(Math.floor(Math.random() * 2 ** 31));
-      }
-      if (critterWas !== stage.critterVisiting) {
-        if (critterWas) critterGoneAt = Date.now();
-        critterWas = stage.critterVisiting;
-        setSquirrel(critterWas);
+        noted();
       }
       // A bird heard again while it sings a filler drops it for the new song.
       if (filler && unsung.has(filler.sci) && (due.get(filler.sci) ?? Infinity) <= Date.now()) {
