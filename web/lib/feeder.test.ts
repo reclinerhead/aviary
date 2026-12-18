@@ -64,6 +64,13 @@ import {
   songWaitMs,
   cardBlurb,
   focusFrame,
+  lookFrame,
+  stackLabels,
+  LABEL_GAP,
+  lookWheel,
+  lookZoomMax,
+  LOOK_ZOOM_MIN,
+  LOOK_ZOOM_REACH,
   FOCUS_WIDE_ASPECT,
   tappedBird,
   TAP_MIN_RADIUS,
@@ -1173,3 +1180,73 @@ describe("a conversation between birds", () => {
     expect(chatNext(["a"], ["a"])).toBeNull();
   });
 });
+
+describe("zooming the scene with the wheel (#831)", () => {
+  const aspect = 16 / 9;
+  const layout = perchLayout(aspect);
+  const whole = sceneFrame(layout, [], aspect);
+  const close = focusFrame(layout, 0, aspect, 1, 0.25);
+
+  it("steps out and in evenly, within its limits", () => {
+    const max = lookZoomMax(close, whole);
+    const out = lookWheel(1, 100, max);
+    expect(out).toBeGreaterThan(1);
+    expect(lookWheel(out, -100, max)).toBeCloseTo(1);
+    expect(lookWheel(1, 1e6, max)).toBe(max);
+    expect(lookWheel(1, -1e6, max)).toBe(LOOK_ZOOM_MIN);
+  });
+
+  it("lets a close-up pull back past the whole feeder, and a wide view no further", () => {
+    expect(lookZoomMax(close, whole)).toBeCloseTo((whole.halfH * LOOK_ZOOM_REACH) / close.halfH);
+    expect(lookZoomMax(whole, whole)).toBeCloseTo(LOOK_ZOOM_REACH);
+    const wider = { ...whole, halfH: whole.halfH * 2, halfW: whole.halfW * 2 };
+    expect(lookZoomMax(wider, whole)).toBe(1);
+  });
+
+  it("pulls a close-up back to the feeder, not to the sky beside the bird", () => {
+    expect(lookFrame(close, whole, 1, aspect)).toEqual({ ...close, halfW: close.halfH * aspect });
+    const back = lookFrame(close, whole, whole.halfH / close.halfH, aspect);
+    expect(back.cx).toBeCloseTo(whole.cx);
+    expect(back.cy).toBeCloseTo(whole.cy);
+    expect(back.halfH).toBeCloseTo(whole.halfH);
+    // Halfway out, the middle is on its way.
+    const half = lookFrame(close, whole, (1 + whole.halfH / close.halfH) / 2, aspect);
+    expect(Math.abs(half.cx - whole.cx)).toBeLessThan(Math.abs(close.cx - whole.cx));
+    expect(Math.abs(half.cx - whole.cx)).toBeGreaterThan(0);
+  });
+
+  it("closes in on the same middle", () => {
+    const near = lookFrame(whole, whole, 0.5, aspect);
+    expect(near.cx).toBe(whole.cx);
+    expect(near.cy).toBe(whole.cy);
+    expect(near.halfH).toBeCloseTo(whole.halfH / 2);
+    expect(near.halfW).toBeCloseTo(near.halfH * aspect);
+  });
+});
+
+describe("names that would sit on each other (#832)", () => {
+  const box = (x: number, w = 200, up = false) => ({ x, y: 400, w, h: 20, up });
+
+  it("leaves names that are clear of each other where they are", () => {
+    expect(stackLabels([box(100), box(400), box(700)])).toEqual([0, 0, 0]);
+  });
+
+  it("staggers three long names on one shelf, the middle one a row down", () => {
+    // As on Todd's screen: nuthatch, woodpecker and chickadee side by side.
+    const shift = stackLabels([box(300, 260), box(100, 260), box(500, 260)]);
+    expect(shift[1]).toBe(0);
+    expect(shift[0]).toBe(20 + LABEL_GAP);
+    expect(shift[2]).toBe(0);
+  });
+
+  it("lifts a ground bird's name, which hangs over its head", () => {
+    expect(stackLabels([box(100, 200, true), box(150, 200, true)])).toEqual([0, -(20 + LABEL_GAP)]);
+  });
+
+  it("gives up rather than send a name far from its bird", () => {
+    const shift = stackLabels(Array.from({ length: 6 }, () => box(100)));
+    expect(Math.max(...shift.map(Math.abs))).toBeLessThanOrEqual(3 * (20 + LABEL_GAP));
+    expect(shift.filter((d) => d === 0).length).toBe(3);
+  });
+});
+

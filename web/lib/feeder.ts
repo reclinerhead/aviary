@@ -771,6 +771,52 @@ export function focusFrame(
   return { cx: p.x + halfW * (1 - open), cy: (y0 + y1) / 2, halfW, halfH };
 }
 
+// --- Zooming the whole scene with the wheel (#831) ---------------------------
+
+/** How far the wheel can bring the scene in: this share of the frame the
+ * camera chose. */
+export const LOOK_ZOOM_MIN = 0.5;
+/** How far it can send it out: the whole feeder and a quarter more, the
+ * same reach the camera allows itself to watch a bird come or go. */
+export const LOOK_ZOOM_REACH = 1.25;
+/** Seconds after the last turn of the wheel before the camera goes back to
+ * its own frame, and how quickly it eases there (per second, on the log of
+ * the zoom). */
+export const LOOK_ZOOM_HOLD_S = 4;
+export const LOOK_ZOOM_BACK_RATE = 1.6;
+/** One notch of a mouse wheel (100 px of deltaY) moves this share. */
+const LOOK_ZOOM_PER_PX = 0.0018;
+
+/** The most the wheel may zoom out from `want`: to the whole feeder's
+ * frame times `LOOK_ZOOM_REACH`, and never less than 1. */
+export function lookZoomMax(want: Frame, whole: Frame): number {
+  return Math.max(1, (whole.halfH * LOOK_ZOOM_REACH) / want.halfH);
+}
+
+/** A wheel step: rolling toward you (deltaY > 0) steps back, away steps
+ * in, in even steps whatever the zoom, held within its limits. */
+export function lookWheel(zoom: number, deltaY: number, max: number): number {
+  const next = zoom * Math.exp(deltaY * LOOK_ZOOM_PER_PX);
+  return Math.min(max, Math.max(LOOK_ZOOM_MIN, next));
+}
+
+/** The frame the camera holds with the visitor's zoom on top of the one it
+ * chose (`want`). In, it closes on the same middle. Out, the middle slides
+ * toward the whole feeder's as the frame grows to its size, so a close-up
+ * of one bird pulls back to the feeder, not to the sky beside the bird. */
+export function lookFrame(want: Frame, whole: Frame, zoom: number, aspect: number): Frame {
+  const halfH = want.halfH * zoom;
+  let cx = want.cx;
+  let cy = want.cy;
+  if (zoom > 1) {
+    const span = whole.halfH - want.halfH;
+    const s = span <= 0 ? 1 : Math.min(1, (halfH - want.halfH) / span);
+    cx = want.cx + (whole.cx - want.cx) * s;
+    cy = want.cy + (whole.cy - want.cy) * s;
+  }
+  return { cx, cy, halfH, halfW: halfH * aspect };
+}
+
 /** A perched bird of size 1 from its feet to the top of its head with room
  * to stretch into a song, and from its middle to the tip of its tail, in
  * scene units (measured on the model: it stands about 0.5 tall). */
@@ -1324,3 +1370,48 @@ export function demoSong(sampleRate: number, seed: number, seconds = 4): Float32
   }
   return out;
 }
+
+// --- Names that would sit on each other (#832) -------------------------------
+
+/** A name label on the screen, in CSS pixels: `x` is its middle, `y` the
+ * edge it hangs from (its top, or its bottom when `up`, for a bird on the
+ * ground whose name is over its head). */
+export type LabelBox = { x: number; y: number; w: number; h: number; up: boolean };
+
+/** Clear space kept between two names, pixels. */
+export const LABEL_GAP = 4;
+/** How many rows a name may step away from its bird before it is left to
+ * overlap: past that it would be nowhere near the bird. */
+export const LABEL_ROWS = 3;
+
+/** How far (pixels, down for a name under its bird, up for one over it)
+ * each name steps so that no two overlap: the names are taken left to
+ * right, and each keeps its own place if it is clear, or else drops a row
+ * at a time until it is. Neighbours on one shelf come out staggered. */
+export function stackLabels(boxes: readonly LabelBox[]): number[] {
+  const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].x - boxes[b].x);
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const shift = boxes.map(() => 0);
+  for (const i of order) {
+    const b = boxes[i];
+    const x0 = b.x - b.w / 2 - LABEL_GAP / 2;
+    const x1 = b.x + b.w / 2 + LABEL_GAP / 2;
+    const step = b.h + LABEL_GAP;
+    let best = 0;
+    for (let row = 0; row <= LABEL_ROWS; row++) {
+      const dy = row === 0 ? 0 : row * step * (b.up ? -1 : 1);
+      const y0 = (b.up ? b.y - b.h : b.y) + dy - LABEL_GAP / 2;
+      const y1 = y0 + b.h + LABEL_GAP;
+      const clear = placed.every((r) => x1 <= r.x0 || x0 >= r.x1 || y1 <= r.y0 || y0 >= r.y1);
+      if (clear || row === LABEL_ROWS) {
+        best = clear ? dy : 0;
+        break;
+      }
+    }
+    shift[i] = best;
+    const y0 = (b.up ? b.y - b.h : b.y) + best - LABEL_GAP / 2;
+    placed.push({ x0, x1, y0, y1: y0 + b.h + LABEL_GAP });
+  }
+  return shift;
+}
+

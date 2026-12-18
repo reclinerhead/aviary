@@ -34,6 +34,13 @@ import {
   SUET_PERCH,
   beakAt,
   focusFrame,
+  lookFrame,
+  stackLabels,
+  type LabelBox,
+  lookWheel,
+  lookZoomMax,
+  LOOK_ZOOM_HOLD_S,
+  LOOK_ZOOM_BACK_RATE,
   groundAt,
   isGround,
   nextPhase,
@@ -415,6 +422,11 @@ type Actor = {
   attend: string | null;
   seed: number;
   label: HTMLDivElement;
+  /** The label's size on screen, measured once (0: not yet), and how far
+   * it has stepped off its place to clear a neighbour's (#832). */
+  labelW: number;
+  labelH: number;
+  labelDy: number;
   materials: THREE.Material[];
   /** Set for a bird on the ground (#794), which walks; null for the rest. */
   walker: Walker | null;
@@ -425,12 +437,14 @@ const SHOW_TILT = 0.4;
 
 /** A bird's name on screen: under it on a shelf, over a ground bird's head,
  * under a bird passing over. */
+// Small and light on the scene (#832): the name is there to be read, not
+// to sit over the picture like a caption bar.
 const LABEL_CSS =
   "position:absolute;left:0;top:0;white-space:pre;text-align:center;line-height:1.25;opacity:0;" +
   "transition:opacity .6s;font-family:var(--font-mono),monospace;" +
-  "font-size:clamp(13px,2vmin,18px);letter-spacing:.06em;" +
-  "text-transform:uppercase;color:#fff;padding:.25em .6em;" +
-  "background:rgba(24,34,48,.62);border-radius:2px;pointer-events:none;" +
+  "font-size:clamp(10px,1.45vmin,13px);letter-spacing:.06em;" +
+  "text-transform:uppercase;color:rgba(255,255,255,.92);padding:.2em .55em;" +
+  "background:rgba(24,34,48,.34);border-radius:2px;pointer-events:none;" +
   "will-change:transform";
 
 function rand01(seed: number): () => number {
@@ -772,6 +786,8 @@ export class FeederStage {
     this.width = width;
     this.height = height;
     this.aspect = width / height;
+    // The names are sized by the screen: measure them again.
+    for (const a of this.actors.values()) a.labelW = 0;
     if (this.retroRows) {
       const rows = Math.min(this.retroRows, height);
       this.renderer.setPixelRatio(1);
@@ -940,6 +956,9 @@ export class FeederStage {
       attend: null,
       seed,
       label,
+      labelW: 0,
+      labelH: 0,
+      labelDy: 0,
       materials,
       walker,
     });
@@ -1338,7 +1357,36 @@ export class FeederStage {
   /** Hold the camera on one bird, or (null) let it frame the feeder again.
    * A bird that leaves lets go of the camera by itself. */
   setFocus(species_sci: string | null): void {
+    // A newly tapped bird gets its close-up as chosen, not the wheel's zoom.
+    if (species_sci !== null && species_sci !== this.focus) {
+      this.zoom = 1;
+      this.zoomMax = 1;
+    }
     this.focus = species_sci;
+  }
+
+  // --- The visitor's own zoom (#831) ----------------------------------------
+
+  /** The wheel's zoom on top of the frame the camera chose: above 1 is
+   * further out. It eases back to 1 a few seconds after the last step. */
+  private zoom = 1;
+  /** How far out the wheel may go from the frame chosen last. */
+  private zoomMax = 1;
+  /** Seconds since the wheel last turned. */
+  private zoomIdle = Infinity;
+
+  /** Turn the wheel by `deltaY` pixels: positive pulls back. */
+  wheel(deltaY: number): void {
+    this.zoom = lookWheel(this.zoom, deltaY, Math.max(this.zoomMax, this.zoom));
+    this.zoomIdle = 0;
+  }
+
+  /** Hold the zoom, then ease it back home. */
+  private easeZoom(dt: number): void {
+    this.zoomIdle += dt;
+    if (this.zoomIdle < LOOK_ZOOM_HOLD_S || this.zoom === 1) return;
+    const log = approach(Math.log(this.zoom), 0, LOOK_ZOOM_BACK_RATE, dt);
+    this.zoom = Math.abs(log) < 0.002 ? 1 : Math.exp(log);
   }
 
   /** Which bird is at this point of the canvas, in CSS pixels from its top
@@ -1430,7 +1478,7 @@ export class FeederStage {
     this.fallAndBlow(dt);
     this.placeThermometer(dt);
     this.renderer.render(this.scene, this.camera);
-    this.placeLabels();
+    this.placeLabels(dt);
     this.placeFlyLabels();
   }
 
@@ -2204,20 +2252,31 @@ export class FeederStage {
     want.cx = (x0 + x1) / 2;
     want.cy = (y0 + y1) / 2;
     want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / this.aspect);
+    want.halfW = want.halfH * this.aspect;
+    // The visitor's wheel (#831), on top of all that: out toward the whole
+    // feeder, or in on the same middle. Quick while the wheel is turning,
+    // the camera's own pace once it eases home.
+    this.easeZoom(dt);
+    this.zoomMax = lookZoomMax(want, whole);
+    this.zoom = Math.min(this.zoom, Math.max(1, this.zoomMax));
+    const look = this.zoom === 1 ? want : lookFrame(want, whole, this.zoom, this.aspect);
+    const pace = this.zoomIdle < 0.6 ? 9 : 2.2;
     if (!this.framed) {
-      this.frame = { cx: want.cx, cy: want.cy, halfH: want.halfH };
+      this.frame = { cx: look.cx, cy: look.cy, halfH: look.halfH };
       this.framed = true;
     } else {
-      this.frame.cx = approach(this.frame.cx, want.cx, 2.2, dt);
-      this.frame.cy = approach(this.frame.cy, want.cy, 2.2, dt);
-      this.frame.halfH = approach(this.frame.halfH, want.halfH, 2.2, dt);
+      this.frame.cx = approach(this.frame.cx, look.cx, pace, dt);
+      this.frame.cy = approach(this.frame.cy, look.cy, pace, dt);
+      this.frame.halfH = approach(this.frame.halfH, look.halfH, pace, dt);
     }
     const distance = this.frame.halfH / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     this.camera.position.set(this.frame.cx, this.frame.cy, distance);
     this.camera.lookAt(this.frame.cx, this.frame.cy, 0);
   }
 
-  private placeLabels(): void {
+  private placeLabels(dt: number): void {
+    const shown: Actor[] = [];
+    const boxes: LabelBox[] = [];
     for (const a of this.actors.values()) {
       if (a.phase === "arriving" || a.phase === "leaving") continue;
       // Under its feet on a shelf; over the cage for the bird on the suet,
@@ -2233,10 +2292,27 @@ export class FeederStage {
         this.tmp.set(perch.x, perch.y - 0.2, PERCH_Z + 0.1);
       }
       this.tmp.project(this.camera);
-      const x = (this.tmp.x * 0.5 + 0.5) * this.width;
-      const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      a.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${a.walker ? "-100%" : "0"})`;
+      if (!a.labelW) {
+        a.labelW = a.label.offsetWidth;
+        a.labelH = a.label.offsetHeight;
+      }
+      shown.push(a);
+      boxes.push({
+        x: (this.tmp.x * 0.5 + 0.5) * this.width,
+        y: (-this.tmp.y * 0.5 + 0.5) * this.height,
+        w: a.labelW,
+        h: a.labelH,
+        up: a.walker !== null,
+      });
     }
+    // Neighbours whose names would run into each other are staggered
+    // (#832); a name glides to its new row rather than jumping.
+    const shift = stackLabels(boxes);
+    shown.forEach((a, i) => {
+      a.labelDy = approach(a.labelDy, shift[i], 10, dt);
+      const { x, y } = boxes[i];
+      a.label.style.transform = `translate(${x.toFixed(1)}px,${(y + a.labelDy).toFixed(1)}px) translate(-50%,${a.walker ? "-100%" : "0"})`;
+    });
   }
 
   // --- The set --------------------------------------------------------------
