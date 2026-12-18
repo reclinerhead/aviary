@@ -1,0 +1,683 @@
+// The bird on a species page (#812): one of the feeder's birds, alone, with
+// no feeder, sky or weather round it. The same model, the same species look
+// (dressBird), the same rest pose and the same moves (lib/feeder.ts's
+// pecks, walk and beak; feederStage.ts's folds and ground-bird numbers),
+// put together here for one bird that never arrives or leaves. The feeder
+// itself is untouched by it.
+//
+// A songbird sits on a bare branch, looks about, pecks at the bark, hops
+// round and preens. A turkey, pheasant or duck stands on a patch of ground
+// and feeds, and a tom fans his tail. A hawk, owl or goose flies in place,
+// as it is only ever seen passing over the feeder. Any of them sings, beak
+// moving, while the page plays one of its recordings; and the viewer can
+// turn it round by hand to see it from any side.
+
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
+import { wingsAt } from "@/lib/feederFlyover";
+import { birdShow, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { fitDistance, preenPose, settleTurn } from "@/lib/speciesBird";
+import {
+  FLIER_MODEL_URLS,
+  FOLD_CHORD,
+  FOLD_ROLL,
+  FOLD_SCALE,
+  FOLD_YAW,
+  GROUND_BIRDS,
+  GROUND_MODEL_URLS,
+  GROUND_PECK,
+  MODEL_URL,
+  PECK_BODY,
+  PECK_HEAD,
+  PECK_TAIL,
+  STAND_YAW,
+  STRUT_EASE_S,
+  STRUT_S,
+  dressBird,
+  type Rim,
+  type Song,
+} from "@/components/feederStage";
+
+const FOV = 24;
+/** Seen three-quarters on, as on the looks sheet; it hops round to face
+ * the other way now and then. */
+const PERCH_YAW = 0.95;
+/** The branch: radius and length as shares of the bird's height. */
+const BRANCH_R = 0.05;
+const BRANCH_LEN = 5;
+const BARK = "#5c432c";
+const GROUND = "#6b5a3e";
+const GRASS = "#56703f";
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const approach = (a: number, b: number, rate: number, dt: number) => a + (b - a) * (1 - Math.exp(-rate * dt));
+
+function rand01(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+type Parts = {
+  body: THREE.Object3D;
+  head: THREE.Object3D;
+  beakUpper: THREE.Object3D;
+  beakLower: THREE.Object3D;
+  tail: THREE.Object3D;
+  wingL1: THREE.Object3D;
+  wingL2: THREE.Object3D;
+  wingR1: THREE.Object3D;
+  wingR2: THREE.Object3D;
+  crest: THREE.Object3D | null;
+  legL: THREE.Object3D | null;
+  legR: THREE.Object3D | null;
+  neck: THREE.Object3D | null;
+  fan: THREE.Object3D | null;
+};
+
+export class BirdStage {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 100);
+  private rim: Rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.35 } };
+  private show: BirdShow;
+  private look: SpeciesLook;
+  /** The bird's own turn on its perch, and the hand's turn over it. */
+  private spin = new THREE.Group();
+  private root = new THREE.Group();
+  private parts: Parts | null = null;
+  private bodyRestY = 0;
+  private materials: THREE.Material[] = [];
+  private target = new THREE.Vector3();
+  private distance = 4;
+  private radius = 1;
+  private aspect = 1;
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private disposed = false;
+  private rnd: () => number;
+  private song: Song | null = null;
+
+  /** The hand's turn (radians about the upright, and the view's tilt), and
+   * seconds since it last moved. */
+  turn = { yaw: 0, tilt: 0 };
+  private idle = 99;
+  private held = false;
+
+  // What the bird is doing.
+  private yaw = PERCH_YAW;
+  private yawTo = PERCH_YAW;
+  private headYaw = 0;
+  private headYawTo = 0;
+  private headTilt = 0;
+  private headTiltTo = 0;
+  private lookIn = 1;
+  private peckIn = 4;
+  private peckT = -1;
+  private pecks = 3;
+  private dip = 0;
+  private hopIn = 9;
+  private hop = 1;
+  private preenIn = 7;
+  private preenT = -1;
+  private preenSide: 1 | -1 = 1;
+  private strutIn = 10;
+  private strutT = -1;
+  private strut = 0;
+  private stepT = -1;
+  private gait = 0;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    readonly species_sci: string,
+  ) {
+    this.show = birdShow(species_sci);
+    this.look = speciesLook(species_sci);
+    this.rnd = rand01(species_sci.length * 7919 + species_sci.charCodeAt(0));
+    // A small canvas, drawn on demand: antialiased, no shadows, and the
+    // page's own panel shows through behind it.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
+    this.renderer.setClearColor(0x000000, 0);
+    // Plain daylight from the front and above, the same for every bird, so
+    // the colours can be held up against the photo beside it.
+    this.scene.add(new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.55));
+    const sun = new THREE.DirectionalLight("#fff4e0", 1.8);
+    sun.position.set(3, 6, 5);
+    this.scene.add(sun);
+    this.spin.add(this.root);
+    this.scene.add(this.spin);
+  }
+
+  /** Fetch the model and dress it. */
+  async load(): Promise<void> {
+    const url =
+      this.show.kind === "ground"
+        ? GROUND_MODEL_URLS[this.show.ground]
+        : this.show.kind === "flier"
+          ? FLIER_MODEL_URLS[this.show.fly.shape]
+          : MODEL_URL;
+    const gltf = await new GLTFLoader().loadAsync(url);
+    if (this.disposed) return;
+    const source = gltf.scene.getObjectByName("bird") ?? gltf.scene;
+    const model = source.clone(true);
+    this.materials = dressBird(model, this.look.colors, this.rim, this.look.marks);
+    if (this.show.kind === "flier") {
+      // The long neck is painted from the region the species names, as
+      // over the feeder (#803).
+      const neck = this.materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
+      const from = (this.show.fly.neck && this.look.colors[this.show.fly.neck]) || this.look.colors.back;
+      if (neck && from) neck.color.set(from);
+    }
+    model.traverse((o) => {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+    const part = (name: string) => model.getObjectByName(name) ?? null;
+    const need = (name: string) => {
+      const o = part(name);
+      if (!o) throw new Error(`the model has no part "${name}"`);
+      return o;
+    };
+    this.parts = {
+      body: need("body"),
+      head: need("head"),
+      beakUpper: need("beak_upper"),
+      beakLower: need("beak_lower"),
+      tail: need("tail"),
+      wingL1: need("wing_L_1"),
+      wingL2: need("wing_L_2"),
+      wingR1: need("wing_R_1"),
+      wingR2: need("wing_R_2"),
+      crest: part("crest"),
+      legL: part("leg_L"),
+      legR: part("leg_R"),
+      neck: part("neck"),
+      fan: part("fan"),
+    };
+    if (this.parts.crest) this.parts.crest.visible = Boolean(this.look.crest);
+    if (this.parts.fan) this.parts.fan.visible = false;
+    this.bodyRestY = this.parts.body.position.y;
+    for (const w of [this.parts.wingL1, this.parts.wingR1]) w.rotation.order = "YXZ";
+    this.root.add(model);
+
+    if (this.show.kind === "perch") {
+      // The species' own size against the branch, as at the feeder.
+      this.root.scale.setScalar(this.look.size ?? 1);
+      this.pose(0);
+    } else if (this.show.kind === "flier") {
+      this.root.scale.setScalar(this.show.fly.span);
+      this.yaw = this.yawTo = 0.6;
+      this.pose(0);
+    } else {
+      this.yaw = this.yawTo = STAND_YAW;
+      this.pose(0);
+    }
+    this.frameBird();
+    this.setting();
+    this.draw();
+  }
+
+  get ready(): boolean {
+    return this.parts !== null;
+  }
+
+  /** Hold the bird whole in the picture, whichever way it is turned. */
+  private frameBird(): void {
+    this.root.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(this.root);
+    const size = box.getSize(new THREE.Vector3());
+    box.getCenter(this.target);
+    // Turned by hand, its length and its width swap: a sphere round the
+    // larger of the two across, and its height.
+    const across = Math.max(size.x, size.z);
+    this.radius = Math.hypot(across, size.y) / 2;
+    if (this.show.kind === "perch") this.target.y -= this.radius * 0.08;
+    this.place();
+  }
+
+  /** A bare branch under its feet, or a patch of ground. Nothing else. */
+  private setting(): void {
+    const tall = this.radius * 2;
+    if (this.show.kind === "perch") {
+      const r = tall * BRANCH_R;
+      const bark = new THREE.MeshLambertMaterial({ color: BARK, flatShading: true });
+      this.materials.push(bark);
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r * 1.2, tall * BRANCH_LEN, 10, 1), bark);
+      branch.rotation.z = Math.PI / 2 + 0.07;
+      branch.position.y = -r * 0.95;
+      // A side twig, up and back, and a stub: a branch, not a rail.
+      const twig = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.25, r * 0.5, tall * 0.9, 5, 1), bark);
+      twig.position.set(tall * 0.85, tall * 0.3, -r);
+      twig.rotation.set(-0.35, 0, -0.55);
+      const stub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.2, r * 0.4, tall * 0.35, 5, 1), bark);
+      stub.position.set(-tall * 0.9, -tall * 0.14, r * 0.3);
+      stub.rotation.set(0.4, 0, -2.3);
+      this.scene.add(branch, twig, stub);
+    } else if (this.show.kind === "ground") {
+      const earth = new THREE.MeshLambertMaterial({ color: GROUND, flatShading: true });
+      const grass = new THREE.MeshLambertMaterial({ color: GRASS, flatShading: true });
+      this.materials.push(earth, grass);
+      const patch = new THREE.Mesh(new THREE.CircleGeometry(tall * 0.62, 11), earth);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.y = -0.002;
+      this.scene.add(patch);
+      // A few tufts of grass round the edge.
+      const rnd = rand01(7);
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + rnd() * 0.4;
+        const d = tall * (0.4 + rnd() * 0.2);
+        const tuft = new THREE.Mesh(new THREE.ConeGeometry(tall * 0.03, tall * (0.08 + rnd() * 0.07), 4), grass);
+        tuft.position.set(Math.cos(a) * d, tall * 0.05, Math.sin(a) * d);
+        this.scene.add(tuft);
+      }
+    }
+  }
+
+  resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.aspect = width / height;
+    // Old iPads have a fine screen and a slow GPU: never more than 2x.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = this.aspect;
+    this.camera.updateProjectionMatrix();
+    this.place();
+    this.draw();
+  }
+
+  /** The camera, on its sphere round the bird: tipped by the hand's tilt. */
+  private place(): void {
+    this.distance = fitDistance(this.radius, FOV, this.aspect) * 0.98;
+    // A bird in the air is seen from a little above, wings spread.
+    const tilt = (this.show.kind === "flier" ? 0.45 : 0.12) + this.turn.tilt;
+    this.camera.position.set(
+      this.target.x,
+      this.target.y + Math.sin(tilt) * this.distance,
+      this.target.z + Math.cos(tilt) * this.distance,
+    );
+    this.camera.lookAt(this.target);
+  }
+
+  // --- Asked of it by the page ------------------------------------------------
+
+  /** A recording is playing (or has stopped, with null): sing along. */
+  sing(song: Song | null): void {
+    this.song = song;
+    if (song) {
+      this.peckT = -1;
+      this.preenT = -1;
+      this.stepT = -1;
+    }
+  }
+
+  /** The hand has hold of it: no turning back until it lets go. */
+  hold(on: boolean): void {
+    this.held = on;
+    this.idle = 0;
+  }
+
+  /** The hand has turned it to this. */
+  turnTo(turn: { yaw: number; tilt: number }): void {
+    this.turn = turn;
+    this.idle = 0;
+    this.place();
+    this.draw();
+  }
+
+  start(): void {
+    if (this.raf || this.disposed) return;
+    this.last = performance.now();
+    const tick = (now: number) => {
+      // A tab come back after minutes away does not run all of them.
+      const dt = Math.min(0.05, (now - this.last) / 1000);
+      this.last = now;
+      this.step(dt);
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  get running(): boolean {
+    return this.raf !== 0;
+  }
+
+  /** One frame: `dt` seconds on. */
+  step(dt: number): void {
+    if (!this.parts) return;
+    this.clock += dt;
+    if (!this.held) {
+      this.idle += dt;
+      const before = this.turn;
+      this.turn = settleTurn(this.turn, this.idle, dt);
+      if (this.turn !== before) this.place();
+    }
+    this.pose(dt);
+    this.draw();
+  }
+
+  private draw(): void {
+    if (this.disposed) return;
+    this.spin.rotation.y = this.turn.yaw;
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.stop();
+    for (const m of this.materials) m.dispose();
+    this.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.renderer.dispose();
+  }
+
+  // --- The bird, one frame ----------------------------------------------------
+
+  private singing(): { beak: number; on: boolean } {
+    const song = this.song;
+    if (!song) return { beak: 0, on: false };
+    const at = song.clock();
+    if (at >= song.durationS) {
+      this.song = null;
+      return { beak: 0, on: false };
+    }
+    return { beak: beakAt(song.track, at), on: true };
+  }
+
+  /** Looking about, in snaps: birds do not pan their heads. */
+  private lookAbout(dt: number, wide: number): void {
+    this.lookIn -= dt;
+    if (this.lookIn > 0) return;
+    this.headYawTo = (this.rnd() - 0.5) * wide;
+    this.headTiltTo = (this.rnd() - 0.5) * 0.5;
+    this.lookIn = 0.5 + this.rnd() * 2.4;
+  }
+
+  private pose(dt: number): void {
+    if (this.show.kind === "ground") this.poseGround(dt, this.show.ground);
+    else if (this.show.kind === "flier") this.poseFlier(this.show);
+    else this.posePerched(dt);
+  }
+
+  /** On the branch: folded, breathing, looking about, pecking at the bark,
+   * hopping round now and then, preening. The feeder's perched numbers. */
+  private posePerched(dt: number): void {
+    const p = this.parts!;
+    const song = this.singing();
+    let bodyPitch = -0.5 + Math.sin(this.clock * 1.7) * 0.02;
+    let headPitch = 0.42;
+    let tailPitch = 0.22;
+    let beak = 0;
+    let lift = 0;
+    let roll = 0;
+    let wingLift = 0;
+    let fluff = 0;
+    const free = !song.on && this.hop >= 1;
+
+    this.lookAbout(dt, 1.9);
+
+    // Preening: round to one wing, nibbling, back, and a shake.
+    if (this.preenT < 0 && free && this.peckT < 0) {
+      this.preenIn -= dt;
+      if (this.preenIn <= 0) {
+        this.preenT = 0;
+        this.preenSide = this.rnd() < 0.5 ? 1 : -1;
+        this.preenIn = 12 + this.rnd() * 12;
+      }
+    }
+    let preening = false;
+    if (this.preenT >= 0) {
+      this.preenT += dt;
+      const pp = preenPose(this.preenT, this.preenSide);
+      if (pp.done) this.preenT = -1;
+      else {
+        preening = true;
+        this.headYawTo = pp.headYaw;
+        this.headTiltTo = pp.headYaw * 0.15;
+        this.lookIn = Math.max(this.lookIn, 0.3);
+        headPitch += pp.headPitch;
+        bodyPitch += pp.headPitch * 0.25;
+        wingLift = pp.wing;
+        beak = pp.beak;
+        roll = pp.shake;
+        fluff = pp.fluff;
+      }
+    }
+
+    // A bout of pecks at the bark, as at the seed on the feeder's shelf.
+    let dipTo = 0;
+    if (free && !preening) {
+      if (this.peckT < 0) {
+        this.peckIn -= dt;
+        if (this.peckIn <= 0) {
+          this.peckT = 0;
+          this.pecks = 2 + Math.floor(this.rnd() * 3);
+          this.peckIn = 5 + this.rnd() * 8;
+        }
+      } else {
+        this.peckT += dt;
+        const pose = peckPose(this.peckT, this.pecks);
+        if (pose.done) this.peckT = -1;
+        dipTo = pose.dip;
+        beak = pose.beak;
+        if (pose.dip > 0) {
+          this.headYawTo = 0;
+          this.headTiltTo = 0;
+          this.lookIn = Math.max(this.lookIn, 0.25);
+        }
+      }
+    } else if (!preening) {
+      this.peckT = -1;
+    }
+    this.dip = approach(this.dip, dipTo, 30, dt);
+    bodyPitch += this.dip * PECK_BODY;
+    headPitch += this.dip * PECK_HEAD;
+    tailPitch += this.dip * PECK_TAIL;
+    lift -= this.dip * 0.05;
+
+    // Now and then it hops round to face the other way.
+    this.hopIn -= dt;
+    if (this.hopIn <= 0 && free && this.peckT < 0 && !preening) {
+      this.hop = 0;
+      this.yawTo = -this.yawTo;
+      this.hopIn = 9 + this.rnd() * 9;
+    }
+    if (this.hop < 1) {
+      this.hop = Math.min(1, this.hop + dt / 0.45);
+      lift += -Math.sin(this.hop * Math.PI * 2) * (1 - this.hop) * 0.09;
+      lift += Math.sin(this.hop * Math.PI) * 0.05;
+    }
+    this.yaw = approach(this.yaw, this.yawTo, 9, dt);
+
+    if (song.on) {
+      beak = song.beak;
+      headPitch -= 0.28 + beak * 0.12;
+      bodyPitch -= 0.08;
+      tailPitch -= beak * 0.3;
+      this.headYawTo *= 0.3;
+    }
+
+    this.headYaw = approach(this.headYaw, this.headYawTo, preening ? 9 : 16, dt);
+    this.headTilt = approach(this.headTilt, this.headTiltTo, 16, dt);
+
+    this.root.rotation.set(0, this.yaw, roll, "ZYX");
+    p.body.rotation.x = bodyPitch;
+    p.body.position.y = this.bodyRestY + lift;
+    p.body.scale.set(1 + beak * 0.035 + fluff * 0.06, 1 + beak * 0.035 + fluff * 0.04, 1 + beak * 0.035 + fluff * 0.06);
+    p.head.rotation.set(headPitch, this.headYaw, this.headTilt, "YXZ");
+    p.tail.rotation.x = tailPitch + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
+    p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
+    if (p.crest) p.crest.rotation.x = -beak * 0.25;
+    for (const [w1, w2, sign] of [
+      [p.wingL1, p.wingL2, 1],
+      [p.wingR1, p.wingR2, -1],
+    ] as const) {
+      // Folded, as on the feeder; the one being preened held a little out.
+      const out = sign === this.preenSide ? wingLift : 0;
+      w1.rotation.y = sign * FOLD_YAW * (1 - out * 0.18);
+      w1.rotation.x = FOLD_ROLL;
+      w1.rotation.z = sign * out * 0.35;
+      w2.rotation.z = 0;
+      w2.rotation.y = sign * 0.12;
+      w1.scale.set(FOLD_SCALE, 1, FOLD_CHORD);
+    }
+  }
+
+  /** On the ground: the feeder's ground-bird numbers, standing at its spot.
+   * It feeds, looks about, turns round with a few steps, and a tom struts. */
+  private poseGround(dt: number, kind: keyof typeof GROUND_BIRDS): void {
+    const p = this.parts!;
+    const shape = GROUND_BIRDS[kind];
+    const song = this.singing();
+    let bodyPitch = shape.body + Math.sin(this.clock * 1.3) * 0.012;
+    let neckPitch = shape.neck;
+    let headPitch = 0;
+    let tailPitch = shape.tail;
+    let beak = 0;
+    const stepping = this.stepT >= 0;
+    const free = !song.on && !stepping && this.strutT < 0;
+
+    this.lookAbout(dt, 1.5);
+
+    let dipTo = 0;
+    if (free) {
+      if (this.peckT < 0) {
+        this.peckIn -= dt;
+        if (this.peckIn <= 0) {
+          this.peckT = 0;
+          this.pecks = 2 + Math.floor(this.rnd() * 4);
+          this.peckIn = 3 + this.rnd() * 6;
+        }
+      } else {
+        this.peckT += dt;
+        const pose = peckPose(this.peckT, this.pecks);
+        if (pose.done) this.peckT = -1;
+        dipTo = pose.dip;
+        beak = pose.beak;
+        if (pose.dip > 0) {
+          this.headYawTo = 0;
+          this.headTiltTo = 0;
+          this.lookIn = Math.max(this.lookIn, 0.25);
+        }
+      }
+    } else {
+      this.peckT = -1;
+    }
+    this.dip = approach(this.dip, dipTo, 22, dt);
+    const peck = GROUND_PECK[kind];
+    bodyPitch += this.dip * peck.body;
+    neckPitch += this.dip * peck.neck;
+    headPitch += this.dip * peck.head;
+    tailPitch -= this.dip * peck.body * 0.75;
+
+    // Now and then it turns round where it stands, in a few steps.
+    this.hopIn -= dt;
+    if (this.hopIn <= 0 && free && this.peckT < 0) {
+      this.stepT = 0;
+      this.yawTo = -this.yawTo;
+      this.hopIn = 11 + this.rnd() * 10;
+    }
+    let moving = 0;
+    if (this.stepT >= 0) {
+      this.stepT += dt;
+      moving = Math.sin(clamp01(this.stepT / 1.6) * Math.PI);
+      this.gait += dt * Math.PI * 2 * 1.1;
+      if (this.stepT >= 1.6) this.stepT = -1;
+    }
+    this.yaw = approach(this.yaw, this.yawTo, 2.4, dt);
+
+    // The tom struts: tail up and spread, wings dropped, chest out.
+    if (p.fan) {
+      if (this.strutT < 0 && free && this.peckT < 0) {
+        this.strutIn -= dt;
+        if (this.strutIn <= 0) this.strutT = 0;
+      }
+      if (this.strutT >= 0) {
+        this.strutT += dt;
+        if (this.strutT >= STRUT_S && !song.on) {
+          this.strutT = -1;
+          this.strutIn = 20 + this.rnd() * 20;
+        }
+      }
+    }
+    this.strut = clamp01(this.strut + ((this.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
+    const strut = smooth(this.strut);
+    bodyPitch -= strut * 0.1;
+    neckPitch -= strut * 0.42;
+    headPitch += strut * 0.5;
+
+    if (song.on) {
+      beak = song.beak;
+      neckPitch += 0.12 + beak * 0.1;
+      headPitch -= 0.3 + beak * 0.15;
+      bodyPitch -= 0.05;
+      this.headYawTo *= 0.3;
+    }
+
+    this.headYaw = approach(this.headYaw, this.headYawTo, 14, dt);
+    this.headTilt = approach(this.headTilt, this.headTiltTo, 14, dt);
+
+    const walk = walkPose(this.gait);
+    this.root.position.y = -shape.leg * walk.sink * moving;
+    if (p.legL && p.legR) {
+      p.legL.rotation.x = walk.legL * moving;
+      p.legR.rotation.x = walk.legR * moving;
+      p.legL.scale.y = 1 - 0.16 * walk.liftL * moving;
+      p.legR.scale.y = 1 - 0.16 * walk.liftR * moving;
+    }
+    neckPitch += walk.nod * 0.14 * moving;
+    headPitch -= walk.nod * 0.14 * moving;
+
+    this.root.rotation.set(0, this.yaw, 0);
+    p.body.rotation.set(bodyPitch, 0, Math.cos(this.gait) * shape.waddle * moving);
+    p.body.scale.setScalar(1 + beak * 0.02 + strut * 0.05);
+    if (p.neck) p.neck.rotation.x = neckPitch;
+    p.head.rotation.set(headPitch, this.headYaw, this.headTilt, "YXZ");
+    p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
+    p.tail.rotation.x = tailPitch;
+    if (p.fan) {
+      p.fan.visible = strut > 0.02;
+      p.tail.visible = strut < 0.5;
+      p.fan.rotation.x = lerp(-1.35, -0.22, strut);
+      p.fan.scale.set(lerp(0.2, 1, strut), lerp(0.55, 1, strut), 1);
+      for (const [wing, sign] of [
+        [p.wingL1, 1],
+        [p.wingR1, -1],
+      ] as const) {
+        wing.rotation.set(-0.28 * strut, 0, sign * 0.3 * strut);
+      }
+    }
+  }
+
+  /** In the air: the way it flies over the feeder, held in one place,
+   * banking gently from side to side. */
+  private poseFlier(show: Extract<BirdShow, { kind: "flier" }>): void {
+    const p = this.parts!;
+    const song = this.singing();
+    const t = this.clock;
+    const wings = wingsAt(show.fly.style, t, 0.7);
+    const bank = Math.sin(t * 0.35) * 0.22;
+    const pitch = Math.sin(t * 0.5) * 0.05;
+    this.root.rotation.set(-pitch, this.yaw + Math.sin(t * 0.21) * 0.2, bank, "YXZ");
+    this.root.position.y = Math.sin(t * 0.9) * this.radius * 0.03;
+    p.head.rotation.set(song.on ? -0.15 - song.beak * 0.1 : 0, -bank * 0.4, 0);
+    p.beakLower.rotation.x = song.beak * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -song.beak * BEAK_MAX_RAD * 0.3;
+    p.tail.scale.set(1 + clamp01(Math.abs(bank) * 1.6 + 0.5 * wings.gliding) * 0.45, 1, 1);
+    p.wingL1.rotation.z = wings.arm;
+    p.wingL2.rotation.z = wings.hand;
+    p.wingR1.rotation.z = -wings.arm;
+    p.wingR2.rotation.z = -wings.hand;
+  }
+}

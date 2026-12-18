@@ -147,6 +147,7 @@ import {
   yardRevealLine,
   type QuizAnswerResult,
 } from "@/lib/quiz";
+import { SpeciesBird } from "@/components/SpeciesBird";
 import { VisitsChart } from "@/components/VisitsChart";
 import { WinterScene } from "@/components/Winter";
 
@@ -415,6 +416,9 @@ type ClipPlayer = {
   gain: number;
   setGain: (v: number) => void;
   toggle: (clip: string) => void;
+  // The element doing the playing, or null before the first clip: the
+  // species page's bird (#812) sings along with it.
+  element: () => HTMLAudioElement | null;
 };
 
 // Where the gain step sleeps between sessions (#189). One key for the whole
@@ -649,6 +653,8 @@ function useClipPlayer(): ClipPlayer {
     [],
   );
 
+  const element = useCallback(() => audioRef.current, []);
+
   return {
     playing,
     faded,
@@ -658,6 +664,7 @@ function useClipPlayer(): ClipPlayer {
     gain,
     setGain,
     toggle,
+    element,
   };
 }
 
@@ -4165,8 +4172,27 @@ export function SpeciesProfile({
               in both directions: a bird with two visits ends short, and one
               with forty runs past. Below lg the panels stack, so the
               absolute positioning drops away and the rail flows normally. */}
-          <div className="relative">
-          <section className="panel flex flex-col rounded-sm border border-line bg-panel lg:absolute lg:inset-0">
+          {/* #812: the feeder's bird takes the top of the rail, beside
+              the photo, and Recent Visits moves down under it. The rail
+              still sizes to the hero on lg (the absolute column below);
+              the minimum keeps a short hero from crushing the visits. */}
+          <div className="relative lg:min-h-[600px]">
+          <div className="flex flex-col gap-4 lg:absolute lg:inset-0">
+          <section className="panel flex shrink-0 flex-col rounded-sm border border-line bg-panel">
+            <PanelLabel
+              title="At the Feeder"
+              right={<span className="stamp text-[9px] text-inkfaint">drag to turn</span>}
+            />
+            <div className="h-[260px] px-2 pb-2 sm:h-[280px]">
+              <SpeciesBird
+                sci={sci}
+                common={entry?.species_common ?? sci}
+                playing={player.playing}
+                audio={player.element}
+              />
+            </div>
+          </section>
+          <section className="panel flex min-h-0 flex-1 flex-col rounded-sm border border-line bg-panel">
             <PanelLabel
               title="Recent Visits"
               right={<AudioControls player={player} />}
@@ -4244,6 +4270,7 @@ export function SpeciesProfile({
               </div>
             </div>
           </section>
+          </div>
           </div>
         </div>
       )}
