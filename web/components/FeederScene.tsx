@@ -1656,11 +1656,11 @@ export function FeederScene({
             <div className="mb-5">
               <h3 className="mb-1 font-display text-xl text-[#f0c468] sm:text-2xl">★ Special visitors</h3>
               <p className="mb-3 font-mono text-base text-white/80">Rare and new birds. Pick one to watch it fly in.</p>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid auto-rows-fr gap-3 sm:grid-cols-2">
                 {specials.map((v) => {
                   const sci = v.event.species_sci;
                   return (
-                    <li key={`${v.kind}:${sci}`}>
+                    <li key={`${v.kind}:${sci}`} className="flex">
                       <button
                         type="button"
                         onClick={() => watchSpecial(v)}
@@ -1697,9 +1697,9 @@ export function FeederScene({
           ) : (
             <>
               <p className="mb-3 font-mono text-base text-white/80">Pick a busy spell to watch it again.</p>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid auto-rows-fr gap-3 sm:grid-cols-2">
                 {periods.map((p) => (
-                  <li key={p.start}>
+                  <li key={p.start} className="flex">
                     <button
                       type="button"
                       onClick={() => watch(p)}
