@@ -1,11 +1,12 @@
-// A squirrel at the feeder (#826): when one comes, and how a visit is
-// planned and posed. The drawing is components/feederStage.ts; the model is
+// A squirrel at the feeder (#826), and a chipmunk (#851): when one comes,
+// and how a visit is planned and posed. The drawing is components/feederStage.ts; the model is
 // tools/blender/critter.py's.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CHIP_POUCH_EMPTY,
   CRITTER_BUSY_GAP_S,
   CRITTER_BUSY_MEAN_S,
   CRITTER_GAP_S,
@@ -13,8 +14,11 @@ import {
   CRITTER_MODEL_URLS,
   CRITTER_REACH,
   beatAt,
+  critterCast,
   critterDue,
   canFlee,
+  feedingAt,
+  pouchScale,
   critterPose,
   planFlee,
   planVisit,
@@ -268,5 +272,233 @@ describe("the model", () => {
     for (const part of ["critter", "body", "head", "arm_L", "arm_R", "leg_L", "leg_R", "tail_1", "tail_2", "tail_3"]) {
       expect(names.has(part)).toBe(true);
     }
+  });
+
+  it("gives the chipmunk its cheek pouches", () => {
+    const file = readFileSync(join(__dirname, "..", "public", CRITTER_MODEL_URLS.chipmunk));
+    const size = file.readUInt32LE(12);
+    const json = JSON.parse(file.subarray(20, 20 + size).toString("utf8"));
+    const names = new Set(json.nodes.map((n: { name: string }) => n.name));
+    for (const part of ["critter", "body", "head", "pouch_L", "pouch_R", "tail_3"]) {
+      expect(names.has(part)).toBe(true);
+    }
+  });
+});
+
+describe("the chipmunk (#851)", () => {
+  const chip = (seed: number, from?: -1 | 1) => planVisit(seed, POST, "chipmunk", from);
+  const kinds = (seed: number) => chip(seed).beats.map((b) => b.kind);
+
+  it("is the same visit for the same seed, from either side, or the side it is sent", () => {
+    expect(chip(42)).toEqual(chip(42));
+    expect(new Set(SEEDS.map((s) => chip(s).side))).toEqual(new Set([-1, 1]));
+    for (const seed of SEEDS.slice(0, 20)) {
+      expect(chip(seed, 1).side).toBe(1);
+      expect(chip(seed, -1).side).toBe(-1);
+      expect(planVisit(seed, POST, "squirrel", -1).side).toBe(-1);
+    }
+  });
+
+  it("never goes up the post: it stays on the ground", () => {
+    for (const seed of SEEDS.slice(0, 40)) {
+      const plan = chip(seed);
+      expect(plan.beats.some((b) => ["leap", "climb", "reach", "bonk", "fall"].includes(b.kind))).toBe(false);
+      for (let t = 0; t < plan.total; t += 1 / 30) {
+        const p = critterPose(plan, POST, t)!;
+        expect(p.pitch).toBe(0);
+        expect(p.y).toBeGreaterThanOrEqual(-1e-9);
+        expect(p.y).toBeLessThan(0.06);
+      }
+    }
+  });
+
+  it("comes in from just out of view and goes out of it", () => {
+    for (const seed of SEEDS.slice(0, 40)) {
+      const plan = chip(seed);
+      expect(Math.abs(critterPose(plan, POST, 0)!.x)).toBeCloseTo(POST.edge, 5);
+      expect(Math.abs(critterPose(plan, POST, plan.total - 1e-3)!.x)).toBeGreaterThan(POST.edge);
+      expect(plan.total).toBeLessThan(45);
+    }
+  });
+
+  it("feeds in the spill under the shelves, on its own side of the post", () => {
+    for (const seed of SEEDS) {
+      const plan = chip(seed);
+      for (const b of plan.beats) {
+        if (b.kind !== "stuff") continue;
+        expect(Math.sign(b.x)).toBe(plan.side);
+        expect(Math.abs(b.x)).toBeGreaterThan(POST.half + 0.15);
+        expect(Math.abs(b.x)).toBeLessThan(1);
+        expect(b.z).toBeGreaterThan(POST.z);
+        expect(b.z).toBeLessThan(POST.z + 0.75);
+      }
+      expect(Math.sign(feedingAt(plan))).toBe(plan.side);
+    }
+  });
+
+  it("darts faster than the squirrel runs, in spurts with dead stops", () => {
+    const top = (plan: ReturnType<typeof planVisit>) => {
+      let best = 0;
+      for (const b of plan.beats) {
+        if (b.kind !== "run") continue;
+        best = Math.max(best, Math.abs(b.x1 - b.x0) / (b.dur - b.turn));
+      }
+      return best;
+    };
+    for (const seed of SEEDS.slice(0, 40)) {
+      expect(top(chip(seed))).toBeGreaterThan(top(planVisit(seed, POST)) * 1.4);
+      // In: a dash, a stop, a dash.
+      expect(kinds(seed).slice(0, 3)).toEqual(["run", "alert", "run"]);
+    }
+  });
+
+  it("fills its cheeks a seed at a time, shows them off full, and goes", () => {
+    for (const seed of SEEDS.slice(0, 60)) {
+      const plan = chip(seed);
+      const loads = plan.beats.filter((b) => b.kind === "full").length;
+      expect(loads).toBeGreaterThanOrEqual(1);
+      expect(loads).toBeLessThanOrEqual(2);
+      // Five to seven seeds the first time.
+      const k = kinds(seed);
+      const first = k.slice(0, k.indexOf("full")).filter((x) => x === "stuff").length;
+      expect(first).toBeGreaterThanOrEqual(5);
+      expect(first).toBeLessThanOrEqual(7);
+      let was = critterPose(plan, POST, 0)!.pouch;
+      expect(was).toBe(0);
+      let eats = 0;
+      let eating = false;
+      for (let t = 1 / 60; t < plan.total; t += 1 / 60) {
+        const p = critterPose(plan, POST, t)!;
+        const b = beatAt(plan, t)!;
+        expect(p.pouch).toBeGreaterThanOrEqual(0);
+        expect(p.pouch).toBeLessThanOrEqual(1 + 1e-9);
+        // Only ever filling, until it is out of view emptying them.
+        if (b.kind !== "away" && b.kind !== "run") expect(p.pouch).toBeGreaterThanOrEqual(was - 1e-9);
+        if (b.kind === "full") expect(p.pouch).toBeCloseTo(1, 5);
+        if (b.kind === "away") expect(Math.abs(p.x)).toBeGreaterThan(POST.edge);
+        if (p.eat && !eating) eats++;
+        eating = p.eat;
+        was = p.pouch;
+      }
+      expect(eats).toBe(plan.beats.filter((b) => b.kind === "stuff").length);
+    }
+  });
+
+  it("runs off full, and comes back empty when it comes back", () => {
+    let back = 0;
+    for (const seed of SEEDS) {
+      const plan = chip(seed);
+      const full = plan.beats.findIndex((b) => b.kind === "full");
+      const after = plan.beats[full + 1];
+      expect(after.kind).toBe("run");
+      expect(critterPose(plan, POST, after.t0 + after.dur / 2)!.pouch).toBeCloseTo(1, 5);
+      const away = plan.beats.find((b) => b.kind === "away");
+      if (!away) continue;
+      back++;
+      expect(critterPose(plan, POST, away.t0 + away.dur + 0.3)!.pouch).toBe(0);
+    }
+    // As often as not.
+    expect(back).toBeGreaterThan(SEEDS.length * 0.35);
+    expect(back).toBeLessThan(SEEDS.length * 0.75);
+  });
+
+  it("never jumps from one frame to the next", () => {
+    for (const seed of SEEDS.slice(0, 40)) {
+      const plan = chip(seed);
+      let was = critterPose(plan, POST, 0)!;
+      for (let t = 1 / 60; t < plan.total; t += 1 / 60) {
+        const p = critterPose(plan, POST, t)!;
+        const b = beatAt(plan, t)!;
+        if (b.kind !== "away" && beatAt(plan, t - 1 / 60)?.kind !== "away") {
+          // A dash is the fastest it goes: over three units a second.
+          expect(Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z)).toBeLessThan(b.kind === "run" ? 0.12 : 0.09);
+          // It spins round on the spot faster than the squirrel does.
+          expect(Math.abs(p.yaw - was.yaw)).toBeLessThan(0.5);
+          expect(Math.abs(p.pouch - was.pouch)).toBeLessThan(0.1);
+        }
+        was = p;
+      }
+    }
+  });
+
+  it("bolts with its cheeks as they were, faster than the squirrel", () => {
+    for (const seed of SEEDS.slice(0, 30)) {
+      const plan = chip(seed);
+      const stuffs = plan.beats.filter((b) => b.kind === "stuff");
+      const b = stuffs[3];
+      const t = b.t0 + b.dur - 0.05;
+      const flee = planFlee(plan, POST, t, b.x - 1)!;
+      expect(flee.beats.map((x) => x.kind)).toEqual(["run"]);
+      expect(critterPose(flee, POST, 0.2)!.pouch).toBeCloseTo(critterPose(plan, POST, t)!.pouch, 5);
+      expect(flee.total).toBeLessThan(2);
+      // Out of view emptying its cheeks, it can't be startled.
+      const away = plan.beats.find((x) => x.kind === "away");
+      if (away) expect(planFlee(plan, POST, away.t0 + 0.5)).toBeNull();
+    }
+  });
+});
+
+describe("pouchScale (#851)", () => {
+  it("is small when empty, whole when full, and only grows between", () => {
+    expect(pouchScale(0)).toEqual(CHIP_POUCH_EMPTY);
+    expect(pouchScale(1)).toEqual([1, 1, 1]);
+    let was = pouchScale(0);
+    for (let f = 0.05; f <= 1; f += 0.05) {
+      const s = pouchScale(f);
+      for (let i = 0; i < 3; i++) expect(s[i]).toBeGreaterThanOrEqual(was[i]);
+      was = s;
+    }
+  });
+});
+
+describe("critterCast (#851)", () => {
+  const roll = (...v: number[]) => {
+    let i = 0;
+    return () => v[i++ % v.length];
+  };
+  const BOTH = ["squirrel", "chipmunk"] as const;
+
+  it("sends whichever kinds have come", () => {
+    expect(critterCast(roll(0.9), [])).toEqual([]);
+    expect(critterCast(roll(0.1, 0.2, 0.9), ["squirrel"]).map((c) => c.kind)).toEqual(["squirrel"]);
+    expect(critterCast(roll(0.9, 0.2, 0.9), ["chipmunk"]).map((c) => c.kind)).toEqual(["chipmunk"]);
+  });
+
+  it("is as often the chipmunk as the squirrel, and now and then both", () => {
+    let chip = 0;
+    let both = 0;
+    const n = 4000;
+    const rnd = (() => {
+      let s = 12345;
+      return () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    })();
+    for (let i = 0; i < n; i++) {
+      const cast = critterCast(rnd, BOTH);
+      if (cast[0].kind === "chipmunk") chip++;
+      if (cast.length === 2) both++;
+    }
+    expect(chip / n).toBeGreaterThan(0.45);
+    expect(chip / n).toBeLessThan(0.55);
+    expect(both / n).toBeGreaterThan(0.25);
+    expect(both / n).toBeLessThan(0.35);
+  });
+
+  it("sends the two from opposite sides, the second a few seconds later", () => {
+    const cast = critterCast(roll(0.2, 0.7, 0.1, 0.5), BOTH);
+    expect(cast.map((c) => c.kind)).toEqual(["chipmunk", "squirrel"]);
+    expect(cast[1].from).toBe(-cast[0].from);
+    expect(cast[0].afterS).toBe(0);
+    expect(cast[1].afterS).toBeGreaterThanOrEqual(3);
+    expect(cast[1].afterS).toBeLessThanOrEqual(10);
+  });
+
+  it("does as ?critter= says", () => {
+    expect(critterCast(roll(0.1), BOTH, "squirrel").map((c) => c.kind)).toEqual(["squirrel"]);
+    expect(critterCast(roll(0.9), BOTH, "chipmunk").map((c) => c.kind)).toEqual(["chipmunk"]);
+    expect(critterCast(roll(0.9), BOTH, "both")).toHaveLength(2);
+    expect(critterCast(roll(0.9), ["squirrel"], "chipmunk")).toEqual([]);
   });
 });

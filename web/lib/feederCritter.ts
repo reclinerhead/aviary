@@ -25,13 +25,45 @@
 // along x; on the post it is pitched nose up (pitch -PI/2) with its belly to
 // the post, so the viewer sees it side on, a silhouette that reads as a
 // squirrel from across a room.
+//
+// A CHIPMUNK (#851) comes too, by itself or now and then with the squirrel.
+// It never tries the post: it darts in along the ground, quick and in
+// spurts with dead stops between, to the seed spilled under the shelves,
+// and stuffs it into its cheeks a seed at a time. Its cheek pouches swell
+// as it goes (`pouch`, 0 empty to 1 full), until it sits up with a face
+// twice as wide, and darts off to empty them somewhere. As often as not it
+// is back a few seconds later, cheeks flat again, for another load.
 
-export type CritterKind = "squirrel";
+export type CritterKind = "squirrel" | "chipmunk";
 
 /** The models (tools/blender/critter.py), by kind. */
 export const CRITTER_MODEL_URLS: Record<CritterKind, string> = {
   squirrel: "/models/squirrel.glb",
+  chipmunk: "/models/chipmunk.glb",
 };
+
+/** Where the seed it holds in its teeth sits on its head, and its size, by
+ * kind: the model's nose is +Z. */
+export const CRITTER_MOUTH: Record<CritterKind, { at: [number, number, number]; size: number }> = {
+  squirrel: { at: [0, -0.03, 0.15], size: 1 },
+  chipmunk: { at: [0, -0.012, 0.082], size: 0.55 },
+};
+
+/** How big an empty cheek pouch is against a full one, along x (out from
+ * the face), y and z: small enough to sit inside the head. */
+export const CHIP_POUCH_EMPTY: [number, number, number] = [0.15, 0.4, 0.3];
+
+/** A pouch's scale, from empty (0) to full (1). It swells out from the face
+ * first and then down. */
+export function pouchScale(fill: number): [number, number, number] {
+  const f = clamp01(fill);
+  const out = Math.sqrt(f);
+  return [
+    lerp(CHIP_POUCH_EMPTY[0], 1, out),
+    lerp(CHIP_POUCH_EMPTY[1], 1, f),
+    lerp(CHIP_POUCH_EMPTY[2], 1, f * f * 0.4 + f * 0.6),
+  ];
+}
 
 /** How long the live feeder must have been empty before a squirrel comes,
  * and how long after one leaves before the next may. */
@@ -75,6 +107,8 @@ export type CritterPose = {
   eat: boolean;
   /** It has a seed in its mouth, to run off with. */
   carry: boolean;
+  /** How full its cheek pouches are, 0 to 1 (the chipmunk's, #851). */
+  pouch: number;
 };
 
 type Beat =
@@ -89,6 +123,8 @@ type Beat =
       /** Seconds turning round on the spot first, or 0. */
       turn: number;
       carry: boolean;
+      /** How full its cheeks are (#851). */
+      pouch: number;
     }
   | { kind: "sit"; t0: number; dur: number; x: number; last: boolean }
   | { kind: "leap"; t0: number; dur: number; x0: number; y1: number }
@@ -103,7 +139,15 @@ type Beat =
   | { kind: "hopoff"; t0: number; dur: number; y0: number; x1: number }
   | { kind: "sniff"; t0: number; dur: number; x0: number; x1: number; z: number }
   | { kind: "nibble"; t0: number; dur: number; x: number; z: number }
-  | { kind: "grab"; t0: number; dur: number; x: number; z: number };
+  | { kind: "grab"; t0: number; dur: number; x: number; z: number }
+  // The chipmunk's (#851). A dead stop, sat up or crouched, head flicking
+  // round; the proud sit with full cheeks; one seed taken and stuffed in;
+  // a quick shuffle to the next; and out of view emptying its cheeks.
+  | { kind: "alert"; t0: number; dur: number; x: number; z: number; dir: number; pouch: number; tall: boolean }
+  | { kind: "full"; t0: number; dur: number; x: number; z: number; dir: number }
+  | { kind: "stuff"; t0: number; dur: number; x: number; z: number; dir: number; p0: number; p1: number }
+  | { kind: "scoot"; t0: number; dur: number; x0: number; x1: number; z0: number; z1: number; pouch: number }
+  | { kind: "away"; t0: number; dur: number; x: number; z: number };
 
 export type CritterPlan = {
   kind: CritterKind;
@@ -199,7 +243,7 @@ const FLEE_SPEED = 1.8;
 export function canFlee(plan: CritterPlan, t: number): boolean {
   const b = beatAt(plan, t);
   if (!b) return false;
-  return b.kind !== "leap" && b.kind !== "fall" && b.kind !== "hopoff";
+  return b.kind !== "leap" && b.kind !== "fall" && b.kind !== "hopoff" && b.kind !== "away";
 }
 
 /** Startled (#838, #839): a visit cut short from `t` of `plan`, as a new
@@ -228,7 +272,8 @@ export function planFlee(
   // Which way it faces now: along its run, or in at the post.
   const now = beatAt(plan, t);
   let face: number = now?.kind === "run" ? Math.sign(now.x1 - now.x0) || -side : -side;
-  if (now && now.kind === "sniff") face = Math.sign(now.x1 - now.x0) || -side;
+  if (now && (now.kind === "sniff" || now.kind === "scoot")) face = Math.sign(now.x1 - now.x0) || -side;
+  if (now && (now.kind === "alert" || now.kind === "full" || now.kind === "stuff")) face = now.dir;
   if (pose.y > 0.05 && now && now.kind !== "run" && now.kind !== "sit" && now.kind !== "shake") {
     // On the post: a scramble down and a jump clear, on its side.
     const off = Math.min(pose.y, 0.35);
@@ -239,17 +284,19 @@ export function planFlee(
     face = -side;
   }
   const dir = from === null ? side : x - from >= 0 ? 1 : -1;
-  const turn = dir !== face ? TURN_S * 0.6 : 0;
+  const turn = dir !== face ? TURN_S * (plan.kind === "chipmunk" ? 0.35 : 0.6) : 0;
   const x1 = dir * (post.edge + 1);
+  const speed = plan.kind === "chipmunk" ? DART_SPEED * 1.25 : RUN_SPEED * FLEE_SPEED;
   add({
     kind: "run",
-    dur: Math.max(0.3, Math.abs(x1 - x) / (RUN_SPEED * FLEE_SPEED)) + turn,
+    dur: Math.max(0.3, Math.abs(x1 - x) / speed) + turn,
     x0: x,
     x1,
     z0: z,
     z1: z,
     turn,
     carry: pose.carry,
+    pouch: pose.pouch,
   });
   return { kind: plan.kind, side, beats, total: at, trying: 0 };
 }
@@ -260,9 +307,18 @@ export function topOfClimb(post: PostGeometry): number {
 }
 
 /** One visit, cut from a seed: in, up, its tries, and away. */
-export function planVisit(seed: number, post: PostGeometry, kind: CritterKind = "squirrel"): CritterPlan {
+export function planVisit(
+  seed: number,
+  post: PostGeometry,
+  kind: CritterKind = "squirrel",
+  /** The side it comes in from, if it must be this one: away from the
+   * other animal when the two come together (#851). */
+  from?: -1 | 1,
+): CritterPlan {
+  if (kind === "chipmunk") return planChipmunk(seed, post, from);
   const rnd = rand01(seed * 2654435761 + 1);
-  const side: -1 | 1 = rnd() < 0.5 ? -1 : 1;
+  const picked: -1 | 1 = rnd() < 0.5 ? -1 : 1;
+  const side = from ?? picked;
   const top = topOfClimb(post);
   const beats: Beat[] = [];
   let t = 0;
@@ -279,7 +335,7 @@ export function planVisit(seed: number, post: PostGeometry, kind: CritterKind = 
     const dir = Math.sign(x1 - x0) || face;
     const turn = dir !== face ? TURN_S : 0;
     face = dir;
-    add({ kind: "run", dur: Math.max(0.3, Math.abs(x1 - x0) / RUN_SPEED) + turn, x0, x1, z0, z1, turn, carry });
+    add({ kind: "run", dur: Math.max(0.3, Math.abs(x1 - x0) / RUN_SPEED) + turn, x0, x1, z0, z1, turn, carry, pouch: 0 });
   };
   const climb = (y0: number, y1: number) =>
     add({ kind: "climb", dur: Math.max(0.5, Math.abs(y1 - y0) / CLIMB_SPEED), y0, y1 });
@@ -408,6 +464,7 @@ function ground(dir: number): CritterPose {
     flick: 0,
     eat: false,
     carry: false,
+    pouch: 0,
   };
 }
 
@@ -428,6 +485,7 @@ function onPost(side: number, post: PostGeometry, y: number): CritterPose {
     flick: 0,
     eat: false,
     carry: false,
+    pouch: 0,
   };
 }
 
@@ -482,6 +540,7 @@ function mix(a: CritterPose, b: CritterPose, k: number): CritterPose {
     flick: m(a.flick, b.flick),
     eat: b.eat,
     carry: b.carry,
+    pouch: m(a.pouch, b.pouch),
   };
 }
 
@@ -510,6 +569,8 @@ function beatPose(plan: CritterPlan, post: PostGeometry, b: Beat, t: number): Cr
       const dir = Math.sign(b.x1 - b.x0) || -side;
       const p = ground(dir);
       p.carry = b.carry;
+      p.pouch = b.pouch;
+      if (plan.kind === "chipmunk") return dart(p, b, lt, dir);
       // Turned round: first on the spot, past the viewer, with a little hop.
       const turn = b.turn;
       if (lt < turn) {
@@ -771,5 +832,284 @@ function beatPose(plan: CritterPlan, post: PostGeometry, b: Beat, t: number): Cr
       p.tail = [0.9, 0.2, 0.3];
       return p;
     }
+    case "alert":
+      return alert(b, lt, u);
+    case "full":
+      return fullCheeks(b, lt, u);
+    case "stuff":
+      return stuff(b, lt);
+    case "scoot": {
+      // A quick shuffle on to the next seed, low, nose down.
+      const dir = Math.sign(b.x1 - b.x0) || -side;
+      const p = chipGround(dir, b.pouch);
+      const k = smooth(u);
+      p.x = lerp(b.x0, b.x1, k);
+      p.z = lerp(b.z0, b.z1, k);
+      const phase = lt * PI * 2 * 9;
+      gallop(p, phase, 0.6);
+      p.y = 0.02 * Math.max(0, Math.sin(phase + 0.6));
+      p.body += 0.08;
+      p.head[0] += 0.35;
+      return p;
+    }
+    case "away": {
+      // Out of view, emptying its cheeks.
+      const p = chipGround(side, 0);
+      p.x = b.x;
+      p.z = b.z;
+      return p;
+    }
   }
+}
+
+// --- The chipmunk (#851) -----------------------------------------------------
+
+/** How fast the chipmunk darts, units a second: faster than the squirrel
+ * runs, though it is half its size. */
+const DART_SPEED = 3.3;
+/** Its turn on the spot, quicker than the squirrel's. */
+const CHIP_TURN_S = 0.18;
+/** How many seeds fill its cheeks on a first load, and on a second. */
+const LOAD_MIN = 5;
+const LOAD_SPREAD = 3;
+const RELOAD_MIN = 3;
+const RELOAD_SPREAD = 3;
+/** How often it comes back for a second load, and how long it is gone. */
+const RETURN_CHANCE = 0.55;
+const AWAY_MIN_S = 4;
+const AWAY_SPREAD_S = 4;
+/** Where it feeds, in the spill under the shelves (lib/feederGroundSeed):
+ * out from the post on its own side, and toward the viewer. */
+const CHIP_FEED_OUT = 0.32;
+const CHIP_FEED_SPREAD = 0.4;
+const CHIP_FEED_Z = 0.25;
+const CHIP_FEED_Z_SPREAD = 0.3;
+
+/** A chipmunk's visit: in in spurts, a load of seed into its cheeks, a
+ * proud sit with them full, and off at a dash; often back for more. */
+function planChipmunk(seed: number, post: PostGeometry, from?: -1 | 1): CritterPlan {
+  const rnd = rand01(seed * 2246822519 + 7);
+  const picked: -1 | 1 = rnd() < 0.5 ? -1 : 1;
+  const side = from ?? picked;
+  const beats: Beat[] = [];
+  let t = 0;
+  type Unplaced = Beat extends infer B ? (B extends Beat ? Omit<B, "t0"> : never) : never;
+  const add = (b: Unplaced) => {
+    beats.push({ ...b, t0: t } as Beat);
+    t += b.dur;
+  };
+  let face = -side;
+  let pouch = 0;
+  let x = side * post.edge;
+  let z = post.z + CHIP_FEED_Z;
+  const dash = (x1: number, z1: number) => {
+    const dir = Math.sign(x1 - x) || face;
+    const turn = dir !== face ? CHIP_TURN_S : 0;
+    face = dir;
+    const run = Math.hypot(x1 - x, z1 - z);
+    add({ kind: "run", dur: Math.max(0.18, run / DART_SPEED) + turn, x0: x, x1, z0: z, z1, turn, carry: false, pouch });
+    x = x1;
+    z = z1;
+  };
+  const stop = (dur: number, tall: boolean) => add({ kind: "alert", dur, x, z, dir: face, pouch, tall });
+
+  // In, in spurts: a dash, a dead stop to look round, another dash.
+  const load = (n: number) => {
+    const spot = side * (CHIP_FEED_OUT + rnd() * CHIP_FEED_SPREAD);
+    const spotZ = post.z + CHIP_FEED_Z + rnd() * CHIP_FEED_Z_SPREAD;
+    const mid = lerp(x, spot, 0.45 + rnd() * 0.2);
+    dash(mid, lerp(z, spotZ, 0.5));
+    stop(0.45 + rnd() * 0.5, rnd() < 0.5);
+    dash(spot, spotZ);
+    if (rnd() < 0.6) stop(0.35 + rnd() * 0.35, false);
+    // A seed at a time, each stuffed into its cheeks before the next.
+    for (let i = 0; i < n; i++) {
+      const p1 = Math.min(1, pouch + 1 / n);
+      add({ kind: "stuff", dur: 1.05 + rnd() * 0.35, x, z, dir: face, p0: pouch, p1 });
+      pouch = p1;
+      if (i === n - 1) break;
+      if (rnd() < 0.25) stop(0.3 + rnd() * 0.4, rnd() < 0.5);
+      // On to the next: a little way along or in, never far.
+      const nx = side * Math.min(CHIP_FEED_OUT + CHIP_FEED_SPREAD, Math.max(CHIP_FEED_OUT, side * x + (rnd() - 0.5) * 0.16));
+      const nz = Math.min(post.z + CHIP_FEED_Z + CHIP_FEED_Z_SPREAD + 0.1, Math.max(post.z + 0.12, z + (rnd() - 0.5) * 0.12));
+      const dir = Math.sign(nx - x) || face;
+      face = dir;
+      add({ kind: "scoot", dur: 0.25 + rnd() * 0.2, x0: x, x1: nx, z0: z, z1: nz, pouch });
+      x = nx;
+      z = nz;
+    }
+    // Cheeks full: it sits up to show them off, and is gone.
+    add({ kind: "full", dur: 1.6 + rnd() * 0.8, x, z, dir: face });
+    const out = rnd() < 0.75 ? side : -side;
+    if (rnd() < 0.5) {
+      dash(lerp(x, out * (post.edge + 1), 0.4), z + (rnd() - 0.5) * 0.2);
+      stop(0.3 + rnd() * 0.3, false);
+    }
+    dash(out * (post.edge + 1), z);
+    return out;
+  };
+
+  const out = load(LOAD_MIN + Math.floor(rnd() * LOAD_SPREAD));
+  if (rnd() < RETURN_CHANCE) {
+    // Emptied somewhere out of view, and back the way it went.
+    add({ kind: "away", dur: AWAY_MIN_S + rnd() * AWAY_SPREAD_S, x, z });
+    pouch = 0;
+    face = -out;
+    load(RELOAD_MIN + Math.floor(rnd() * RELOAD_SPREAD));
+  }
+  return { kind: "chipmunk", side, beats, total: t, trying: 0 };
+}
+
+/** On all fours, tail held out and a little up. */
+function chipGround(dir: number, pouch: number): CritterPose {
+  const p = ground(dir);
+  p.tail = [0.45, 0.1, 0.05];
+  p.pouch = pouch;
+  return p;
+}
+
+/** The chipmunk's run: quick, low and scurrying, its tail straight up. */
+function dart(p: CritterPose, b: Extract<Beat, { kind: "run" }>, lt: number, dir: number): CritterPose {
+  p.tail = [1.35, 0.15, 0.05];
+  if (lt < b.turn) {
+    // Round on the spot in a hop.
+    const k = smooth(lt / b.turn);
+    p.x = b.x0;
+    p.z = b.z0;
+    p.yaw = lerp(facing(-dir), facing(dir), k);
+    p.y = 0.03 * Math.sin(PI * k);
+    return p;
+  }
+  const v = (lt - b.turn) / (b.dur - b.turn);
+  // Off at full speed at once, and a dead stop at the end.
+  const k = v < 0.8 ? v / 0.9 : 1 - (1 - v) ** 2 / 0.36;
+  p.x = lerp(b.x0, b.x1, Math.min(1, k));
+  p.z = lerp(b.z0, b.z1, Math.min(1, k));
+  const phase = (lt - b.turn) * PI * 2 * 7;
+  gallop(p, phase, 0.8);
+  p.y = 0.025 * Math.max(0, Math.sin(phase + 0.6));
+  p.tail[0] += 0.12 * Math.sin(phase);
+  return p;
+}
+
+/** Where its head points in a stop: a few quick looks, each held still. */
+function glances(lt: number, seed: number): number {
+  const i = Math.floor(lt / 0.38);
+  const r = Math.sin((i + 1) * 12.9898 + seed * 78.233) * 43758.5453;
+  const pick = r - Math.floor(r);
+  return (pick - 0.5) * 1.6;
+}
+
+/** Sat up on its haunches, chipmunk-fashion: the tail lies out behind. */
+function chipSat(dir: number, x: number, z: number, pouch: number): CritterPose {
+  const p = sat(dir, x, z);
+  // Turned further toward the viewer than the squirrel sits, so its face
+  // and cheeks show.
+  p.yaw = facing(dir, 0.55);
+  p.tail = [1.9, -0.5, -0.3];
+  p.pouch = pouch;
+  return p;
+}
+
+function alert(b: Extract<Beat, { kind: "alert" }>, lt: number, u: number): CritterPose {
+  // A dead stop. Tall, sat right up; or crouched low, ready to bolt.
+  const p = b.tall ? chipSat(b.dir, b.x, b.z, b.pouch) : chipGround(b.dir, b.pouch);
+  p.x = b.x;
+  p.z = b.z;
+  if (b.tall) {
+    const up = smooth(lt / 0.12) * (1 - smooth((lt - b.dur + 0.1) / 0.1));
+    const rest = chipGround(b.dir, b.pouch);
+    p.body = lerp(rest.body, p.body, up);
+    p.legs = [lerp(0, p.legs[0], up), lerp(0, p.legs[1], up)];
+    p.arms = [lerp(0, 0.7, up), lerp(0, 0.7, up)];
+    p.tail = [lerp(rest.tail[0], p.tail[0], up), rest.tail[1], rest.tail[2]];
+    p.head = [lerp(0, 0.95, up), 0, 0];
+  } else {
+    p.body = 0.05;
+    p.head = [-0.15, 0, 0];
+  }
+  p.head[1] += glances(lt, b.t0) * smooth(u / 0.1);
+  p.flick = flicks(lt, 0.05, 2, 0.45);
+  return p;
+}
+
+function fullCheeks(b: Extract<Beat, { kind: "full" }>, lt: number, u: number): CritterPose {
+  // Sat up tall with its cheeks stuffed, paws at its chest, and a long
+  // look at the viewer: both bulging cheeks on show.
+  const p = chipSat(b.dir, b.x, b.z, 1);
+  const up = smooth(lt / 0.18) * (1 - smooth((lt - b.dur + 0.15) / 0.15));
+  const rest = chipGround(b.dir, 1);
+  p.body = lerp(rest.body, p.body * 1.05, up);
+  p.legs = [lerp(0, p.legs[0], up), lerp(0, p.legs[1], up)];
+  p.arms = [lerp(0, 0.75, up), lerp(0, 0.75, up)];
+  p.tail = [lerp(rest.tail[0], p.tail[0], up), rest.tail[1], rest.tail[2]];
+  const look = smooth((u - 0.15) / 0.12) * (1 - smooth((u - 0.85) / 0.1));
+  p.head = [lerp(0, 0.95, up) - 0.1 * look, -b.dir * 1.05 * look, -b.dir * 0.12 * look];
+  p.flick = flicks(lt, b.dur * 0.6, 3, 0.5);
+  return p;
+}
+
+/** One seed: nose down to take it, up on its haunches, and pushed into a
+ * cheek with quick paws, the pouch swelling as it goes in. */
+function stuff(b: Extract<Beat, { kind: "stuff" }>, lt: number): CritterPose {
+  const p = chipSat(b.dir, b.x, b.z, b.p0);
+  const rest = chipGround(b.dir, b.p0);
+  const dip = Math.sin(clamp01(lt / 0.3) * PI);
+  const up = smooth((lt - 0.24) / 0.16) * (1 - smooth((lt - b.dur + 0.12) / 0.12));
+  p.body = lerp(rest.body + 0.22 * dip, p.body, up);
+  p.legs = [lerp(0, p.legs[0], up), lerp(0, p.legs[1], up)];
+  p.tail = [lerp(rest.tail[0], p.tail[0], up), rest.tail[1], rest.tail[2]];
+  // Paws at the mouth, working fast.
+  const work = smooth((lt - 0.38) / 0.08) * (1 - smooth((lt - 0.95) / 0.1));
+  const shove = Math.sin(lt * PI * 2 * 6.5);
+  p.arms = [lerp(0, 0.55 + 0.25 * work + 0.22 * work * shove, up), lerp(0, 0.6 + 0.25 * work - 0.22 * work * shove, up)];
+  p.head = [lerp(0.9 * dip, 1.0 + 0.1 * work * shove, up), 0.12 * work * Math.sin(lt * 17), 0];
+  // Once the seed is in, a flick of the head round: anyone about?
+  const after = smooth((lt - 0.95) / 0.06);
+  p.head[1] += glances(lt + 1, b.t0) * after * 0.8;
+  p.eat = lt > 0.14 && lt < 0.26;
+  p.carry = lt >= 0.26 && lt < 0.5;
+  p.pouch = lerp(b.p0, b.p1, smooth((lt - 0.45) / 0.5));
+  p.flick = flicks(lt, 0.6, 2, 0.35);
+  return p;
+}
+
+/** Which animal comes when one is due: as often the chipmunk as the
+ * squirrel, and now and then the two together (#851), the second a few
+ * seconds after the first, from the other side of the post. */
+export const CHIPMUNK_SHARE = 0.5;
+export const TOGETHER_CHANCE = 0.3;
+
+export type CritterCall = { kind: CritterKind; from: -1 | 1; afterS: number };
+
+/** The animals to send, cut from `rnd` (0 to 1 each call). `have` is the
+ * kinds whose models have come; `only` forces a kind, or both (the page's
+ * `?critter=`). */
+export function critterCast(
+  rnd: () => number,
+  have: readonly CritterKind[],
+  only: CritterKind | "both" | null = null,
+): CritterCall[] {
+  const ok = (k: CritterKind) => have.includes(k);
+  if (!have.length) return [];
+  let first: CritterKind;
+  if (only && only !== "both") {
+    if (!ok(only)) return [];
+    first = only;
+  } else {
+    first = ok("chipmunk") && (!ok("squirrel") || rnd() < CHIPMUNK_SHARE) ? "chipmunk" : "squirrel";
+  }
+  const from: -1 | 1 = rnd() < 0.5 ? -1 : 1;
+  const out: CritterCall[] = [{ kind: first, from, afterS: 0 }];
+  const other: CritterKind = first === "squirrel" ? "chipmunk" : "squirrel";
+  const together = only === "both" || (only === null && rnd() < TOGETHER_CHANCE);
+  if (together && ok(other)) out.push({ kind: other, from: from === 1 ? -1 : 1, afterS: 3 + rnd() * 7 });
+  return out;
+}
+
+/** Where a chipmunk's visit has it feeding, on x: the middle of its
+ * stuffing, for the camera to close in on (#851). 0 with none. */
+export function feedingAt(plan: CritterPlan): number {
+  const xs = plan.beats.flatMap((b) => (b.kind === "stuff" ? [b.x] : []));
+  return xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0;
 }

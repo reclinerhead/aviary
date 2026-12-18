@@ -68,9 +68,12 @@ import type { Sky } from "@/lib/feederSky";
 import { flyoverPose, planFlyover, type FlyPlan } from "@/lib/feederFlyover";
 import {
   CRITTER_MODEL_URLS,
+  CRITTER_MOUTH,
   critterPose,
+  feedingAt,
   planFlee,
   planVisit,
+  pouchScale,
   type CritterKind,
   type CritterPlan,
   type PostGeometry,
@@ -163,6 +166,10 @@ const POST_Z = -0.22;
 // of the post, and comes down to the ground this long before it runs in.
 const CRITTER_FRAME_HALF_W = 2.0;
 const CRITTER_LEAD_S = 1.4;
+// With only a chipmunk here (#851) the camera holds less: the ground this
+// far either side of the post, up to this height.
+const CHIP_FRAME_HALF_W = 0.85;
+const CHIP_FRAME_TOP = 0.62;
 const FLY_IN_S = 2.7;
 const FLY_OUT_S = 2.3;
 /** A special visitor's entrance (#759): longer, so it can be watched. */
@@ -348,6 +355,10 @@ type Critter = {
   ate: boolean;
   /** It has been startled and is bolting (#838, #839): once is enough. */
   fled: boolean;
+  /** A tap that came while it was in mid air: where the finger was. */
+  shooed: number | null;
+  /** The chipmunk's cheek pouches (#851), or none. */
+  pouches: THREE.Object3D[];
 };
 
 type Pass = {
@@ -513,7 +524,7 @@ export class FeederStage {
   private waiting: { bird: FeederBird; caption: string }[] = [];
   /** The squirrel's model (#826), and the squirrel at the feeder, if one is. */
   private critterModels = new Map<CritterKind, THREE.Object3D>();
-  private critter: Critter | null = null;
+  private critters: Critter[] = [];
   private actors = new Map<string, Actor>();
   private layout: PerchLayout = perchLayout(1.6);
   private aspect = 1.6;
@@ -1207,30 +1218,36 @@ export class FeederStage {
 
   /** What the camera holds while the squirrel is here: the ground, the post
    * and the bottom shelf, wide enough for its run in and out. */
-  private critterFrame(): { cx: number; cy: number; halfW: number; halfH: number } {
+  private critterFrame(close: number | null = null): { cx: number; cy: number; halfW: number; halfH: number } {
     const shelf = Math.min(...this.layout.perches.map((p) => p.y));
     // Room under its feet for the seed in front of the post (#835).
-    const y0 = -0.55;
-    const y1 = shelf + 0.75;
+    const y0 = close !== null ? -0.22 : -0.55;
+    // A chipmunk alone (#851) never goes up the post: the camera comes in
+    // close on the ground, where it is busy filling its cheeks.
+    const y1 = close !== null ? CHIP_FRAME_TOP : shelf + 0.75;
     let halfH = (y1 - y0) / 2;
     // A tall screen needs only the ground beside the post, not the shelf's
     // whole width.
-    let halfW = this.aspect < 1 ? CRITTER_FRAME_HALF_W / 2 : CRITTER_FRAME_HALF_W;
+    const across = close !== null ? CHIP_FRAME_HALF_W : CRITTER_FRAME_HALF_W;
+    let halfW = this.aspect < 1 ? across / 2 : across;
     if (halfW / halfH < this.aspect) halfW = halfH * this.aspect;
     else halfH = halfW / this.aspect;
     // Any room to spare goes over the shelf, not under the ground, but the
     // eye stays under the shelf: the squirrel climbs at the post's depth,
     // behind the shelf's middle, and from above it would seem to be past it.
-    return { cx: 0, cy: Math.min(y0 + halfH, shelf - 0.3), halfW, halfH };
+    // Close in, it is centred where the chipmunk feeds, `close` on x.
+    return { cx: close ?? 0, cy: Math.min(y0 + halfH, shelf - 0.3), halfW, halfH };
   }
 
-  /** Send a squirrel in. False when one is here already or the model has
-   * not come. `seed` picks its side and its tries. */
-  critterVisit(seed: number, kind: CritterKind = "squirrel"): boolean {
+  /** Send a squirrel or a chipmunk in. False when one of its kind is here
+   * already or the model has not come. `seed` picks its side and its
+   * tries; `from` makes it come from that side, and `afterS` holds it back
+   * that much longer (the second of two that come together, #851). */
+  critterVisit(seed: number, kind: CritterKind = "squirrel", from?: -1 | 1, afterS = 0): boolean {
     const source = this.critterModels.get(kind);
-    if (this.critter || !source) return false;
+    if (!source || this.critters.some((c) => c.plan.kind === kind)) return false;
     const post = this.postGeometry();
-    const plan = planVisit(seed, post, kind);
+    const plan = planVisit(seed, post, kind, from);
     const root = source.clone(true);
     const materials: THREE.Material[] = [];
     root.traverse((o) => {
@@ -1251,11 +1268,11 @@ export class FeederStage {
     root.visible = false;
     const part = (name: string) => root.getObjectByName(name) ?? new THREE.Object3D();
     this.scene.add(root);
-    this.critter = {
+    this.critters.push({
       plan,
       post,
       // The camera goes down to the ground first; then it runs in.
-      t: -CRITTER_LEAD_S,
+      t: -CRITTER_LEAD_S - afterS,
       root,
       body: part("body"),
       head: part("head"),
@@ -1263,41 +1280,51 @@ export class FeederStage {
       legs: [part("leg_L"), part("leg_R")],
       tail: [part("tail_1"), part("tail_2"), part("tail_3")],
       materials,
-      mouthful: this.mouthful(part("head"), materials),
+      mouthful: this.mouthful(part("head"), materials, kind),
       ate: false,
       fled: false,
-    };
+      shooed: null,
+      pouches: ["pouch_L", "pouch_R"].flatMap((n) => root.getObjectByName(n) ?? []),
+    });
     return true;
   }
 
-  /** A seed held in the squirrel's teeth (#835), hidden until it has one. */
-  private mouthful(head: THREE.Object3D, materials: THREE.Material[]): THREE.Object3D {
+  /** A seed held in its teeth (#835), hidden until it has one. */
+  private mouthful(head: THREE.Object3D, materials: THREE.Material[], kind: CritterKind): THREE.Object3D {
     const m = new THREE.MeshLambertMaterial({ color: SEED_COLORS[1], flatShading: true });
     markAsBird(m);
     materials.push(m);
-    const seed = new THREE.Mesh(new THREE.IcosahedronGeometry(0.03, 0), m);
+    const mouth = CRITTER_MOUTH[kind];
+    const seed = new THREE.Mesh(new THREE.IcosahedronGeometry(0.03 * mouth.size, 0), m);
     // At the front of the mouth, across it: the model's nose is +Z.
-    seed.position.set(0, -0.03, 0.15);
+    seed.position.set(...mouth.at);
     seed.scale.set(1.9, 0.75, 1.1);
     seed.visible = false;
     head.add(seed);
     return seed;
   }
 
-  /** A squirrel is at the feeder (or on its way in or out). */
+  /** A squirrel or a chipmunk is at the feeder (or on its way in or out,
+   * or about to come). */
   get critterVisiting(): boolean {
-    return this.critter !== null;
+    return this.critters.length > 0;
   }
 
-  /** Take the squirrel away at once: for a switch to a replay. */
+  /** The kinds whose models have come. */
+  get critterKinds(): CritterKind[] {
+    return [...this.critterModels.keys()];
+  }
+
+  /** Take them away at once: for a switch to a replay. */
   clearCritter(): void {
-    this.shooed = null;
-    const c = this.critter;
-    if (!c) return;
+    for (const c of [...this.critters]) this.removeCritter(c);
+  }
+
+  private removeCritter(c: Critter): void {
     this.scene.remove(c.root);
     for (const m of c.materials) m.dispose();
     (c.mouthful as THREE.Mesh).geometry.dispose();
-    this.critter = null;
+    this.critters = this.critters.filter((x) => x !== c);
   }
 
   /** Birds on the ground here now (#838): the squirrel keeps clear of them. */
@@ -1307,12 +1334,11 @@ export class FeederStage {
     return n;
   }
 
-  /** Startle the squirrel (#838, #839): it drops what it was doing and
-   * bolts, away from `from` on x if given. False if it can't yet (it is in
-   * mid air) or has already gone. */
-  private startle(from: number | null): boolean {
-    const c = this.critter;
-    if (!c || c.fled || c.t < 0) return false;
+  /** Startle one (#838, #839): it drops what it was doing and bolts, away
+   * from `from` on x if given. False if it can't yet (it is in mid air, or
+   * out of view emptying its cheeks) or has already gone. */
+  private startle(c: Critter, from: number | null): boolean {
+    if (c.fled || c.t < 0) return false;
     const plan = planFlee(c.plan, c.post, c.t, from);
     if (!plan) return false;
     c.plan = plan;
@@ -1321,53 +1347,61 @@ export class FeederStage {
     return true;
   }
 
-  /** Is the squirrel at this point of the canvas? Its own outline, or a
-   * finger's width round its middle, whichever is bigger. */
-  private onCritter(x: number, y: number): boolean {
-    const c = this.critter;
-    if (!c || !c.root.visible) return false;
-    const box = this.tmpBox.setFromObject(c.root);
-    const p = this.sightAt(x, y, (box.min.z + box.max.z) / 2);
-    if (p && p.x >= box.min.x - 0.05 && p.x <= box.max.x + 0.05 && p.y >= box.min.y - 0.05 && p.y <= box.max.y + 0.05) {
-      return true;
+  /** The animal at this point of the canvas: its own outline, or a
+   * finger's width round its middle, whichever is bigger. The nearer of
+   * two, if both. */
+  private onCritter(x: number, y: number): Critter | null {
+    let best: Critter | null = null;
+    let bestD = Infinity;
+    for (const c of this.critters) {
+      if (!c.root.visible) continue;
+      const box = this.tmpBox.setFromObject(c.root);
+      const p = this.sightAt(x, y, (box.min.z + box.max.z) / 2);
+      box.getCenter(this.tmp).project(this.camera);
+      const sx = (this.tmp.x * 0.5 + 0.5) * this.width;
+      const sy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+      const d = Math.hypot(sx - x, sy - y);
+      const inside =
+        p && p.x >= box.min.x - 0.05 && p.x <= box.max.x + 0.05 && p.y >= box.min.y - 0.05 && p.y <= box.max.y + 0.05;
+      if ((inside || d <= TAP_MIN_RADIUS) && d < bestD) {
+        best = c;
+        bestD = d;
+      }
     }
-    box.getCenter(this.tmp).project(this.camera);
-    const sx = (this.tmp.x * 0.5 + 0.5) * this.width;
-    const sy = (-this.tmp.y * 0.5 + 0.5) * this.height;
-    return Math.hypot(sx - x, sy - y) <= TAP_MIN_RADIUS;
+    return best;
   }
 
-  /** A tap on the squirrel (#839) sends it skittering off, away from the
-   * finger. True if the tap was on it. */
+  /** A tap on the squirrel (#839) or the chipmunk sends it skittering
+   * off, away from the finger. True if the tap was on one. */
   shoo(x: number, y: number): boolean {
-    if (!this.onCritter(x, y)) return false;
-    const c = this.critter!;
+    const c = this.onCritter(x, y);
+    if (!c) return false;
     const p = this.sightAt(x, y, c.root.position.z);
     // Mid air it can't change course: the tap is still its, and it is
     // asked again next frame through `shooed`.
-    if (!this.startle(p ? p.x : null)) this.shooed = p ? p.x : c.root.position.x + 0.01;
+    if (!this.startle(c, p ? p.x : null)) c.shooed = p ? p.x : c.root.position.x + 0.01;
     return true;
   }
-  /** A tap that came while it was in mid air: where the finger was. */
-  private shooed: number | null = null;
 
   private moveCritter(dt: number): void {
-    const c = this.critter;
-    if (!c) return;
+    for (const c of [...this.critters]) this.moveOne(c, dt);
+  }
+
+  private moveOne(c: Critter, dt: number): void {
     c.t += dt;
     if (c.t < 0) return;
     // A tap it could not answer in mid air, or a turkey, pheasant or duck
-    // walking in (#838): squirrels keep well clear of them.
-    if (!c.fled && this.shooed !== null && this.startle(this.shooed)) this.shooed = null;
+    // walking in (#838): squirrels and chipmunks keep well clear of them.
+    if (!c.fled && c.shooed !== null && this.startle(c, c.shooed)) c.shooed = null;
     if (!c.fled) {
       for (const a of this.actors.values()) {
         if (!a.walker || a.phase === "leaving") continue;
-        if (this.startle(a.root.position.x)) break;
+        if (this.startle(c, a.root.position.x)) break;
       }
     }
     const pose = critterPose(c.plan, c.post, c.t);
     if (!pose) {
-      this.clearCritter();
+      this.removeCritter(c);
       return;
     }
     c.root.visible = true;
@@ -1383,12 +1417,17 @@ export class FeederStage {
     c.tail[1].rotation.set(pose.tail[1], pose.flick * 0.6, 0);
     c.tail[2].rotation.set(pose.tail[2], pose.flick, 0);
     c.mouthful.visible = pose.carry;
+    if (c.pouches.length) {
+      const [sx, sy, sz] = pouchScale(pose.pouch);
+      for (const p of c.pouches) p.scale.set(sx, sy, sz);
+    }
     if (pose.eat && !c.ate) {
       c.root.updateMatrixWorld(true);
       c.head.getWorldPosition(this.tmp2);
       // The snout is a little ahead of the head's joint.
-      const ahead = Math.sin(pose.yaw) * 0.18;
-      this.eatGroundSeed(this.tmp2.x + ahead, this.tmp2.z + Math.cos(pose.yaw) * 0.18);
+      const reach = c.plan.kind === "chipmunk" ? 0.09 : 0.18;
+      const ahead = Math.sin(pose.yaw) * reach;
+      this.eatGroundSeed(this.tmp2.x + ahead, this.tmp2.z + Math.cos(pose.yaw) * reach);
     }
     c.ate = pose.eat;
   }
@@ -2383,8 +2422,9 @@ export class FeederStage {
       : sceneFrame(this.layout, occupied, this.aspect);
     // A squirrel at the post (#826): the camera comes down to the ground
     // for it, and takes in whatever birds are here too.
-    if (this.critter && !close) {
-      const box = this.critterFrame();
+    if (this.critters.length && !close) {
+      const chip = this.critters.length === 1 && this.critters[0].plan.kind === "chipmunk" ? this.critters[0] : null;
+      const box = this.critterFrame(chip ? feedingAt(chip.plan) : null);
       if (occupied.length === 0) Object.assign(want, box);
       else {
         const x0 = Math.min(want.cx - want.halfW, box.cx - box.halfW);
@@ -2640,6 +2680,7 @@ export class FeederStage {
   /** What a tap at this point of the canvas would touch, other than a
    * bird: the suet cage, the thermometer, seed on a shelf, or nothing. */
   touching(x: number, y: number): "squirrel" | "cage" | "thermometer" | "seeds" | null {
+    // "squirrel" stands for either animal (#851): both are shooed alike.
     if (this.onCritter(x, y)) return "squirrel";
     if (this.cagePivot) {
       const c = this.cageTurn(this.layout.cage.x, this.layout.cage.y, this.swing.angle);

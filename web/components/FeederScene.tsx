@@ -85,7 +85,14 @@ import {
 } from "@/lib/feederWeather";
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES, flyKind, groundKind } from "@/lib/feederSpecies";
-import { CRITTER_BUSY_GAP_S, CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
+import {
+  CRITTER_BUSY_GAP_S,
+  CRITTER_GAP_S,
+  CRITTER_IDLE_S,
+  critterCast,
+  critterDue,
+  type CritterKind,
+} from "@/lib/feederCritter";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
 import { FeederTour } from "./FeederTour";
@@ -127,6 +134,9 @@ export type FeederSceneProps = {
   /** Seconds of empty live feeder before a squirrel comes (?squirrel=, #826);
    * null is the usual wait. A shorter wait also shortens the gap between two. */
   critterS?: number | null;
+  /** Which animal comes (?critter=, #851): one kind, both, or null for
+   * either and now and then both. */
+  critterKind?: CritterKind | "both" | null;
   /** The guided tour (#843): "1" shows it on load, "0" never; null, once
    * per browser (the demo waits to be asked). */
   tourParam?: string | null;
@@ -354,6 +364,7 @@ export function FeederScene({
   groundDemo = false,
   flyoverDemo = false,
   critterS = null,
+  critterKind = null,
   tourParam = null,
   debug,
 }: FeederSceneProps) {
@@ -1464,8 +1475,11 @@ export function FeederScene({
         })
       ) {
         // By day a squirrel tries its luck at the post (#826): in a quiet
-        // spell, and now and then with birds there too (#838).
-        stage.critterVisit(Math.floor(Math.random() * 2 ** 31));
+        // spell, and now and then with birds there too (#838). Or a
+        // chipmunk comes for the spilled seed, or the two together (#851).
+        for (const call of critterCast(Math.random, stage.critterKinds, critterKind)) {
+          stage.critterVisit(Math.floor(Math.random() * 2 ** 31), call.kind, call.from, call.afterS);
+        }
         noted();
       }
       // A bird heard again while it sings a filler drops it for the new song.
@@ -1684,7 +1698,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, critterKind, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
