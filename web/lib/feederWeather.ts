@@ -108,7 +108,7 @@ export function sceneWeather(current: CurrentWeather | null, nowS: number): Scen
   return {
     falling,
     amount,
-    wind: clamp01(mph / GALE_MPH),
+    wind: windFromMph(mph),
     windAcross: Math.abs(across) < 0.2 ? (across < 0 ? -0.2 : 0.2) : across,
     cloud,
     haze,
@@ -171,6 +171,43 @@ export function visibility(weather: SceneWeather): { near: number; far: number }
 /** How visible the sun's or moon's disc is through the cloud, 0 to 1. */
 export function discThrough(weather: SceneWeather): number {
   return clamp01(1 - Math.max(weather.cloud, weather.haze) * 1.15);
+}
+
+// --- The wind on the suet cage (#806) ---------------------------------------
+
+/** The scene's wind for a speed in mph, as `sceneWeather` reckons it. */
+export function windFromMph(mph: number): number {
+  return clamp01(mph / GALE_MPH);
+}
+
+/** Below this the wind barely stirs the cage; above it the sway builds fast. */
+export const CAGE_WINDY_MPH = 10;
+
+/** How far the wind swings the cage either way at its gusts' height,
+ * degrees: a fifth of a degree a mph up to 10 mph (2 degrees, a stir), then
+ * three fifths of a degree a mph more, to 10 degrees from about 23 mph up.
+ * The strongest gusts carry it a fifth further now and then. */
+export function cageSwayDeg(wind: number): number {
+  const mph = clamp01(wind) * GALE_MPH;
+  if (mph <= CAGE_WINDY_MPH) return 0.2 * mph;
+  return Math.min(10, 0.2 * CAGE_WINDY_MPH + 0.6 * (mph - CAGE_WINDY_MPH));
+}
+
+// The cage's own swing is near 4 radians a second (lib/feeder.ts), so the
+// wind shoves it at two rates either side of that: they beat, so the sway
+// comes and goes instead of ticking like a clock. `CAGE_DRIVE` turns degrees
+// of sway into that shove, found by running the pendulum (feederWeather.test).
+const CAGE_DRIVE = 0.073;
+
+/** The wind's shove on the cage at clock time `t`, seconds: radians a second
+ * per second, to hand to `swingStep` as its drive. Gusts swell and lull over
+ * half a minute or so, and a lull never quite stills a windy day. */
+export function cageBuffet(wind: number, t: number): number {
+  const sway = cageSwayDeg(wind);
+  if (sway === 0) return 0;
+  const gusts = 0.6 + 0.25 * Math.sin(t * 0.21 + 0.4) + 0.15 * Math.sin(t * 0.53 + 2.1);
+  const shove = Math.sin(t * 3.7) + 0.7 * Math.sin(t * 4.45 + 1.3);
+  return CAGE_DRIVE * sway * gusts * shove;
 }
 
 /** The ambient wind bed's level against its calm-day level. A breeze leaves

@@ -506,14 +506,15 @@ export const SWING_MAX = 0.3;
 
 /** The swing `dt` seconds on. `lean` is the angle it would rest at (wind
  * holds a cage off plumb); a push is given by adding to `vel` beforehand.
- * Stable for any frame time a browser produces: long gaps are cut into
- * short steps. */
-export function swingStep(swing: Swing, dt: number, lean = 0): Swing {
+ * `drive` is a steady shove through the whole step, radians a second per
+ * second: the wind buffeting it (#806). Stable for any frame time a browser
+ * produces: long gaps are cut into short steps. */
+export function swingStep(swing: Swing, dt: number, lean = 0, drive = 0): Swing {
   let { angle, vel } = swing;
   let left = Math.min(Math.max(dt, 0), 0.25);
   while (left > 1e-6) {
     const h = Math.min(left, 1 / 120);
-    vel += (-SWING_STIFFNESS * (angle - lean) - SWING_DAMPING * vel) * h;
+    vel += (drive - SWING_STIFFNESS * (angle - lean) - SWING_DAMPING * vel) * h;
     angle += vel * h;
     left -= h;
   }

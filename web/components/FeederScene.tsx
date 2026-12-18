@@ -77,6 +77,7 @@ import { playClink, playDrip, playTick, Rain } from "./feederAmbient";
 import {
   bedForWind,
   sampleWeather,
+  windFromMph,
   readingText,
   sceneWeather,
   type WeatherSample,
@@ -110,6 +111,8 @@ export type FeederSceneProps = {
   wx: WeatherSample | null;
   /** Show this temperature instead of the real one (?temp=), degrees F. */
   temp: number | null;
+  /** Blow this wind instead of the real one (?wind=), mph (#806). */
+  windMph?: number | null;
   /** Every song by two or three settled birds starts a conversation
    * (?chat=1, #788), and the demo brings just two birds, then a third. */
   chatDemo?: boolean;
@@ -336,6 +339,7 @@ export function FeederScene({
   hour,
   wx,
   temp,
+  windMph = null,
   chatDemo = false,
   groundDemo = false,
   flyoverDemo = false,
@@ -1301,6 +1305,7 @@ export function FeederScene({
       const nowS = Math.floor(Date.now() / 1000);
       let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather("snow") : sceneWeather(current, nowS);
       if (temp !== null) w = { ...w, tempF: temp };
+      if (windMph !== null) w = { ...w, wind: windFromMph(windMph) };
       stage.setWeather(w);
       setTempF(w.tempF);
       const rain = rainLevel(w);
@@ -1561,7 +1566,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, chatDemo, groundDemo, flyoverDemo, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
