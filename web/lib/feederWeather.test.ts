@@ -4,6 +4,8 @@ import {
   FAIR,
   WEATHER_SAMPLES,
   bedForWind,
+  cageBuffet,
+  cageSwayDeg,
   columnHeight,
   discThrough,
   isFreezing,
@@ -12,8 +14,10 @@ import {
   sceneWeather,
   skyUnder,
   visibility,
+  windFromMph,
   type ThermometerScale,
 } from "./feederWeather";
+import { SWING_MAX, swingStep } from "./feeder";
 import { STALE_AFTER_S, parseCurrent, type CurrentWeather } from "./weather";
 
 const NOW = 1_800_000_000;
@@ -226,5 +230,57 @@ describe("the samples", () => {
       expect(sampleWeather(name).tempF).not.toBeNull();
       expect(sampleWeather(name, 12).tempF).toBe(12);
     }
+  });
+});
+
+describe("the wind on the suet cage (#806)", () => {
+  /** The cage's widest swing, degrees, over ten minutes of this wind. */
+  const widest = (mph: number): number => {
+    const wind = windFromMph(mph);
+    let s = { angle: 0, vel: 0 };
+    let most = 0;
+    for (let i = 0; i < 60 * 600; i++) {
+      s = swingStep(s, 1 / 60, 0, cageBuffet(wind, i / 60));
+      expect(Math.abs(s.angle)).toBeLessThanOrEqual(SWING_MAX);
+      most = Math.max(most, Math.abs(s.angle));
+    }
+    return (most * 180) / Math.PI;
+  };
+
+  it("leaves the cage still in a calm", () => {
+    expect(cageSwayDeg(0)).toBe(0);
+    for (const t of [0, 1.3, 47]) expect(cageBuffet(0, t)).toBe(0);
+    expect(widest(0)).toBe(0);
+  });
+
+  it("barely stirs it below 10 mph, then swings it hard", () => {
+    expect(cageSwayDeg(windFromMph(5))).toBeCloseTo(1);
+    expect(cageSwayDeg(windFromMph(10))).toBeCloseTo(2);
+    // The second five mph past 10 adds more than the first ten did.
+    expect(cageSwayDeg(windFromMph(15)) - cageSwayDeg(windFromMph(10))).toBeGreaterThan(cageSwayDeg(windFromMph(10)));
+    expect(cageSwayDeg(windFromMph(60))).toBe(cageSwayDeg(windFromMph(25)));
+  });
+
+  it("swings the cage about as far as it says, and never past its limit", () => {
+    const light = widest(5);
+    const windy = widest(15);
+    const gale = widest(30);
+    expect(light).toBeLessThan(1.5);
+    expect(windy).toBeGreaterThan(4.5);
+    expect(windy).toBeLessThan(7.5);
+    expect(gale).toBeGreaterThan(10);
+    // With the lean on top it still stays inside the cage's limit.
+    expect(gale).toBeLessThan((SWING_MAX * 180) / Math.PI - 4);
+  });
+
+  it("comes in gusts: the shove rises and falls, not steady", () => {
+    const wind = windFromMph(20);
+    const strength = (from: number) => {
+      let most = 0;
+      for (let t = from; t < from + 5; t += 0.05) most = Math.max(most, Math.abs(cageBuffet(wind, t)));
+      return most;
+    };
+    const spans = Array.from({ length: 24 }, (_, k) => strength(k * 5));
+    expect(Math.max(...spans)).toBeGreaterThan(1.6 * Math.min(...spans));
   });
 });

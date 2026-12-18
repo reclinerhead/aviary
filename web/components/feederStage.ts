@@ -55,6 +55,7 @@ import {
 import type { Sky } from "@/lib/feederSky";
 import {
   FAIR,
+  cageBuffet,
   columnHeight,
   discThrough,
   isFreezing,
@@ -158,12 +159,13 @@ const CLING_PECK_HEAD = 0.5;
 // is on its way in), then takes this long to flutter down to the shelf.
 // What sets the cage swinging (#768), as a push in radians a second for a
 // bird of size 1: landing on it, letting go, changing grip, one bout of
-// pecking; and how far a full gale leans it.
+// pecking; and how far a full gale leans it (#806: less than before, now
+// that the wind also swings it, so lean and swing stay inside its limit).
 const PUSH_LAND = 0.6;
 const PUSH_LEAVE = 0.5;
 const PUSH_GRIP = 0.4;
 const PUSH_PECK = 0.09;
-const WIND_LEAN = 0.16;
+const WIND_LEAN = 0.06;
 // Seeds in the air at once (#767). More knocked than this simply stay put.
 const LOOSE_SEEDS = 10;
 // A bird shaken off the cage by a hard tap (#769) hovers beside it this
@@ -2205,10 +2207,11 @@ export class FeederStage {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** The cage swings on its chain and settles; wind leans it and its gusts
-   * keep it moving a little. */
+  /** The cage swings on its chain and settles; wind leans it, and its gusts
+   * swing it, hard from 10 mph up (#806). */
   private swayCage(dt: number): void {
-    this.swing = swingStep(this.swing, dt, this.gust * WIND_LEAN);
+    const drive = cageBuffet(this.weather.wind, this.clock);
+    this.swing = swingStep(this.swing, dt, this.gust * WIND_LEAN, drive);
     if (this.cagePivot) this.cagePivot.rotation.z = this.swing.angle;
   }
 

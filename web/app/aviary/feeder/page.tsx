@@ -25,6 +25,8 @@ import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 //   ?wx=<name>                 made-up weather instead of the real conditions: clear,
 //                              cloudy, snow, blizzard, rain, storm or fog
 //   ?temp=<degrees F>          show this temperature on the thermometer
+//   ?wind=<mph>                blow this wind instead of the real one: the suet
+//                              cage swings with it, hard from 10 mph (#806)
 //   ?chat=1                    every song by two or three settled birds starts a
 //                              conversation (#788); with ?demo=1 two birds come
 //                              and stay, and a third joins them after 90 s
@@ -62,6 +64,11 @@ function tempIn(raw: string | undefined): number | null {
   return raw && Number.isFinite(n) && n >= -80 && n <= 140 ? n : null;
 }
 
+function windIn(raw: string | undefined): number | null {
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n >= 0 && n <= 120 ? n : null;
+}
+
 export default async function FeederPage({
   searchParams,
 }: {
@@ -90,6 +97,7 @@ export default async function FeederPage({
       hour={hourIn(one("hour"))}
       wx={weatherIn(one("wx"))}
       temp={tempIn(one("temp"))}
+      windMph={windIn(one("wind"))}
       chatDemo={chat}
       groundDemo={one("ground") === "1"}
       debug={one("debug") === "1"}

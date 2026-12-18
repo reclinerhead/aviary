@@ -1016,6 +1016,18 @@ describe("the swinging cage (#768) and falling seeds (#767)", () => {
     expect(s.angle).toBeCloseTo(0.1, 2);
   });
 
+  it("keeps swinging while something shoves it, and settles once it stops (#806)", () => {
+    let s = { angle: 0, vel: 0 };
+    let most = 0;
+    for (let i = 0; i < 60 * 10; i++) {
+      s = swingStep(s, 1 / 60, 0, 0.5 * Math.sin((i / 60) * 4));
+      if (i > 60 * 5) most = Math.max(most, Math.abs(s.angle));
+    }
+    expect(most).toBeGreaterThan(0.05);
+    for (let i = 0; i < 60 * 8; i++) s = swingStep(s, 1 / 60);
+    expect(Math.abs(s.angle)).toBeLessThan(0.005);
+  });
+
   it("drops a knocked seed in an arc: up a little, then down", () => {
     const from = { x: 1, y: 3, z: 0.2 };
     const vel = { x: 0.3, y: 0.9, z: 1 };
