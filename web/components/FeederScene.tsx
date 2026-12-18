@@ -63,6 +63,7 @@ import {
   demoSong,
   expireBirds,
   hearBird,
+  PERCHES,
   perchLayout,
   perchPan,
   type FeederBird,
@@ -85,7 +86,9 @@ import {
 import { WEATHER_CURRENT_TOPIC, parseCurrent, type CurrentWeather } from "@/lib/weather";
 import { LOOK_ENTRIES, flyKind } from "@/lib/feederSpecies";
 import { CRITTER_BUSY_GAP_S, CRITTER_GAP_S, CRITTER_IDLE_S, critterDue } from "@/lib/feederCritter";
+import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
+import { FeederTour } from "./FeederTour";
 import { FeederStage, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
@@ -124,6 +127,9 @@ export type FeederSceneProps = {
   /** Seconds of empty live feeder before a squirrel comes (?squirrel=, #826);
    * null is the usual wait. A shorter wait also shortens the gap between two. */
   critterS?: number | null;
+  /** The guided tour (#843): "1" shows it on load, "0" never; null, once
+   * per browser (the demo waits to be asked). */
+  tourParam?: string | null;
   debug: boolean;
 };
 
@@ -348,6 +354,7 @@ export function FeederScene({
   groundDemo = false,
   flyoverDemo = false,
   critterS = null,
+  tourParam = null,
   debug,
 }: FeederSceneProps) {
   /** The scene's wind, 0 to 1, for the ambient bed when the sound comes on. */
@@ -374,9 +381,21 @@ export function FeederScene({
     touching: (x: number, y: number) => boolean;
     poke: (x: number, y: number) => void;
     shoo: (x: number, y: number) => boolean;
+    /** The tour's bird (#843): it flies in to a free shelf perch, outside
+     * the live and replayed casts, so it is never counted, timed out or
+     * replayed. Returns the bird whose card to show: the species itself if
+     * it is already here, or the bird nearest the top if the feeder is full. */
+    guest: (sci: string, common: string) => { sci: string; common: string; visiting: boolean } | null;
+    /** The tour's bird flies off, if it is still here. */
+    dismissGuest: () => void;
   } | null>(null);
   /** The bird whose card is up (#752), and whether it is still here. */
-  const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead } | null>(null);
+  const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead; tour?: boolean } | null>(null);
+  /** Whether the page has had its first tap yet, and the sound button. */
+  const tappedYet = useRef(false);
+  const soundButton = useRef<HTMLButtonElement>(null);
+  /** The tour's step (#843), or null when it is not showing. */
+  const [tour, setTour] = useState<number | null>(null);
   const [cardHere, setCardHere] = useState(true);
   const cardRef = useRef<string | null>(null);
   /** How many times "Best song" has been pressed on this card. */
@@ -476,7 +495,12 @@ export function FeederScene({
         : isDemo
           ? 9000 + Math.random() * 9000
           : 40000 + Math.random() * 50000;
-    const onStage = () => (mode === "live" ? live : replayed);
+    /** The tour's bird (#843), on stage beside whoever is, if it is here. */
+    let guest: FeederBird | null = null;
+    const onStage = () => {
+      const cast = mode === "live" ? live : replayed;
+      return guest ? [...cast, guest] : cast;
+    };
 
     const stage = new FeederStage(
       canvas,
@@ -549,6 +573,12 @@ export function FeederScene({
       for (const change of step.changes) {
         if (change.kind === "arrive") {
           const sci = change.bird.species_sci;
+          // A real bird for the tour bird's perch, or of its species: the
+          // tour's bird makes way (the same species simply takes it over).
+          if (guest && (guest.species_sci === sci || guest.perch === change.bird.perch)) {
+            if (guest.species_sci !== sci) stage.leave(guest.species_sci);
+            guest = null;
+          }
           due.delete(sci);
           unsung.add(sci);
           // Fetch and listen to the clip while the bird flies in.
@@ -687,6 +717,7 @@ export function FeederScene({
 
     function clearStage() {
       for (const b of onStage()) stage.leave(b.species_sci);
+      guest = null;
       stage.clearFlyovers();
       skyGen++;
       replayedOver.clear();
@@ -769,6 +800,27 @@ export function FeederScene({
       touching: (x, y) => stage.touching(x, y) !== null,
       poke: (x, y) => void stage.poke(x, y),
       shoo: (x, y) => stage.shoo(x, y),
+      guest: (sci, common) => {
+        const here = onStage();
+        if (here.some((b) => b.species_sci === sci)) return { sci, common, visiting: false };
+        const taken = new Set(here.map((b) => b.perch));
+        let perch = 0;
+        while (perch < PERCHES && taken.has(perch)) perch++;
+        if (perch >= PERCHES) {
+          const shelf = here.filter((b) => b.perch >= 0).sort((a, b) => a.perch - b.perch)[0];
+          return shelf ? { sci: shelf.species_sci, common: shelf.species_common, visiting: false } : null;
+        }
+        const nowS = Math.floor(Date.now() / 1000);
+        guest = { species_sci: sci, species_common: common, perch, arrived_ts: nowS, last_heard_ts: nowS, clip: null };
+        stage.arrive(guest);
+        return { sci, common, visiting: true };
+      },
+      dismissGuest: () => {
+        if (!guest) return;
+        const sci = guest.species_sci;
+        guest = null;
+        stage.leave(sci);
+      },
       // Asked for from its card: the bird sings as soon as it is free.
       singNow: (sci) => {
         if (due.get(sci) === Infinity || !onStage().some((b) => b.species_sci === sci)) return;
@@ -1654,6 +1706,29 @@ export function FeederScene({
       else join();
     }
     setListening(on);
+    try {
+      localStorage.setItem(SOUND_KEY, on ? "on" : "off");
+    } catch {
+      // Not remembered: the first tap turns it on again next time.
+    }
+  }
+
+  /** The first tap anywhere on the page turns the sound on (#843): browsers
+   * only allow sound after one, and the visitor should not have to find the
+   * button. Not if they turned it off here before, and not when the tap is
+   * the sound button itself, which does its own turning on. A click, since
+   * that is what every browser counts as permission to play. */
+  function firstTap(e: MouseEvent<HTMLElement>) {
+    if (tappedYet.current) return;
+    tappedYet.current = true;
+    if (listening || soundButton.current?.contains(e.target as Node)) return;
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(SOUND_KEY);
+    } catch {
+      // No storage: on, as for a first visit.
+    }
+    if (stored !== "off") toggleListening();
   }
 
   useEffect(
@@ -1664,7 +1739,7 @@ export function FeederScene({
     [],
   );
 
-  function openCard(bird: { sci: string; common: string; over?: Overhead }) {
+  function openCard(bird: { sci: string; common: string; over?: Overhead; tour?: boolean }) {
     if (cardRef.current !== bird.sci) bestPressRef.current = { sci: bird.sci, n: 0 };
     cardRef.current = bird.sci;
     setCard(bird);
@@ -1734,6 +1809,59 @@ export function FeederScene({
     controlsRef.current?.replay(specialPeriod(visit), visit);
   }
 
+  // The guided tour (#843): once per browser, when the scene is up.
+  useEffect(() => {
+    if (!loaded) return;
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(TOUR_KEY);
+    } catch {
+      // No storage (a locked-down browser): the tour shows each visit.
+    }
+    if (!tourDue(stored, demo !== "off", tourParam)) return;
+    // A moment to see the yard before the tour covers some of it.
+    const start = setTimeout(() => setTour(0), 900);
+    return () => clearTimeout(start);
+    // Once, when the page has loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
+  const tourMark: TourMark = tour === null ? null : TOUR_STEPS[tour].mark;
+
+  // The bird step: a cardinal flies in and its card opens; it flies off
+  // again when the step is left, however it is left.
+  useEffect(() => {
+    if (tourMark !== "bird") return;
+    const pick = tourBird(roster);
+    const bird = controlsRef.current?.guest(pick.sci, pick.common);
+    if (!bird) return;
+    // Long enough to watch it land first.
+    const open = setTimeout(() => openCard({ sci: bird.sci, common: bird.common, tour: bird.visiting }), 1600);
+    return () => {
+      clearTimeout(open);
+      if (cardRef.current === bird.sci) closeCard();
+      controlsRef.current?.dismissGuest();
+    };
+    // Only on entering and leaving the step: the roster filling in later
+    // does not send the bird round again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tourMark]);
+
+  function startTour() {
+    closeCard();
+    setPicking(false);
+    setTour(0);
+  }
+
+  function endTour() {
+    setTour(null);
+    try {
+      localStorage.setItem(TOUR_KEY, TOUR_VERSION);
+    } catch {
+      // Nowhere to remember it: it shows again next time, which is harmless.
+    }
+  }
+
   // Everything a hand touches is at least 48 px tall, in plain words.
   const panel = "rounded-md bg-[rgba(20,30,44,.82)] text-white shadow-lg";
   const button =
@@ -1742,11 +1870,13 @@ export function FeederScene({
   // The special visitors' colour (#759): the notice strip's gold, with dark
   // words on it. Nothing else on this page wears it.
   const gold = "bg-[#d9a441] text-[#1c1408]";
+  // What the tour's step is about glows (#843).
+  const glow = (mark: TourMark) => (tourMark === mark ? "feeder-tour-glow" : "");
 
   return (
     // Above the site's seasonal snowfall (components/Winter.tsx, z-40): this
     // page's weather is the real weather, so its snow is its own.
-    <main className="fixed inset-0 z-50 overflow-hidden bg-[#b9d3e6] select-none">
+    <main className="fixed inset-0 z-50 overflow-hidden bg-[#b9d3e6] select-none" onClickCapture={firstTap}>
       <canvas
         ref={canvasRef}
         onClick={tapScene}
@@ -1757,18 +1887,33 @@ export function FeederScene({
 
       <div className="absolute top-3 left-3 flex items-center gap-2">
         <Link href="/aviary" className={`${button} ${panel} flex items-center`} aria-label={`Back to ${title}`}>
-          ← {title}
+          {/* A phone's top row also holds ? and the sound (#843). */}
+          ← <span className="hidden sm:inline">&nbsp;{title}</span>
+          <span className="sm:hidden">&nbsp;Back</span>
         </Link>
       </div>
 
-      <button
-        type="button"
-        onClick={toggleListening}
-        aria-pressed={listening}
-        className={`${button} ${panel} absolute top-3 right-3 ${listening ? "bg-[rgba(34,110,78,.92)]" : ""}`}
-      >
-        {listening ? "Sound is on" : "Turn sound on"}
-      </button>
+      <div className="absolute top-3 right-3 flex items-center gap-2">
+        {/* The tour again, any time (#843). */}
+        <button
+          type="button"
+          onClick={startTour}
+          aria-label="Show the guided tour"
+          title="Show the guided tour"
+          className={`${panel} ${glow("help")} flex min-h-12 min-w-12 cursor-pointer items-center justify-center rounded-full font-display text-2xl leading-none`}
+        >
+          ?
+        </button>
+        <button
+          ref={soundButton}
+          type="button"
+          onClick={toggleListening}
+          aria-pressed={listening}
+          className={`${button} ${panel} ${glow("sound")} ${listening ? "bg-[rgba(34,110,78,.92)]" : ""}`}
+        >
+          {listening ? "Sound is on" : "Turn sound on"}
+        </button>
+      </div>
 
       {/* Which of the two you are watching, in words. */}
       {loaded && (
@@ -1818,7 +1963,7 @@ export function FeederScene({
         </div>
       )}
 
-      {loaded && live && liveCount === 0 && !picking && !squirrel && (
+      {loaded && live && liveCount === 0 && !picking && !squirrel && tour === null && (
         <div className="pointer-events-none absolute inset-x-0 bottom-36 flex justify-center px-3 sm:bottom-24">
           <div className={`${panel} flex max-w-2xl flex-col items-center gap-2 px-6 py-4 text-center`}>
             <p className="font-display text-3xl sm:text-4xl">
@@ -1845,7 +1990,7 @@ export function FeederScene({
             type="button"
             onClick={watchLive}
             aria-pressed={live}
-            className={`${button} ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
+            className={`${button} ${glow("watch")} ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
           >
             Live now
           </button>
@@ -1854,7 +1999,7 @@ export function FeederScene({
             onClick={() => setPicking((p) => !p)}
             aria-expanded={picking}
             aria-pressed={!live}
-            className={`${button} flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
+            className={`${button} ${glow("watch")} flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
           >
             Earlier visits
             {specials.length > 0 && (
@@ -1958,7 +2103,7 @@ export function FeederScene({
           lastHeard={
             card.over
               ? `Flew over ${agoText(Math.max(0, now - card.over.ts))}`
-              : cardHere
+              : cardHere && !card.tour
               ? "Here now"
               : roster[card.sci]?.last_ts
                 ? agoText(Math.max(0, now - (roster[card.sci].last_ts ?? now)))
@@ -1969,6 +2114,8 @@ export function FeederScene({
           onClose={closeCard}
         />
       )}
+
+      {tour !== null && <FeederTour step={tour} onStep={setTour} onClose={endTour} />}
     </main>
   );
 }
