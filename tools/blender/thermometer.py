@@ -7,7 +7,7 @@ A desk-machine tool, like bird.py beside it: no box runs it, because the
 exported model is committed. Everything is generated from the numbers below.
 
 It is the wooden garden kind: a pale board with an arched top, a glass tube
-down the middle, degrees Celsius on the left and Fahrenheit on the right.
+down the middle, degrees Fahrenheit on the left and Celsius on the right.
 ONE model shows every temperature, because the red column is its own part:
 
     thermometer             the snow line, at the foot of the board
@@ -260,26 +260,27 @@ def print_mesh():
             m.face(pts, "print")
 
     tick = 0.007
-    # Celsius, left of the tube: a mark each two degrees, longer on the tens.
-    c = int(C_MIN)
-    while c <= C_MAX:
-        z = z_of_c(c)
-        long = c % 10 == 0
-        m.mark(-0.115 if long else -0.085, -0.045, z - tick / 2, z + tick / 2, y, "print")
-        c += 2
-    # Fahrenheit, right: a mark each five degrees, longer on the twenties.
+    # Fahrenheit, left of the tube (Todd's choice, #808): a mark each five
+    # degrees, longer on the twenties.
     f = -40
     while f <= 120:
         z = z_of_c(f_to_c(f))
         long = f % 20 == 0
-        m.mark(0.045, 0.115 if long else 0.085, z - tick / 2, z + tick / 2, y, "print")
+        m.mark(-0.115 if long else -0.085, -0.045, z - tick / 2, z + tick / 2, y, "print")
         f += 5
-    for c in C_LABELS:
-        word(str(abs(c)), 0.105, -0.185, z_of_c(c))
+    # Celsius, right: a mark each two degrees, longer on the tens.
+    c = int(C_MIN)
+    while c <= C_MAX:
+        z = z_of_c(c)
+        long = c % 10 == 0
+        m.mark(0.045, 0.115 if long else 0.085, z - tick / 2, z + tick / 2, y, "print")
+        c += 2
     for f in F_LABELS:
-        word(str(abs(f)), 0.092, 0.19, z_of_c(f_to_c(f)))
-    word("°C", 0.14, -0.14, BOARD_TOP_Z - 0.06)
-    word("°F", 0.14, 0.15, BOARD_TOP_Z - 0.06)
+        word(str(abs(f)), 0.092, -0.19, z_of_c(f_to_c(f)))
+    for c in C_LABELS:
+        word(str(abs(c)), 0.105, 0.185, z_of_c(c))
+    word("°F", 0.14, -0.15, BOARD_TOP_Z - 0.06)
+    word("°C", 0.14, 0.14, BOARD_TOP_Z - 0.06)
     return m
 
 

@@ -490,7 +490,8 @@ export class FeederStage {
     /** Rows to draw at before scaling up, for the pixelated look; 0 is off. */
     private retroRows = 0,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: retroRows === 0 });
+    // A stencil buffer, so the feeder is never painted over a bird (#808).
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: retroRows === 0, stencil: true });
     canvas.style.imageRendering = retroRows ? "pixelated" : "auto";
     this.scene.background = new THREE.Color("#b9d3e6");
     this.scene.fog = new THREE.Fog("#cfdfea", 30, 90);
@@ -692,6 +693,7 @@ export class FeederStage {
       const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), this.flat("#5c432c"));
       arm.position.set(-0.2, up, THERMO_AT.z - 0.06);
       arm.castShadow = true;
+      behindBirds(arm);
       mount.add(arm);
     }
     mount.visible = false;
@@ -772,6 +774,10 @@ export class FeederStage {
     const root = new THREE.Group();
     const model = source.clone(true);
     const materials = dressBird(model, look.colors, this.rim, look.marks);
+    for (const m of materials) markAsBird(m);
+    model.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.renderOrder = BIRD_ORDER;
+    });
     root.add(model);
     const size = look.size ?? 1;
     root.scale.setScalar(size * BIRD_DRAWN);
@@ -2111,6 +2117,7 @@ export class FeederStage {
     for (const part of hung) pivot.attach(part);
     pivot.rotation.z = this.swing.angle;
     this.cagePivot = pivot;
+    this.feeder.traverse(behindBirds);
   }
 
   // --- The cage's swing (#768) and the seeds that fall (#767) ---------------
@@ -2369,6 +2376,7 @@ export class FeederStage {
     const mesh = new THREE.InstancedMesh(dome, this.flat("#f4f7fb"), Math.max(1, drifts.length));
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
+    behindBirds(mesh);
     this.feeder.add(mesh);
     this.driftMesh = mesh;
     this.driftSnow(0);
@@ -2766,6 +2774,41 @@ export function dressBird(
     mesh.receiveShadow = true;
   });
   return [...made.values()];
+}
+
+// --- Birds always in front of the feeder (#808) -----------------------------
+//
+// A bird at the feeder is drawn over every part of it, wherever the bird's
+// path takes it: a woodpecker leaving the suet cage may swing back past the
+// seed box or the roof, and the depth buffer alone would tuck its head
+// behind them. So a visiting bird is painted first and marks the stencil
+// where it shows; the feeder is painted after and skips those pixels. The
+// birds still hide one another, and the yard, by depth as before. Birds
+// flying over (#803) are not marked: they are far off, and pass behind it.
+
+const BIRD_ORDER = 0;
+const FEEDER_ORDER = 0.5;
+const BIRD_STENCIL = 1;
+
+function markAsBird(m: THREE.Material): void {
+  m.stencilWrite = true;
+  m.stencilRef = BIRD_STENCIL;
+  m.stencilFunc = THREE.AlwaysStencilFunc;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+}
+
+function behindBirds(o: THREE.Object3D): void {
+  const mesh = o as THREE.Mesh;
+  if (!mesh.isMesh) return;
+  mesh.renderOrder = FEEDER_ORDER;
+  for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+    m.stencilWrite = true;
+    m.stencilRef = BIRD_STENCIL;
+    m.stencilFunc = THREE.NotEqualStencilFunc;
+    m.stencilFail = THREE.KeepStencilOp;
+    m.stencilZFail = THREE.KeepStencilOp;
+    m.stencilZPass = THREE.KeepStencilOp;
+  }
 }
 
 /** Light the bird's edges: faces turned away from the viewer pick up the
