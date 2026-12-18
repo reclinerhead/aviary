@@ -73,7 +73,16 @@ import {
   surfaceDrifts,
   type Drift,
 } from "@/lib/feederSnow";
-import { REGIONS, groundKind, speciesLook, wingEdgeColor, type GroundKind, type Region } from "@/lib/feederSpecies";
+import {
+  MARK_PREFIX,
+  REGIONS,
+  groundKind,
+  speciesLook,
+  wingEdgeColor,
+  type GroundKind,
+  type Mark,
+  type Region,
+} from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
 /** The ground birds (#794): tools/blender/gamebird.py's two shapes. */
@@ -694,7 +703,7 @@ export class FeederStage {
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = source.clone(true);
-    const materials = dressBird(model, look.colors, this.rim);
+    const materials = dressBird(model, look.colors, this.rim, look.marks);
     root.add(model);
     const size = look.size ?? 1;
     root.scale.setScalar(size * BIRD_DRAWN);
@@ -2476,11 +2485,19 @@ function flakeTexture(): THREE.Texture {
 export type Rim = { color: { value: THREE.Color }; strength: { value: number } };
 
 /** Give a copy of the model one species' colours: a flat material per
- * region, the model's own colour where the species names none. */
+ * region, the model's own colour where the species names none.
+ *
+ * And its marks (#801). The model carries every mark as geometry lying a
+ * hair off the part it marks; one shows only when the species gives it a
+ * colour, so a species with no marks, and a model with none (the ground
+ * birds), is drawn as before. A mark is drawn with a depth offset as well
+ * as its own small lift, so it never flickers against the facet under it
+ * however far away the bird is. */
 export function dressBird(
   model: THREE.Object3D,
   colors: Partial<Record<Region, string>>,
   rim: Rim,
+  marks: Partial<Record<Mark, string>> = {},
 ): THREE.Material[] {
   const made = new Map<string, THREE.Material>();
   model.traverse((o) => {
@@ -2488,9 +2505,16 @@ export function dressBird(
     if (!mesh.isMesh) return;
     const from = mesh.material as THREE.MeshStandardMaterial;
     const name = from.name;
+    const mark = name.startsWith(MARK_PREFIX) ? marks[name.slice(MARK_PREFIX.length) as Mark] : undefined;
+    if (name.startsWith(MARK_PREFIX) && !mark) {
+      // Not this species' mark. It keeps the model's own material, which
+      // every copy shares and nobody here may dispose of.
+      mesh.visible = false;
+      return;
+    }
     let m = made.get(name);
     if (!m) {
-      let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : undefined;
+      let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
       const lambert = new THREE.MeshLambertMaterial({
@@ -2498,6 +2522,11 @@ export function dressBird(
         flatShading: true,
       });
       lambert.name = name;
+      if (mark) {
+        lambert.polygonOffset = true;
+        lambert.polygonOffsetFactor = -2;
+        lambert.polygonOffsetUnits = -2;
+      }
       addRim(lambert, rim);
       m = lambert;
       made.set(name, m);

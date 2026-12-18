@@ -14,6 +14,8 @@
 #   python -m tools.feeder_looks --out ~/feeder-looks.json     # what's missing
 #   python -m tools.feeder_looks --out ~/feeder-looks.json \
 #       --refresh "Cardinalis cardinalis"                      # redo one
+#   python -m tools.feeder_looks --out ~/feeder-looks.json --marks
+#                                   # and every look older than the marks
 #
 # HAND-RUN, NEVER A TICK, the fun-fact pool's shape (listener/fun_facts.py):
 # nothing on a box imports this file and no deploy step calls a model. It
@@ -37,6 +39,15 @@
 # not at all: exactly the model's regions, each a six-digit hex colour, a
 # crest that is true or false, a size inside the scene's clamp. A reply that
 # fails is reported and the species is left for the next run.
+#
+# MARKS (#801). A flat colour per region cannot say "striped head" or
+# "spotted wing", and those are often the whole bird. So the model also
+# carries a fixed set of marks (MARKS below: an eye stripe, a nape patch,
+# wing spots...), each hidden unless a species gives it a colour, and the
+# prompt asks which of them this bird shows. An entry's "marks" is that
+# answer, {} for a bird with none. An entry written before marks existed
+# has no "marks" key at all, which is how `--marks` finds the ones still
+# to be looked at again.
 #
 # A HAND CORRECTION SURVIVES. Every entry says where it came from:
 # "source": "generated" (with the model and the date) or "hand". Change a
@@ -104,6 +115,67 @@ REGIONS = (
 )
 REGION_NAMES = tuple(name for name, _ in REGIONS)
 
+# The model's marks, in the order the table is written: the contract with
+# tools/blender/bird.py's MARKS and web/lib/feederSpecies.ts's MARKS (the
+# same test holds these three together). Each carries the line the prompt
+# gives the model: where the mark lies ON THE MODEL and what it paints
+# over, then the birds it is for.
+MARKS = (
+    ("eyestripe", "a stripe along the side of the head from the base of "
+                  "the beak through the eye to the ear, about as wide as "
+                  "the eye; it lies where crown meets cheek (a nuthatch's "
+                  "or a chipping sparrow's eye line, a waxwing's mask, a "
+                  "woodpecker's black ear stripe)"),
+    ("eyebrow", "a stripe just above the eyestripe's place, from in front "
+                "of the eye back to the nape, painted over the lower edge "
+                "of the crown (a supercilium)"),
+    ("moustache", "a stripe from the base of the beak down and back along "
+                  "the lower edge of the cheek, between cheek and throat "
+                  "(a malar stripe)"),
+    ("eyering", "a narrow ring around the eye"),
+    ("crownstripe", "a stripe along the middle of the crown from the "
+                    "forehead to the back of the head (a white-crowned "
+                    "sparrow's middle stripe, a kinglet's crown patch)"),
+    ("forehead", "the front of the crown, from the beak back to just "
+                 "behind the eye (a goldfinch's black forehead, a "
+                 "redpoll's red one)"),
+    ("nape", "a patch on the back of the head, below the crown's rear "
+             "(a male downy woodpecker's red spot)"),
+    ("bib", "a patch on the upper chest just under the throat, painted "
+            "over the breast (a house sparrow's bib, a flicker's or a "
+            "meadowlark's chest crescent)"),
+    ("backstripe", "a broad stripe down the middle of the back, between "
+                   "the folded wings (a downy woodpecker's white back)"),
+    ("backbars", "narrow bars across the back from shoulders to rump (a "
+                 "red-bellied woodpecker's or a flicker's barred back); "
+                 "give the bars' colour and make `back` the colour "
+                 "between them"),
+    ("rump", "the rear of the back, just ahead of the tail (a flicker's "
+             "white rump, a yellow-rumped warbler's)"),
+    ("flanks", "the sides of the breast and belly below the folded wing, "
+               "leaving the middle of the underside as it is (a towhee's "
+               "rufous sides)"),
+    ("streaks", "short lengthwise streaks all over the breast and belly "
+                "(a song sparrow, a female finch, a pine siskin)"),
+    ("spots", "round spots all over the breast and belly (a thrush, a "
+              "flicker, a winter starling)"),
+    ("wingbars", "two short bars across the folded wing near the "
+                 "shoulder (a goldfinch, a chaffinch, many warblers and "
+                 "vireos)"),
+    ("wingspots", "rows of small spots across the flight feathers, over "
+                  "`wing` and `wingtip` (a downy or hairy woodpecker's "
+                  "white-spotted black wing)"),
+    ("wingpatch", "a solid patch at the shoulder of the wing (a "
+                  "red-winged blackbird's epaulet, a white shoulder "
+                  "patch)"),
+    ("tailsides", "the outer tail feathers, one stripe down each side of "
+                  "the tail (a junco's or a mockingbird's white outer "
+                  "tail)"),
+)
+MARK_NAMES = tuple(name for name, _ in MARKS)
+# A bird is a few marks, not all of them; past this the reply is refused.
+MAX_MARKS = 8
+
 # The scene's size clamp. Sizes are kept gentle on purpose: a true crow
 # beside a true chickadee would not fit one feeder.
 SIZE_MIN, SIZE_MAX = 0.8, 1.5
@@ -122,11 +194,16 @@ SYSTEM = (
     "You are colouring a low-poly 3D songbird so that it reads, at a "
     "glance, as one particular species. Every species is drawn with the "
     "same model. Its surface is divided into named regions and each region "
-    "takes ONE flat colour: no gradients, no streaks, no spots, no bars. "
-    "You choose the colour of each region, whether the crest shows, and "
-    "the bird's size.\n\n"
+    "takes ONE flat colour: no gradients. Over the regions the model "
+    "carries a fixed set of optional marks (a stripe, a patch, a set of "
+    "spots), each in one fixed place and each ONE flat colour; a mark is "
+    "drawn only if you name it. You choose the colour of each region, "
+    "which marks show and their colours, whether the crest shows, and the "
+    "bird's size.\n\n"
     "The regions, as they are on the model:\n"
     + "\n".join(f"- {name}: {where}" for name, where in REGIONS) + "\n\n"
+    "The marks, as they are on the model:\n"
+    + "\n".join(f"- {name}: {where}" for name, where in MARKS) + "\n\n"
     "How to choose:\n"
     "- Draw the adult male in breeding plumage, the bird of a field-guide "
     "cover. If the portrait shows a female, a juvenile or winter plumage, "
@@ -135,9 +212,21 @@ SYSTEM = (
     "- Give each region the colour a person would name for that part of "
     "the bird, as it looks in daylight. Where a region is patterned, give "
     "the colour that dominates it from a few steps away, unless a smaller "
-    "mark is what makes the bird recognizable, such as a red cap, a black "
-    "bib or a white tail tip. A mark smaller than a region that does not "
-    "identify the bird is left out.\n"
+    "feature is what makes the bird recognizable, such as a red cap or a "
+    "white tail tip.\n"
+    "- Then add the marks that a birder would name when telling this "
+    "species from its neighbours, and only those: look at the portrait "
+    "for where each one lies and what colour it is. A mark paints over "
+    "the regions under it, so choose the region colours for what shows "
+    "around the mark. For example a male downy woodpecker has a black "
+    "crown, white cheek and black wing, with a white eyebrow, a black "
+    "eyestripe, a black moustache, a red nape, a white backstripe and "
+    "white wingspots. Do not use a mark in a colour close to the region "
+    "it lies on, do not use a mark for a pattern too faint to see from a "
+    "few steps away, and do not force a mark onto a feature it does not "
+    f"fit. Most birds need between none and four; never more than "
+    f"{MAX_MARKS}. A bird with no such feature gets an empty marks "
+    "object.\n"
     "- Whites are a soft off-white near #f3f1ea and blacks a soft "
     "near-black near #1c1b1e, so the model's facets still show.\n"
     "- crest is true only for a bird with a real, visible crest, such as "
@@ -150,7 +239,10 @@ SYSTEM = (
     "Answer with one JSON object and nothing else:\n"
     '{"plumage": "<what you drew, a few words, e.g. adult male, breeding>", '
     '"crest": true or false, "size": <number>, "colors": {'
-    + ", ".join(f'"{name}": "#rrggbb"' for name in REGION_NAMES) + "}}"
+    + ", ".join(f'"{name}": "#rrggbb"' for name in REGION_NAMES) + "}, "
+    '"marks": {"<a mark\'s name>": "#rrggbb", ...}}\n'
+    "colors holds every region. marks holds only the marks that show, "
+    "by the names above, and may be empty."
 )
 
 
@@ -190,13 +282,42 @@ def parse_reply(text):
     return body if isinstance(body, dict) else None
 
 
-def check_look(body):
+def check_marks(marks):
+    """(clean, problems) for a marks object: known names, six-digit hex
+    colours, no more than MAX_MARKS; written in the model's order."""
+    if not isinstance(marks, dict):
+        return {}, ["marks is not an object"]
+    problems, clean = [], {}
+    for name, value in marks.items():
+        if name not in MARK_NAMES:
+            problems.append(f"unknown mark {name!r}")
+        elif not isinstance(value, str) or not _HEX.match(value.strip()):
+            problems.append(f"mark {name} is not a six-digit hex colour "
+                            f"({value!r})")
+        else:
+            clean[name] = value.strip().lower()
+    if len(marks) > MAX_MARKS:
+        problems.append(f"{len(marks)} marks is more than {MAX_MARKS}")
+    return {name: clean[name] for name in MARK_NAMES if name in clean}, problems
+
+
+def check_look(body, need_marks=False):
     """(look, problems). The reply is taken whole or not at all: `look` is
-    {plumage, crest, size, colors} when `problems` is empty and None
-    otherwise, so nothing half-valid can reach the table."""
+    {plumage, crest, size, colors[, marks]} when `problems` is empty and
+    None otherwise, so nothing half-valid can reach the table.
+
+    `marks` is checked whenever it is there. `need_marks` is for a model's
+    reply, which must say (an empty object is an answer); an entry written
+    before marks existed has none and is still a good entry."""
     if not isinstance(body, dict):
         return None, ["the answer is not a JSON object"]
     problems = []
+    marks = None
+    if "marks" in body:
+        marks, wrong = check_marks(body["marks"])
+        problems.extend(wrong)
+    elif need_marks:
+        problems.append("no marks object")
     colors = body.get("colors")
     clean = {}
     if not isinstance(colors, dict):
@@ -227,18 +348,24 @@ def check_look(body):
     plumage = body.get("plumage")
     plumage = (" ".join(plumage.split())[:MAX_PLUMAGE_CHARS]
                if isinstance(plumage, str) else "")
-    return ({"plumage": plumage or None, "crest": crest,
-             "size": round(float(size), 2), "colors": clean}, [])
+    look = {"plumage": plumage or None, "crest": crest,
+            "size": round(float(size), 2), "colors": clean}
+    if marks is not None:
+        look["marks"] = marks
+    return look, []
 
 
 def make_entry(sci, common, look, *, model, basis, today=None):
     """A generated table entry, keys in the order the file is written."""
     stamp = (today or datetime.date.today()).isoformat()
-    return {"species_sci": sci, "species_common": common or sci,
-            "source": SOURCE_GENERATED, "model": model, "generated": stamp,
-            "basis": basis, "plumage": look["plumage"],
-            "crest": look["crest"], "size": look["size"],
-            "colors": {name: look["colors"][name] for name in REGION_NAMES}}
+    entry = {"species_sci": sci, "species_common": common or sci,
+             "source": SOURCE_GENERATED, "model": model, "generated": stamp,
+             "basis": basis, "plumage": look["plumage"],
+             "crest": look["crest"], "size": look["size"],
+             "colors": {name: look["colors"][name] for name in REGION_NAMES}}
+    if "marks" in look:
+        entry["marks"] = dict(look["marks"])
+    return entry
 
 
 def empty_table():
@@ -252,19 +379,32 @@ def hand_locked(table, sci):
                for e in table["species"])
 
 
-def todo(union, table, refresh=None):
-    """The species a run asks the model about: --refresh names one
-    (whatever the table holds); otherwise every species with no entry yet.
-    A hand-corrected entry is never on the list."""
+def todo(union, table, refresh=None, marks=False):
+    """The species a run asks the model about: --refresh names one or
+    several (whatever the table holds); otherwise every species with no
+    entry yet, and with `marks` also every generated entry written before
+    the model had marks (no "marks" key). A hand-corrected entry is never
+    on the list."""
     if refresh:
-        if hand_locked(table, refresh):
-            return []
-        common = dict(union).get(refresh) or next(
-            (e.get("species_common") for e in table["species"]
-             if e.get("species_sci") == refresh), None)
-        return [(refresh, common)]
+        names = [refresh] if isinstance(refresh, str) else list(refresh)
+        work = []
+        for sci in names:
+            if hand_locked(table, sci) or sci in [s for s, _ in work]:
+                continue
+            common = dict(union).get(sci) or next(
+                (e.get("species_common") for e in table["species"]
+                 if e.get("species_sci") == sci), None)
+            work.append((sci, common))
+        return work
     have = {e.get("species_sci") for e in table["species"]}
-    return [(sci, common) for sci, common in union if sci not in have]
+    work = [(sci, common) for sci, common in union if sci not in have]
+    if marks:
+        named = dict(union)
+        work += [(e["species_sci"],
+                  named.get(e["species_sci"]) or e.get("species_common"))
+                 for e in table["species"]
+                 if e.get("source") != SOURCE_HAND and "marks" not in e]
+    return work
 
 
 def put_entry(table, entry):
@@ -304,7 +444,7 @@ def look_for(sci, common, subject, writer, *, portrait=True, today=None):
         images=[("image/jpeg", image)] if image else None)
     if reply is None:
         return None, ["no answer from the model"]
-    look, problems = check_look(parse_reply(reply))
+    look, problems = check_look(parse_reply(reply), need_marks=True)
     if look is None:
         return None, problems
     basis = "+".join(p for p, on in (("portrait", image),
@@ -392,8 +532,11 @@ def main():
     ap.add_argument("--looks", default=SHIPPED_LOOKS,
                     help="the shipped table a fresh --out starts from "
                          f"(default {SHIPPED_LOOKS})")
-    ap.add_argument("--refresh", metavar="SPECIES_SCI",
-                    help="redo one species' look")
+    ap.add_argument("--refresh", metavar="SPECIES_SCI", action="append",
+                    default=[], help="redo one species' look (repeatable)")
+    ap.add_argument("--marks", action="store_true",
+                    help="also redo every generated look written before "
+                         "the model had marks (#801)")
     ap.add_argument("--species", metavar="SPECIES_SCI", action="append",
                     default=[], help="add a species by hand (repeatable)")
     ap.add_argument("--limit", type=int, default=0,
@@ -434,11 +577,13 @@ def main():
             print(f"[looks] {name}: {len(rows)} species", flush=True)
             stations.append(rows)
     union = species_union(house, stations, args.species)
-    if args.refresh and hand_locked(table, args.refresh):
-        raise SystemExit(f"[looks] {args.refresh} was corrected by hand "
-                         '("source": "hand") -- left alone. Set its source '
-                         'to "generated" to hand it back to the tool.')
-    work = todo(union, table, args.refresh)
+    for sci in args.refresh:
+        if hand_locked(table, sci):
+            raise SystemExit(f"[looks] {sci} was corrected by hand "
+                             '("source": "hand") -- left alone. Set its '
+                             'source to "generated" to hand it back to the '
+                             "tool.")
+    work = todo(union, table, args.refresh, marks=args.marks)
     if args.limit:
         work = work[:args.limit]
     print(f"[looks] house {len(house)} species, {len(union)} in all; "
@@ -464,7 +609,9 @@ def main():
         print(f"[looks] {name}: {entry['plumage'] or 'no plumage note'}; "
               f"size {entry['size']}{', crest' if entry['crest'] else ''}; "
               f"back {c['back']} breast {c['breast']} crown {c['crown']} "
-              f"wing {c['wing']} ({entry['basis']})", flush=True)
+              f"wing {c['wing']}; marks "
+              f"{', '.join(entry.get('marks') or {}) or 'none'} "
+              f"({entry['basis']})", flush=True)
         counts["written"] += 1
         if not args.dry_run:
             put_entry(table, entry)
