@@ -3059,3 +3059,44 @@ export function earlierLabel(count: number, open: boolean): string | null {
   if (open) return "hide earlier entries";
   return `earlier entries (${count.toLocaleString("en-US")})`;
 }
+
+// --- Archive species pills (#792) --------------------------------------------
+
+/** How many species the archive's filter bar shows at rest. */
+export const ARCHIVE_PILL_TOP = 10;
+
+/** Which species pills the archive's filter bar shows (#792). The bar used
+ * to render the whole life list -- some 180 pills, nineteen rows, the record
+ * itself below the fold. Now: the busiest `top` at rest, the search box's
+ * matches while there is a query, everything once opened; and a selected
+ * species is ALWAYS shown, so the active filter can't hide. This filters
+ * `order` and never re-sorts it (the pills' own rule, #211), so a pill that
+ * appears lands in its roster seat and nothing else moves. `more` is how
+ * many further pills opening the list would add (0 while searching or
+ * open): the toggle's label. */
+export function archivePills(
+  order: readonly string[],
+  roster: Readonly<
+    Record<string, { species_common: string; species_sci: string } | undefined>
+  >,
+  selected: ReadonlySet<string>,
+  query: string,
+  open: boolean,
+  top: number = ARCHIVE_PILL_TOP,
+): { shown: string[]; more: number; matches: number } {
+  const known = order.filter((sci) => roster[sci]);
+  const searching = query.trim() !== "";
+  const hit = new Set(
+    searching
+      ? known.filter((sci) => speciesMatches(roster[sci], query))
+      : open
+        ? known
+        : known.slice(0, top),
+  );
+  const shown = known.filter((sci) => hit.has(sci) || selected.has(sci));
+  return {
+    shown,
+    more: searching || open ? 0 : known.length - shown.length,
+    matches: hit.size,
+  };
+}
