@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BirdStage } from "./birdStage";
-import { dragTurn } from "@/lib/speciesBird";
+import { dragTurn, wheelZoom } from "@/lib/speciesBird";
 
 type Props = {
   sci: string;
@@ -75,6 +75,17 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       { rootMargin: "200px 0px" },
     );
     watch.observe(el);
+    // The wheel zooms (a mouse on a wide screen). The listener is not
+    // passive, so the page does not scroll while the pointer is on the bird.
+    const onWheel = (e: WheelEvent) => {
+      const s = stage.current;
+      if (!s?.ready) return;
+      e.preventDefault();
+      // A trackpad pinch arrives as a wheel with ctrl held: larger steps.
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      s.zoomTo(wheelZoom(s.zoom, e.ctrlKey ? dy * 4 : dy));
+    };
+    cv.addEventListener("wheel", onWheel, { passive: false });
     const sized = new ResizeObserver(fit);
     sized.observe(cv);
     document.addEventListener("visibilitychange", run);
@@ -83,6 +94,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       dead = true;
       watch.disconnect();
       sized.disconnect();
+      cv.removeEventListener("wheel", onWheel);
       document.removeEventListener("visibilitychange", run);
       still.removeEventListener("change", run);
       stage.current?.dispose();
@@ -149,6 +161,8 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     drag.current = null;
     stage.current?.hold(false);
   };
+  // A double click puts the zoom back.
+  const onDouble = () => stage.current?.zoomTo(1);
   const onKey = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const s = stage.current;
     if (!s?.ready) return;
@@ -160,6 +174,11 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
+    if (e.key === "+" || e.key === "=" || e.key === "-") {
+      e.preventDefault();
+      s.zoomTo(wheelZoom(s.zoom, e.key === "-" ? 100 : -100));
+      return;
+    }
     const move = by[e.key];
     if (!move) return;
     e.preventDefault();
@@ -177,13 +196,14 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       <canvas
         ref={canvas}
         role="img"
-        aria-label={`${common}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round.`}
+        aria-label={`${common}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round; the wheel or plus and minus zoom.`}
         tabIndex={0}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
         onKeyDown={onKey}
+        onDoubleClick={onDouble}
         className={`block h-full w-full cursor-grab touch-pan-y outline-none transition-opacity duration-700 focus-visible:ring-1 focus-visible:ring-linebright active:cursor-grabbing ${
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}

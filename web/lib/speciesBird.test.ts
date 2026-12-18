@@ -9,10 +9,13 @@ import {
   TILT_MIN,
   TURN_PER_WIDTH,
   dragTurn,
-  fitDistance,
+  fitBox,
   preenPose,
   settleTurn,
+  wheelZoom,
   wrapAngle,
+  ZOOM_MAX,
+  ZOOM_MIN,
 } from "./speciesBird";
 import { birdShow } from "./feederSpecies";
 
@@ -100,13 +103,32 @@ describe("preenPose", () => {
   });
 });
 
-describe("fitDistance", () => {
+describe("fitBox", () => {
   it("stands further back for a narrow stage than a wide one", () => {
-    expect(fitDistance(1, 24, 0.6)).toBeGreaterThan(fitDistance(1, 24, 1.5));
+    const half = { w: 1, h: 0.6, d: 0.3 };
+    expect(fitBox(half, 24, 0.6)).toBeGreaterThan(fitBox(half, 24, 1.5));
   });
 
-  it("holds a unit sphere inside a square picture", () => {
-    const d = fitDistance(1, 30, 1);
-    expect(Math.asin(1 / d)).toBeCloseTo((15 * Math.PI) / 180);
+  it("fits a square box's height exactly in a square picture", () => {
+    const d = fitBox({ w: 1, h: 1, d: 0 }, 30, 1);
+    expect(Math.atan(1 / d)).toBeCloseTo((15 * Math.PI) / 180);
+  });
+
+  it("is set by the width on a tall picture", () => {
+    const tall = fitBox({ w: 1, h: 0.5, d: 0 }, 30, 0.5);
+    expect(tall).toBeCloseTo(1 / (Math.tan((15 * Math.PI) / 180) * 0.5));
+  });
+});
+
+describe("wheelZoom", () => {
+  it("steps in rolling away and back rolling toward, by even steps", () => {
+    const inward = wheelZoom(1, -100);
+    expect(inward).toBeLessThan(1);
+    expect(wheelZoom(inward, 100)).toBeCloseTo(1);
+  });
+
+  it("holds the zoom between its limits", () => {
+    expect(wheelZoom(1, -100_000)).toBe(ZOOM_MIN);
+    expect(wheelZoom(1, 100_000)).toBe(ZOOM_MAX);
   });
 });

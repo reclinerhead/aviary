@@ -53,6 +53,23 @@ export function settleTurn(
   return { yaw: settle(yaw), tilt: settle(turn.tilt) };
 }
 
+// --- Zooming with the wheel ------------------------------------------------------
+
+/** How close the wheel can bring the bird, and how far it can send it, as
+ * a share of the distance that frames it whole. */
+export const ZOOM_MIN = 0.4;
+export const ZOOM_MAX = 1.6;
+/** One notch of a mouse wheel (100 px of deltaY) moves this share. */
+const ZOOM_PER_PX = 0.0015;
+
+/** The wheel's zoom: rolling toward you (deltaY > 0) steps back, away
+ * steps in; even steps either way whatever the zoom, and held within
+ * its limits. */
+export function wheelZoom(zoom: number, deltaY: number): number {
+  const next = zoom * Math.exp(deltaY * ZOOM_PER_PX);
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+}
+
 // --- Preening -------------------------------------------------------------------
 
 /** How long a preen lasts, seconds: the turn round to the wing, the
@@ -110,9 +127,15 @@ export function preenPose(t: number, side: 1 | -1): PreenPose {
 // --- Framing ---------------------------------------------------------------------
 
 /** How far back a camera with this vertical field of view (degrees) must
- * stand to hold a sphere of `radius` whole in a picture of this aspect. */
-export function fitDistance(radius: number, fovDeg: number, aspect: number): number {
-  const half = (fovDeg * Math.PI) / 360;
-  const halfW = Math.atan(Math.tan(half) * aspect);
-  return radius / Math.sin(Math.min(half, halfW));
+ * stand, looking straight at it, to hold a box of these half-sizes whole
+ * in a picture of this aspect: whichever of its width and height is the
+ * tighter fit, measured at the box's near face. */
+export function fitBox(
+  half: { w: number; h: number; d: number },
+  fovDeg: number,
+  aspect: number,
+): number {
+  const tanV = Math.tan((fovDeg * Math.PI) / 360);
+  const tanH = tanV * aspect;
+  return Math.max(half.h / tanV, half.w / tanH) + half.d;
 }
