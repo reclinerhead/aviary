@@ -39,6 +39,9 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //   ?squirrel=<seconds>        how long the live feeder must be empty before a
 //                              squirrel comes to try the post (#826); 120 by
 //                              default. ?demo=quiet&squirrel=5 shows one soon
+//   ?tour=1                    show the guided tour (#843) now; ?tour=0 never.
+//                              Otherwise it opens once per browser, and not
+//                              by itself in the demo
 //   ?debug=1                   show the clip timing
 export const dynamic = "force-dynamic";
 
@@ -108,6 +111,7 @@ export default async function FeederPage({
       groundDemo={one("ground") === "1"}
       flyoverDemo={one("flyover") === "1"}
       critterS={one("squirrel") === undefined ? null : numberIn(one("squirrel"), CRITTER_IDLE_S, 1, 3600)}
+      tourParam={one("tour") ?? null}
       debug={one("debug") === "1"}
     />
   );

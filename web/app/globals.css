@@ -529,3 +529,22 @@ html[data-season="winter"] .winter-scene-small {
     opacity: 0;
   }
 }
+
+/* What a step of the feeder's guided tour is about (#843): a warm ring that
+   breathes, so the eye finds the button the words are talking about. */
+@keyframes feeder-tour-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px #f0c468,
+      0 0 0 6px rgba(240, 196, 104, 0.35);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px #f0c468,
+      0 0 18px 12px rgba(240, 196, 104, 0.6);
+  }
+}
+.feeder-tour-glow {
+  animation: feeder-tour-glow 1.6s ease-in-out infinite;
+}
