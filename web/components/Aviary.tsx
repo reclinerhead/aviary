@@ -4178,14 +4178,16 @@ export function SpeciesProfile({
             </div>
             {/* "Something not quite right?" (#818; #810, #814), the feeder card's
                 own box, so a note needs no wait for the bird to visit. In
-                the card's light colours, as a card of its own. */}
-            <div className="mx-3 mt-2 rounded-md bg-[#f6f1e4] px-3 pb-3 empty:hidden text-[#17212c] [&>div]:border-t-0 [&>div]:pt-3">
+                the page's own look (#824): outlined stamp buttons, like
+                "detection" above. */}
+            <div className="px-4 pt-2 empty:hidden">
               <FeederNoteBox
                 species_sci={sci}
                 species_common={entry?.species_common ?? sci}
                 band="#17212c"
                 ink="#ffffff"
                 onWriting={setNoting}
+                theme="page"
               />
             </div>
             {/* The player's raw/enhanced and gain controls, for the

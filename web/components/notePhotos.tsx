@@ -106,12 +106,16 @@ export function ThumbRow({
   onOpen,
   onRemove,
   busy,
+  theme = "card",
 }: {
   items: ThumbItem[];
   onOpen: (item: ThumbItem) => void;
   onRemove?: (item: ThumbItem) => void;
   busy?: boolean;
+  /** "page": the species page's dark outlines instead of the card's ink. */
+  theme?: "card" | "page";
 }) {
+  const page = theme === "page";
   if (!items.length) return null;
   return (
     <ul className="flex flex-wrap gap-2">
@@ -120,7 +124,7 @@ export function ThumbRow({
           <button
             type="button"
             onClick={() => onOpen(it)}
-            className="h-24 w-24 cursor-zoom-in overflow-hidden rounded-md border-2 border-[#17212c] bg-white p-0"
+            className={`h-24 w-24 cursor-zoom-in overflow-hidden p-0 ${page ? "rounded-sm border border-line hover:border-linebright" : "rounded-md border-2 border-[#17212c] bg-white"}`}
             aria-label={`${it.label}, show full size`}
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- a private photo, served by its own route */}
@@ -131,7 +135,7 @@ export function ThumbRow({
               type="button"
               disabled={busy}
               onClick={() => onRemove(it)}
-              className="min-h-12 cursor-pointer rounded-md border-2 border-[#17212c] bg-white font-mono text-base disabled:opacity-50"
+              className={`min-h-12 cursor-pointer disabled:opacity-50 ${page ? "stamp rounded-sm border border-line text-[10px] text-inkdim transition-colors hover:border-linebright hover:text-ink" : "rounded-md border-2 border-[#17212c] bg-white font-mono text-base"}`}
               aria-label={`Remove ${it.label.toLowerCase()}`}
             >
               Remove
