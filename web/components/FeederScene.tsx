@@ -1853,7 +1853,15 @@ export function FeederScene({
     setTour(0);
   }
 
+  /** The earlier visits open for their own step and close after it. */
+  function tourStep(step: number) {
+    const showing = TOUR_STEPS[step].mark === "earlier";
+    if (showing || tourMark === "earlier") setPicking(showing);
+    setTour(step);
+  }
+
   function endTour() {
+    if (tourMark === "earlier") setPicking(false);
     setTour(null);
     try {
       localStorage.setItem(TOUR_KEY, TOUR_VERSION);
@@ -1872,6 +1880,16 @@ export function FeederScene({
   const gold = "bg-[#d9a441] text-[#1c1408]";
   // What the tour's step is about glows (#843).
   const glow = (mark: TourMark) => (tourMark === mark ? "feeder-tour-glow" : "");
+  // Not while the earlier visits are open: those are what the step is about.
+  const pointing = tourMark === "watch" && !picking;
+  const arrow = (
+    <span
+      aria-hidden
+      className="feeder-tour-point pointer-events-none absolute -top-12 left-1/2 text-4xl leading-none text-[#f0c468] drop-shadow-[0_2px_3px_rgba(0,0,0,.6)]"
+    >
+      ▼
+    </span>
+  );
 
   return (
     // Above the site's seasonal snowfall (components/Winter.tsx, z-40): this
@@ -1983,15 +2001,23 @@ export function FeederScene({
         </div>
       )}
 
+      {/* The tour's step about the two buttons (#843): the rest of the page
+          dims, so the buttons and the panel above them are what is lit. */}
+      {pointing && <div aria-hidden className="pointer-events-none absolute inset-0 z-[15] bg-[rgba(10,16,24,.62)]" />}
+
       {/* The one switch: two big buttons. */}
       {loaded && (
-        <nav className="absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3" aria-label="What to watch">
+        <nav
+          className={`absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3 ${pointing ? "z-[16]" : ""}`}
+          aria-label="What to watch"
+        >
           <button
             type="button"
             onClick={watchLive}
             aria-pressed={live}
-            className={`${button} ${glow("watch")} ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
+            className={`${button} ${glow("watch")} relative ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
           >
+            {pointing && arrow}
             Live now
           </button>
           <button
@@ -1999,8 +2025,9 @@ export function FeederScene({
             onClick={() => setPicking((p) => !p)}
             aria-expanded={picking}
             aria-pressed={!live}
-            className={`${button} ${glow("watch")} flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
+            className={`${button} ${glow("watch")} relative flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
           >
+            {pointing && arrow}
             Earlier visits
             {specials.length > 0 && (
               <span className={`${gold} rounded-full px-2 py-0.5 text-base leading-none font-semibold`}>
@@ -2013,7 +2040,7 @@ export function FeederScene({
 
       {picking && (
         <section
-          className={`${panel} absolute inset-x-3 bottom-20 mx-auto max-h-[calc(100%-10rem)] max-w-3xl overflow-y-auto p-4 sm:p-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]`}
+          className={`${panel} absolute inset-x-3 bottom-20 mx-auto ${tourMark === "earlier" ? "max-h-[calc(100%-22rem)] sm:max-h-[calc(100%-19rem)]" : "max-h-[calc(100%-10rem)]"} max-w-3xl overflow-y-auto p-4 sm:p-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]`}
           aria-label="Earlier visits"
         >
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -2115,7 +2142,7 @@ export function FeederScene({
         />
       )}
 
-      {tour !== null && <FeederTour step={tour} onStep={setTour} onClose={endTour} />}
+      {tour !== null && <FeederTour step={tour} onStep={tourStep} onClose={endTour} />}
     </main>
   );
 }

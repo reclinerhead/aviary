@@ -53,7 +53,12 @@ export function FeederTour({
       <section
         role="dialog"
         aria-labelledby="feeder-tour-title"
-        className={`${frame} inset-x-2 top-2 p-3 [@media(min-aspect-ratio:23/20)]:top-auto [@media(min-aspect-ratio:23/20)]:right-auto [@media(min-aspect-ratio:23/20)]:bottom-3 [@media(min-aspect-ratio:23/20)]:left-3 [@media(min-aspect-ratio:23/20)]:w-[min(27rem,calc(50%-13rem))] [@media(min-aspect-ratio:23/20)]:p-4`}
+        className={`${frame} inset-x-2 top-2 p-3 ${
+          s.mark === "earlier"
+            ? // Over the earlier visits, which open below it.
+              "mx-auto max-w-3xl sm:p-4"
+            : "[@media(min-aspect-ratio:23/20)]:top-auto [@media(min-aspect-ratio:23/20)]:right-auto [@media(min-aspect-ratio:23/20)]:bottom-3 [@media(min-aspect-ratio:23/20)]:left-3 [@media(min-aspect-ratio:23/20)]:w-[min(27rem,calc(50%-13rem))] [@media(min-aspect-ratio:23/20)]:p-4"
+        }`}
       >
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="feeder-tour-title" className="font-display text-2xl leading-tight">
@@ -72,14 +77,14 @@ export function FeederTour({
     );
   }
 
-  // Every other step sits in the middle, clear of the buttons at the top
-  // and the bottom it may be pointing at.
+  // The step about the two buttons at the bottom sits just above them,
+  // over a dimmed page, with arrows pointing down at them (#843). Every
+  // other step sits in the middle, clear of the buttons at the top.
+  const place = s.rows
+    ? "inset-x-3 bottom-[7.75rem] mx-auto max-h-[calc(100%-8.5rem)] max-w-xl overflow-y-auto p-5 [scrollbar-width:thin] sm:p-6"
+    : "inset-x-3 top-1/2 mx-auto max-w-xl -translate-y-1/2 p-5 sm:p-7";
   return (
-    <section
-      role="dialog"
-      aria-labelledby="feeder-tour-title"
-      className={`${frame} inset-x-3 top-1/2 mx-auto max-w-xl -translate-y-1/2 p-5 sm:p-7`}
-    >
+    <section role="dialog" aria-labelledby="feeder-tour-title" className={`${frame} ${place}`}>
       <Body step={step} onClose={onClose} />
       <div className="mt-5 flex gap-3">
         {back}
@@ -106,16 +111,33 @@ function Body({ step, onClose }: { step: number; onClose: () => void }) {
           {last ? "Close" : "Skip tour"}
         </button>
       </div>
-      <h2 id="feeder-tour-title" className={`font-display leading-tight text-3xl sm:text-4xl`}>
+      <h2 id="feeder-tour-title" className="font-display text-3xl leading-tight sm:text-4xl">
         {s.title}
       </h2>
-      <div className={`mt-3 flex flex-col gap-3 leading-snug text-xl sm:text-2xl`}>
+      {/* With the buttons drawn below, a phone has no room for the lead-in. */}
+      <div className={`mt-3 flex-col gap-3 text-xl leading-snug sm:flex sm:text-2xl ${s.rows ? "hidden" : "flex"}`}>
         {s.body.map((p) => (
           <p key={p}>{p}</p>
         ))}
       </div>
+      {s.rows && (
+        <ul className="mt-4 flex flex-col gap-3">
+          {s.rows.map((r) => (
+            <li key={r.button} className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+              {/* The button as it looks on the page; not a button here. */}
+              <span
+                aria-hidden
+                className={`flex min-h-9 shrink-0 items-center justify-center rounded-md px-3 font-mono text-base sm:min-h-11 sm:w-44 tracking-wide text-white shadow sm:text-lg ${r.button === "live" ? "bg-[rgba(34,110,78,.95)]" : "bg-[rgba(20,30,44,.9)]"}`}
+              >
+                {r.button === "live" ? "Live now" : "Earlier visits"}
+              </span>
+              <span className="text-lg leading-snug sm:text-xl">{r.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {/* Where you are, as dots too: a glance says how much is left. */}
-      <div className={`flex justify-center gap-2 mt-5`} aria-hidden>
+      <div className="mt-5 flex justify-center gap-2" aria-hidden>
         {TOUR_STEPS.map((_, i) => (
           <span key={i} className={`h-3 w-3 rounded-full ${i === step ? "bg-[#2f6b4f]" : "bg-[#17212c]/20"}`} />
         ))}
