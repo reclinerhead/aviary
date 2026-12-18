@@ -8,6 +8,12 @@ import {
   parseNewNote,
   parseNoteChange,
   passList,
+  PASS_MODEL,
+  edgeFrom,
+  fitWithin,
+  isJpeg,
+  photoUrl,
+  withPhotos,
   stationLabel,
   waitingText,
   type FeederNote,
@@ -24,6 +30,7 @@ const note = (over: Partial<FeederNote>): FeederNote => ({
   status: "open",
   fixed_ts: null,
   fixed_ref: null,
+  photos: [],
   ...over,
 });
 
@@ -121,24 +128,71 @@ describe("passList", () => {
   it("lists open notes by species, looks and moves apart, credited to stations", () => {
     const text = passList(
       [
-        note({ id: 1 }),
+        note({ id: 1, photos: [{ id: 7, width: 800, height: 600 }] }),
         note({ id: 2, kind: "moves", text: "Fan the tail\nand flap", station: "kestrel", ts: 2000 }),
         note({ id: 3, status: "fixed" }),
+        note({ id: 4, species_sci: "Cardinalis cardinalis", species_common: "Northern Cardinal", text: "Taller crest" }),
       ],
       "Dec 18, 2026",
+      (sci) => (sci.startsWith("Meleagris") ? "turkey (tools/blender/gamebird.py)" : null),
     );
     expect(text).toBe(
       [
-        "Feeder touch-up notes, Dec 18, 2026: 2 open notes on 1 species.",
-        "Work only on these species. Mark each note fixed with the PR once it merges.",
+        "Feeder touch-up notes, Dec 18, 2026: 3 open notes on 2 species, with 1 reference photo.",
+        "Work only on these species, never the whole flock. Mark each note fixed with the PR once it merges.",
         "",
-        "## Wild Turkey (Meleagris gallopavo)",
+        "Songbird looks, on orchid with aviary-web's environment (the tool reads these notes and their photos from quiz.db):",
+        `python -m tools.feeder_looks --notes --model ${PASS_MODEL} --out ~/feeder-looks.json --refresh "Cardinalis cardinalis"`,
+        "",
+        "The photos, for code work: python -m tools.feeder_looks --note-photos ~/note-photos (on orchid).",
+        "",
+        "## Wild Turkey (Meleagris gallopavo) -- its own model: turkey (tools/blender/gamebird.py)",
         "Looks:",
-        "- [#1] ORCHID: Tail fan needs more detail",
+        "- [#1] ORCHID: Tail fan needs more detail (1 photo)",
         "Moves:",
         "- [#2] KESTREL: Fan the tail and flap",
+        "",
+        "## Northern Cardinal (Cardinalis cardinalis)",
+        "Looks:",
+        "- [#4] ORCHID: Taller crest",
       ].join("\n"),
     );
+  });
+  it("names no command when only moves are asked for", () => {
+    expect(passList([note({ kind: "moves" })], "today")).not.toContain("tools.feeder_looks");
+  });
+});
+
+describe("photos", () => {
+  it("attaches each note's photos, oldest first", () => {
+    const [a, b] = withPhotos(
+      [note({ id: 1 }), note({ id: 2 })],
+      [
+        { id: 9, note_id: 1, width: 10, height: 20 },
+        { id: 3, note_id: 1, width: 30, height: 40 },
+      ],
+    );
+    expect(a.photos.map((p) => p.id)).toEqual([3, 9]);
+    expect(b.photos).toEqual([]);
+  });
+  it("knows a JPEG by its first bytes", () => {
+    expect(isJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe(true);
+    expect(isJpeg(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe(false);
+  });
+  it("shrinks to fit and never grows", () => {
+    expect(fitWithin(4000, 3000, 1600)).toEqual({ width: 1600, height: 1200 });
+    expect(fitWithin(900, 1800, 320)).toEqual({ width: 160, height: 320 });
+    expect(fitWithin(200, 100, 1600)).toEqual({ width: 200, height: 100 });
+  });
+  it("takes a sane size from a form", () => {
+    expect(edgeFrom("1600")).toBe(1600);
+    expect(edgeFrom("1601")).toBeNull();
+    expect(edgeFrom("0")).toBeNull();
+    expect(edgeFrom(null)).toBeNull();
+  });
+  it("serves from the notes routes", () => {
+    expect(photoUrl(4)).toBe("/aviary/notes/photos/4");
+    expect(photoUrl(4, true)).toBe("/aviary/notes/photos/4?size=thumb");
   });
 });
 

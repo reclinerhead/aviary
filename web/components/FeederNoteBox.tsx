@@ -7,9 +7,23 @@
 //
 // Hidden on a box without a notes store (the route answers 404). The count
 // of notes already waiting is shown first, so people don't repeat each other.
+// Up to NOTE_PHOTO_MAX reference photos ride with a note (#814): chosen
+// here, shrunk in the browser, shown as thumbnails under the text box (tap
+// for full size, Remove for a mistake) and sent after the note is saved.
 
 import { useEffect, useRef, useState } from "react";
-import { NOTE_TEXT_MAX, kindWord, waitingText, type FeederNote, type NoteKind } from "@/lib/feederNotes";
+import { NOTE_PHOTO_MAX, NOTE_TEXT_MAX, kindWord, waitingText, type FeederNote, type NoteKind, type NotePhoto } from "@/lib/feederNotes";
+import {
+  PhotoViewer,
+  ThumbRow,
+  dropPreview,
+  localThumb,
+  sendPhoto,
+  shrinkPhoto,
+  storedThumb,
+  type ShrunkPhoto,
+  type ThumbItem,
+} from "./notePhotos";
 
 type Props = {
   species_sci: string;
@@ -32,8 +46,19 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
   const [phase, setPhase] = useState<Phase>("closed");
   const [kind, setKind] = useState<NoteKind>("looks");
   const [text, setText] = useState("");
+  const [photos, setPhotos] = useState<ShrunkPhoto[]>([]);
+  const [photoNote, setPhotoNote] = useState<string | null>(null);
+  const [shrinking, setShrinking] = useState(false);
+  const [viewing, setViewing] = useState<ThumbItem | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  // The previews are freed when the card goes.
+  const photosRef = useRef(photos);
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
+  useEffect(() => () => photosRef.current.forEach(dropPreview), []);
 
   useEffect(() => {
     let dead = false;
@@ -65,9 +90,44 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
   const waiting = waitingText(count);
   const tooLong = [...text].length > NOTE_TEXT_MAX;
 
+  async function addPhotos(files: FileList | null) {
+    if (!files?.length) return;
+    const room = NOTE_PHOTO_MAX - photos.length;
+    const picked = [...files].slice(0, Math.max(0, room));
+    setShrinking(true);
+    setPhotoNote(files.length > room ? `Only ${NOTE_PHOTO_MAX} photos can go with a note.` : null);
+    const done: ShrunkPhoto[] = [];
+    for (const f of picked) {
+      try {
+        done.push(await shrinkPhoto(f));
+      } catch {
+        setPhotoNote("One picture couldn’t be read. Try a JPEG or PNG.");
+      }
+    }
+    setPhotos((prev) => [...prev, ...done].slice(0, NOTE_PHOTO_MAX));
+    setShrinking(false);
+  }
+
+  function removePhoto(item: ThumbItem) {
+    setPhotos((prev) => {
+      const gone = prev.find((p) => p.key === item.key);
+      if (gone) dropPreview(gone);
+      return prev.filter((p) => p.key !== item.key);
+    });
+    setPhotoNote(null);
+  }
+
+  // Leaving the box drops what was chosen for it; the text stays.
+  function cancel() {
+    photos.forEach(dropPreview);
+    setPhotos([]);
+    setPhotoNote(null);
+    setPhase("closed");
+  }
+
   async function save() {
     const t = text.trim();
-    if (!t || tooLong) return;
+    if (!t || tooLong || shrinking) return;
     setPhase("saving");
     try {
       const r = await fetch("/aviary/notes", {
@@ -77,7 +137,21 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
       });
       if (!r.ok) throw new Error(String(r.status));
       const body = (await r.json()) as { note: FeederNote };
-      setOpen((prev) => [...(Array.isArray(prev) ? prev : []), body.note]);
+      // The note is in; now its photos, one at a time.
+      const sent: NotePhoto[] = [];
+      for (const p of photos) {
+        const stored = await sendPhoto(body.note.id, p);
+        if (stored) sent.push(stored);
+      }
+      const missed = photos.length - sent.length;
+      photos.forEach(dropPreview);
+      setPhotos([]);
+      setPhotoNote(
+        missed
+          ? `${missed} photo${missed === 1 ? "" : "s"} didn’t upload. You can add ${missed === 1 ? "it" : "them"} on the notes page.`
+          : null,
+      );
+      setOpen((prev) => [...(Array.isArray(prev) ? prev : []), { ...body.note, photos: sent }]);
       setText("");
       setPhase("saved");
     } catch {
@@ -96,9 +170,13 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
               Thank you! Your note is saved for the next touch-up.
             </p>
           )}
+          {phase === "saved" && photoNote && <p className="text-base text-[#9b2c2c]">{photoNote}</p>}
           <button
             type="button"
-            onClick={() => setPhase("writing")}
+            onClick={() => {
+              setPhotoNote(null);
+              setPhase("writing");
+            }}
             className={`${big} border-2 border-[#17212c] bg-white text-left`}
           >
             {phase === "saved" ? "Add another note" : "Something not quite right?"}
@@ -116,6 +194,11 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
                         {kindWord(n.kind)} · {n.station.toUpperCase()}
                       </span>{" "}
                       {n.text}
+                      {n.photos.length > 0 && (
+                        <div className="mt-1">
+                          <ThumbRow items={n.photos.map(storedThumb)} onOpen={setViewing} />
+                        </div>
+                      )}
                     </li>
                   ))}
               </ul>
@@ -163,13 +246,42 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
               // Escape leaves the note, not the whole card.
               if (e.key === "Escape") {
                 e.preventDefault();
-                setPhase("closed");
+                cancel();
               }
             }}
             rows={3}
             placeholder={PROMPTS[kind]}
             className="w-full rounded-md border-2 border-[#17212c] bg-white px-3 py-2 text-lg leading-snug select-text"
           />
+          <ThumbRow items={photos.map(localThumb)} onOpen={setViewing} onRemove={removePhoto} busy={phase === "saving"} />
+          {photos.length < NOTE_PHOTO_MAX && (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  void addPhotos(e.target.files);
+                  e.target.value = ""; // the same file can be chosen again after a Remove
+                }}
+              />
+              <button
+                type="button"
+                disabled={shrinking || phase === "saving"}
+                onClick={() => fileRef.current?.click()}
+                className={`${big} border-2 border-dashed border-[#17212c] bg-white text-left disabled:opacity-50`}
+              >
+                {shrinking
+                  ? "Getting the photo ready…"
+                  : photos.length
+                    ? `Add another photo (${photos.length} of ${NOTE_PHOTO_MAX})`
+                    : "Add a reference photo (optional)"}
+              </button>
+            </>
+          )}
+          {photoNote && <p className="text-base text-[#9b2c2c]">{photoNote}</p>}
           {tooLong && (
             <p className="text-base text-[#9b2c2c]">
               That’s a little long. Please keep it under {NOTE_TEXT_MAX} letters.
@@ -183,7 +295,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={!text.trim() || tooLong || phase === "saving"}
+              disabled={!text.trim() || tooLong || shrinking || phase === "saving"}
               className={`${big} flex-1 shadow disabled:cursor-default disabled:opacity-50`}
               style={{ background: band, color: ink }}
             >
@@ -191,7 +303,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
             </button>
             <button
               type="button"
-              onClick={() => setPhase("closed")}
+              onClick={cancel}
               className={`${big} border-2 border-[#17212c] bg-white`}
             >
               Cancel
@@ -199,6 +311,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink }: Props)
           </div>
         </form>
       )}
+      {viewing && <PhotoViewer item={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }
