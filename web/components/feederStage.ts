@@ -460,7 +460,7 @@ export class FeederStage {
   private disposed = false;
   private sun = new THREE.DirectionalLight("#fff0d8", 1.9);
   private fill = new THREE.HemisphereLight("#ffffff", "#9fb4cc", 1.5);
-  /** The light on a bird the visitor tapped (#820): always in the scene,
+  /** The light on a bird the visitor tapped (#824): always in the scene,
    * dark until wanted, so turning it on never recompiles a shader. */
   private spot = new THREE.SpotLight("#fff4e2", 0, 0, 0.3, 0.75, 0);
   /** How far the spotlight has come up, 0 to 1. */
@@ -1935,7 +1935,7 @@ export class FeederStage {
     t.column.scale.y = t.shown;
   }
 
-  // --- The spotlight on a tapped bird (#820) ---------------------------------
+  // --- The spotlight on a tapped bird (#824) ---------------------------------
 
   /** While a bird's card is open, a soft warm light from above and in front
    * picks it out, and the rest of the scene dims a little round it. It is
@@ -2904,7 +2904,7 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + d * t;
 }
 
-/** The spotlight on a tapped bird for the hour's light (#820): how strong,
+/** The spotlight on a tapped bird for the hour's light (#824): how strong,
  * and how much the rest of the scene dims round it. Midday's sun and sky
  * together are about 3.4; night's are about 1.7. */
 export function spotFor(sun: number, fill: number): { strength: number; dim: number } {

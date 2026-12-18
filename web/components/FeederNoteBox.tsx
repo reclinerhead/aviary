@@ -35,7 +35,47 @@ type Props = {
   /** Told when the box opens for writing and when it closes (the species
    * page makes room for it). */
   onWriting?: (writing: boolean) => void;
+  /** "card": the feeder card's cream and ink. "page": the species page's own
+   * dark panel, outlined stamp buttons like its "detection" (#824). */
+  theme?: NoteTheme;
 };
+
+export type NoteTheme = "card" | "page";
+
+/** Every surface the box draws, in each look. */
+const THEMES = {
+  card: {
+    root: "border-t-2 border-[#17212c]/15 pt-3",
+    big: "min-h-14 cursor-pointer rounded-md px-4 font-mono text-lg tracking-wide",
+    plain: "border-2 border-[#17212c] bg-white",
+    dashed: "border-2 border-dashed border-[#17212c] bg-white",
+    thanks: "rounded-md bg-[#2e7d4f]/15 px-3 py-2 text-lg leading-snug",
+    warn: "text-base text-[#9b2c2c]",
+    summary: "min-h-12 cursor-pointer content-center font-mono tracking-wide",
+    item: "rounded bg-[#17212c]/8 px-2 py-1 leading-snug",
+    heading: "font-display text-xl leading-tight",
+    field: "w-full rounded-md border-2 border-[#17212c] bg-white px-3 py-2 text-lg leading-snug select-text",
+    off: "border-2 border-[#17212c] bg-white text-[#17212c]",
+    on: "border-2",
+    save: "shadow",
+  },
+  page: {
+    root: "",
+    big: "stamp min-h-12 cursor-pointer rounded-sm px-3 text-xs transition-colors",
+    plain: "border border-line text-inkdim hover:border-linebright hover:text-ink",
+    dashed: "border border-dashed border-line text-inkdim hover:border-linebright hover:text-ink",
+    thanks: "rounded-sm border border-line px-3 py-2 text-sm leading-snug text-ink",
+    warn: "text-sm text-notice",
+    summary: "stamp min-h-12 cursor-pointer content-center text-[10px] text-inkdim hover:text-ink",
+    item: "rounded-sm border border-line px-2 py-1 text-sm leading-snug text-ink",
+    heading: "font-display text-lg leading-tight text-ink",
+    field:
+      "w-full rounded-sm border border-line bg-panel2 px-3 py-2 text-sm leading-snug text-ink outline-none select-text placeholder:text-inkfaint focus:border-linebright",
+    off: "border border-line text-inkdim hover:border-linebright hover:text-ink",
+    on: "border border-linebright bg-panel2 text-ink",
+    save: "border border-linebright text-ink hover:bg-panel2",
+  },
+} as const;
 
 type Phase = "closed" | "writing" | "saving" | "saved" | "failed";
 
@@ -44,7 +84,9 @@ const PROMPTS: Record<NoteKind, string> = {
   moves: "A move to fix or a new one… e.g. “fan the tail fully and flap its wings”",
 };
 
-export function FeederNoteBox({ species_sci, species_common, band, ink, onWriting }: Props) {
+export function FeederNoteBox({ species_sci, species_common, band, ink, onWriting, theme = "card" }: Props) {
+  const t = THEMES[theme];
+  const card = theme === "card";
   // null until the store answers; "off" when this box keeps no notes.
   const [open, setOpen] = useState<FeederNote[] | "off" | null>(null);
   const [phase, setPhase] = useState<Phase>("closed");
@@ -168,44 +210,44 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
     }
   }
 
-  const big = "min-h-14 cursor-pointer rounded-md px-4 font-mono text-lg tracking-wide";
+  const big = t.big;
 
   return (
-    <div ref={boxRef} className="flex flex-col gap-2 border-t-2 border-[#17212c]/15 pt-3">
+    <div ref={boxRef} className={`flex flex-col gap-2 ${t.root}`}>
       {phase === "closed" || phase === "saved" ? (
         <>
           {phase === "saved" && (
-            <p role="status" className="rounded-md bg-[#2e7d4f]/15 px-3 py-2 text-lg leading-snug">
+            <p role="status" className={t.thanks}>
               Thank you! Your note is saved for the next touch-up.
             </p>
           )}
-          {phase === "saved" && photoNote && <p className="text-base text-[#9b2c2c]">{photoNote}</p>}
+          {phase === "saved" && photoNote && <p className={t.warn}>{photoNote}</p>}
           <button
             type="button"
             onClick={() => {
               setPhotoNote(null);
               setPhase("writing");
             }}
-            className={`${big} border-2 border-[#17212c] bg-white text-left`}
+            className={`${big} ${t.plain} text-left`}
           >
             {phase === "saved" ? "Add another note" : "Something not quite right?"}
           </button>
           {waiting && (
-            <details className="text-base">
-              <summary className="min-h-12 cursor-pointer content-center font-mono tracking-wide">
+            <details className={card ? "text-base" : "text-sm"}>
+              <summary className={t.summary}>
                 {waiting} for the {species_common}
               </summary>
               <ul className="mt-1 flex flex-col gap-1">
                 {Array.isArray(open) &&
                   open.map((n) => (
-                    <li key={n.id} className="rounded bg-[#17212c]/8 px-2 py-1 leading-snug">
+                    <li key={n.id} className={t.item}>
                       <span className="font-mono text-[13px] tracking-[0.1em] uppercase opacity-75">
                         {kindWord(n.kind)} · {n.station.toUpperCase()}
                       </span>{" "}
                       {n.text}
                       {n.photos.length > 0 && (
                         <div className="mt-1">
-                          <ThumbRow items={n.photos.map(storedThumb)} onOpen={setViewing} />
+                          <ThumbRow items={n.photos.map(storedThumb)} onOpen={setViewing} theme={theme} />
                         </div>
                       )}
                     </li>
@@ -222,7 +264,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
           }}
           className="flex flex-col gap-2"
         >
-          <p className="font-display text-xl leading-tight">What’s not quite right?</p>
+          <p className={t.heading}>What’s not quite right?</p>
           <div role="radiogroup" aria-label="What the note is about" className="flex gap-2">
             {(["looks", "moves"] as const).map((k) => (
               <button
@@ -231,12 +273,8 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
                 role="radio"
                 aria-checked={kind === k}
                 onClick={() => setKind(k)}
-                className={`${big} flex-1 border-2 whitespace-nowrap`}
-                style={
-                  kind === k
-                    ? { background: band, color: ink, borderColor: band }
-                    : { background: "white", color: "#17212c", borderColor: "#17212c" }
-                }
+                className={`${big} flex-1 whitespace-nowrap ${kind === k ? t.on : t.off}`}
+                style={card && kind === k ? { background: band, color: ink, borderColor: band } : undefined}
               >
                 {kind === k ? "● " : "○ "}
                 {kindWord(k)}
@@ -260,9 +298,15 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
             }}
             rows={3}
             placeholder={PROMPTS[kind]}
-            className="w-full rounded-md border-2 border-[#17212c] bg-white px-3 py-2 text-lg leading-snug select-text"
+            className={t.field}
           />
-          <ThumbRow items={photos.map(localThumb)} onOpen={setViewing} onRemove={removePhoto} busy={phase === "saving"} />
+          <ThumbRow
+            items={photos.map(localThumb)}
+            onOpen={setViewing}
+            onRemove={removePhoto}
+            busy={phase === "saving"}
+            theme={theme}
+          />
           {photos.length < NOTE_PHOTO_MAX && (
             <>
               <input
@@ -280,7 +324,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
                 type="button"
                 disabled={shrinking || phase === "saving"}
                 onClick={() => fileRef.current?.click()}
-                className={`${big} border-2 border-dashed border-[#17212c] bg-white text-left disabled:opacity-50`}
+                className={`${big} ${t.dashed} text-left disabled:opacity-50`}
               >
                 {shrinking
                   ? "Getting the photo ready…"
@@ -290,14 +334,14 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
               </button>
             </>
           )}
-          {photoNote && <p className="text-base text-[#9b2c2c]">{photoNote}</p>}
+          {photoNote && <p className={t.warn}>{photoNote}</p>}
           {tooLong && (
-            <p className="text-base text-[#9b2c2c]">
+            <p className={t.warn}>
               That’s a little long. Please keep it under {NOTE_TEXT_MAX} letters.
             </p>
           )}
           {phase === "failed" && (
-            <p role="alert" className="text-base text-[#9b2c2c]">
+            <p role="alert" className={t.warn}>
               Sorry, the note didn’t save. Please try again.
             </p>
           )}
@@ -305,15 +349,15 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
             <button
               type="submit"
               disabled={!text.trim() || tooLong || shrinking || phase === "saving"}
-              className={`${big} flex-1 shadow disabled:cursor-default disabled:opacity-50`}
-              style={{ background: band, color: ink }}
+              className={`${big} flex-1 ${t.save} disabled:cursor-default disabled:opacity-50`}
+              style={card ? { background: band, color: ink } : undefined}
             >
               {phase === "saving" ? "Saving…" : "Save note"}
             </button>
             <button
               type="button"
               onClick={cancel}
-              className={`${big} border-2 border-[#17212c] bg-white`}
+              className={`${big} ${t.plain}`}
             >
               Cancel
             </button>
