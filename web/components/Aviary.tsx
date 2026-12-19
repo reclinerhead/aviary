@@ -3912,7 +3912,9 @@ export function SpeciesProfile({
                 The best recording LEADS (bestClips, #333/#442) and always
                 renders; slot 1 comes from best_clip, not from the table, so
                 the #447 new-best announcement keeps observing exactly what
-                it observed before. The showcase's second and third calls --
+                it observed before (since #855 shapeRoster fills best_clip
+                from the table's slot 1 when there is one, so a pruned
+                champion can no longer play as "faded"). The showcase's second and third calls --
                 the listener pass's fullest clips that sound DIFFERENT from
                 every earlier slot (species_showcase;
                 listener/clip_showcase.py owns the rule) -- render only once

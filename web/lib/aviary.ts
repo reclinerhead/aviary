@@ -101,10 +101,7 @@ export type Visit = {
  * its opening row's clip/source (the published ones) -- unless the opening
  * clip write failed, where a later window's clip is honestly better than
  * none. */
-export function collapseVisits(
-  rows: BirdEvent[],
-  gapS = VISIT_GAP_S,
-): Visit[] {
+export function collapseVisits(rows: BirdEvent[], gapS = VISIT_GAP_S): Visit[] {
   const sorted = [...rows].sort((a, b) => a.ts - b.ts);
   const visits: Visit[] = [];
   for (const r of sorted) {
@@ -564,7 +561,11 @@ export function parseRange(
 /** The recent-events limit, clamped at both ends of the wire: a missing or
  * malformed value takes the default, and no request can ask the store for
  * ten thousand rows because of a typo. */
-export function parseLimit(raw: string | null, fallback = 50, max = 200): number {
+export function parseLimit(
+  raw: string | null,
+  fallback = 50,
+  max = 200,
+): number {
   if (raw === null || raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
@@ -670,9 +671,10 @@ export type RosterEntry = {
   best_confidence?: number | null;
   best_ts?: number | null;
   // The species showcase (#551): the listener pass's three best recordings,
-  // each a different call, from species_showcase. Slot 1 there IS best_clip
-  // (the same rule, fixture-pinned across both stacks), so the page renders
-  // slot 1 from best_clip and takes only slots 2 and 3 from here. Absent on
+  // each a different call, from species_showcase. Slot 1 there is the same
+  // rule (fixture-pinned across both stacks) run over clips still on disk,
+  // and since #855 shapeRoster copies it INTO best_clip when present, so the
+  // page renders slot 1 from best_clip and takes only slots 2 and 3 from here. Absent on
   // a store the pass has never run on; a species with no distinct second
   // call simply has no slot-2 entry, which the page renders as a reserved
   // empty slot.
@@ -734,7 +736,8 @@ export function voiceProse(
       // The stored line is the honest one. The fallback exists only for a row
       // written before the attribution column was filled, and still names the
       // right source rather than defaulting to Wikipedia's.
-      credit: entry.voice_adw_attribution ||
+      credit:
+        entry.voice_adw_attribution ||
         "via Animal Diversity Web · CC BY-NC-SA 3.0",
     };
   }
@@ -928,17 +931,29 @@ export function shapeRoster(
   // no second scan of the store.
   const best = bestClips(sightingRows);
   return lifeRows
-    .map((r) => ({
-      ...r,
-      visits: tallies[r.species_sci]?.visits ?? 0,
-      today: tallies[r.species_sci]?.today ?? 0,
-      week: tallies[r.species_sci]?.week ?? 0,
-      last_ts: tallies[r.species_sci]?.last_ts ?? null,
-      best_clip: best[r.species_sci]?.clip ?? null,
-      best_confidence: best[r.species_sci]?.confidence ?? null,
-      best_ts: best[r.species_sci]?.ts ?? null,
-      showcase: showcase[r.species_sci] ?? [],
-    }))
+    .map((r) => {
+      // The champion is the showcase's slot 1 when the pass has crowned one
+      // (#855). bestClips ranks every sighting row, and a row keeps its clip
+      // PATH after retention removes the file, so a champion pruned before
+      // #551 exempted showcase clips stayed crowned on the page and played
+      // as "faded" (orchid: Downy Woodpecker and four more). The pass runs
+      // the same rule over clips still on disk, and retention never removes
+      // what it picked, so its slot 1 is the playable best. bestClips stays
+      // the answer on a store the pass has never run on.
+      const s1 = showcase[r.species_sci]?.find((s) => s.slot === 1);
+      const b = best[r.species_sci];
+      return {
+        ...r,
+        visits: tallies[r.species_sci]?.visits ?? 0,
+        today: tallies[r.species_sci]?.today ?? 0,
+        week: tallies[r.species_sci]?.week ?? 0,
+        last_ts: tallies[r.species_sci]?.last_ts ?? null,
+        best_clip: s1 ? s1.clip : (b?.clip ?? null),
+        best_confidence: s1 ? s1.confidence : (b?.confidence ?? null),
+        best_ts: s1 ? s1.ts : (b?.ts ?? null),
+        showcase: showcase[r.species_sci] ?? [],
+      };
+    })
     .sort((a, b) => a.species_common.localeCompare(b.species_common));
 }
 
@@ -1808,7 +1823,10 @@ export function visitHourTicks(ts0: number, ts1: number): VisitTick[] {
 /** Y-axis ceiling: the busiest bucket in view, floored so a quiet species
  * reads quiet, and rounded up to a clean step for the label (the `seriesCeil`
  * recipe). */
-export function visitsCeil(bars: VisitBar[], floor = VISITS_CEIL_FLOOR): number {
+export function visitsCeil(
+  bars: VisitBar[],
+  floor = VISITS_CEIL_FLOOR,
+): number {
   const max = Math.max(0, ...bars.map((b) => b.count));
   const step = max > 40 ? 10 : max > 12 ? 5 : 2;
   return Math.max(floor, Math.ceil(max / step) * step);
@@ -2146,7 +2164,8 @@ export function liferNumber(
   sci: string,
 ): { n: number; of: number } | null {
   const order = [...entries].sort(
-    (a, b) => a.first_ts - b.first_ts || a.species_sci.localeCompare(b.species_sci),
+    (a, b) =>
+      a.first_ts - b.first_ts || a.species_sci.localeCompare(b.species_sci),
   );
   const i = order.findIndex((e) => e.species_sci === sci);
   return i === -1 ? null : { n: i + 1, of: order.length };
@@ -2232,7 +2251,10 @@ export function rareReturns(
  * the rest of that day, and the same bird back next week announces again.
  * `dayStart` keys the viewer's own calendar; dismiss lives in that same
  * browser's localStorage, so the two agree by construction. */
-export function rareReturnNoticeId(species_sci: string, lastTs: number): string {
+export function rareReturnNoticeId(
+  species_sci: string,
+  lastTs: number,
+): string {
   return `rare_return:${species_sci}:${dayStart(lastTs)}`;
 }
 
@@ -2622,7 +2644,9 @@ export function demoNoticesFor(
 ): AviaryNotice[] {
   if (!flag) return [];
   const kinds =
-    flag === "all" ? [...DEMO_NOTICE_KINDS] : flag.split(",").map((k) => k.trim());
+    flag === "all"
+      ? [...DEMO_NOTICE_KINDS]
+      : flag.split(",").map((k) => k.trim());
   const byName = [...entries].sort((a, b) =>
     a.species_common.localeCompare(b.species_common),
   );
@@ -2765,7 +2789,10 @@ export function weatherChips(stats: AnalysisStats | null, cap = 4): StatChip[] {
       pct: Math.round(f.effect * 100),
       thin: f.thin,
     }))
-    .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct) || a.label.localeCompare(b.label))
+    .sort(
+      (a, b) =>
+        Math.abs(b.pct) - Math.abs(a.pct) || a.label.localeCompare(b.label),
+    )
     .slice(0, cap);
 }
 
@@ -2821,7 +2848,6 @@ export function dayAnchor(value: string): number | null {
   return Math.floor(date.getTime() / 1000) - 1;
 }
 
-
 /** The masthead's second line, station-aware (#304, epic #212): a remote
  * station says whose yard it is; at home (no name configured) the line is
  * "earl with the ears". Blank and whitespace collapse to home --
@@ -2869,12 +2895,16 @@ export function stationBrandingFromEnv(): {
  * daylight-saving hour never moves a day.
  */
 export function weekIndex(date: Date): number {
-  const days = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  const days =
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
   return Math.floor((days + 3) / 7); // day 0, 1970-01-01, was a Thursday
 }
 
 /** One round's shuffle: the highest hash of the round and the id first, ties to the lowest id. */
-function coverRound<T extends { id: string }>(candidates: readonly T[], round: number): T[] {
+function coverRound<T extends { id: string }>(
+  candidates: readonly T[],
+  round: number,
+): T[] {
   return candidates
     .map((c) => ({ c, score: fnv1a(`${round}:${c.id}`) }))
     .sort((a, b) => b.score - a.score || (a.c.id < b.c.id ? -1 : 1))
@@ -2890,19 +2920,23 @@ function coverRound<T extends { id: string }>(candidates: readonly T[], round: n
  * matter. Where a round would open with the one the last round closed on,
  * its first two trade places; two candidates simply alternate.
  */
-export function pickCover<T extends { id: string }>(candidates: readonly T[], date: Date): T | null {
+export function pickCover<T extends { id: string }>(
+  candidates: readonly T[],
+  date: Date,
+): T | null {
   const n = candidates.length;
   if (n === 0) return null;
   if (n === 1) return candidates[0];
   const week = weekIndex(date);
   const turn = ((week % n) + n) % n;
-  if (n === 2) return [...candidates].sort((a, b) => (a.id < b.id ? -1 : 1))[turn];
+  if (n === 2)
+    return [...candidates].sort((a, b) => (a.id < b.id ? -1 : 1))[turn];
   const round = Math.floor(week / n);
   const order = coverRound(candidates, round);
-  if (order[0].id === coverRound(candidates, round - 1)[n - 1].id) [order[0], order[1]] = [order[1], order[0]];
+  if (order[0].id === coverRound(candidates, round - 1)[n - 1].id)
+    [order[0], order[1]] = [order[1], order[0]];
   return order[turn];
 }
-
 
 // --- The on-demand field-notes refresh (#613) --------------------------------
 
@@ -2974,7 +3008,6 @@ export function refreshLabel(s: RefreshUi): string {
   return "write a fresh entry";
 }
 
-
 // --- The field journal (#614) -------------------------------------------------
 
 /** One dated entry, as /aviary/analysis/[species] ships it (newest first). */
@@ -3007,14 +3040,16 @@ export type FieldNote = {
  * one place for prose now), else nothing. The stats row never erases that
  * old prose, so a deploy can't blank a page whose first entry is still
  * queued. */
-export function fieldNote(a: {
-  entries?: JournalEntry[] | null;
-  rhythm?: string | null;
-  weather?: string | null;
-  generated_ts?: number | null;
-  model?: string | null;
-  fallback?: boolean | null;
-} | null): FieldNote | null {
+export function fieldNote(
+  a: {
+    entries?: JournalEntry[] | null;
+    rhythm?: string | null;
+    weather?: string | null;
+    generated_ts?: number | null;
+    model?: string | null;
+    fallback?: boolean | null;
+  } | null,
+): FieldNote | null {
   const e = a?.entries?.[0];
   if (e)
     return {

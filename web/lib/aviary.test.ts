@@ -555,7 +555,12 @@ describe("removalPlan", () => {
   it("re-runs the clips route's guard: a hostile row skips, never escapes", () => {
     expect(
       removalPlan(
-        ["../../../etc/passwd", "a/b/c.wav", "amcrest/a.b.wav", "amcrest/x.mp3"],
+        [
+          "../../../etc/passwd",
+          "a/b/c.wav",
+          "amcrest/a.b.wav",
+          "amcrest/x.mp3",
+        ],
         null,
       ),
     ).toEqual({ moves: [], deletes: [] });
@@ -617,7 +622,9 @@ describe("per-species detection rules (#506)", () => {
       // treats them -- so the stamp says only the thing that governs.
       expect(ruleStamp(rule({ exclude: true }))).toBe("ignored");
       expect(
-        ruleStamp(rule({ exclude: true, threshold: 0.8, always_include: true })),
+        ruleStamp(
+          rule({ exclude: true, threshold: 0.8, always_include: true }),
+        ),
       ).toBe("ignored");
     });
     it("reads map override, and joins it with a threshold", () => {
@@ -631,7 +638,11 @@ describe("per-species detection rules (#506)", () => {
   describe("parseRulePayload", () => {
     it("shapes the overlay's body", () => {
       expect(
-        parseRulePayload({ exclude: false, threshold: 0.8, always_include: true }),
+        parseRulePayload({
+          exclude: false,
+          threshold: 0.8,
+          always_include: true,
+        }),
       ).toEqual(rule({ threshold: 0.8, always_include: true }));
     });
     it("treats absent fields as defaults", () => {
@@ -671,7 +682,11 @@ describe("per-species detection rules (#506)", () => {
         speciesRuleFrom({ exclude: 0, threshold: 0.9, always_include: 1 }),
       ).toEqual(rule({ threshold: 0.9, always_include: true }));
       expect(
-        speciesRuleFrom({ exclude: null, threshold: null, always_include: null }),
+        speciesRuleFrom({
+          exclude: null,
+          threshold: null,
+          always_include: null,
+        }),
       ).toEqual(rule());
     });
   });
@@ -795,9 +810,9 @@ describe("voiceProse", () => {
 
   it("reads a pre-#318 row exactly as before", () => {
     // A store one generation behind LEFT JOINs the ADW columns to undefined.
-    expect(
-      voiceProse({ voice: "It sings.", voice_source: "section" }),
-    ).toEqual({ text: "It sings.", credit: "via Wikipedia" });
+    expect(voiceProse({ voice: "It sings.", voice_source: "section" })).toEqual(
+      { text: "It sings.", credit: "via Wikipedia" },
+    );
   });
 });
 
@@ -889,7 +904,11 @@ describe("bestClips (#333 / #442)", () => {
 
   it("picks the highest-confidence recording per species when unscored", () => {
     expect(
-      bestClips([row(100, 0.7, "a.wav"), row(200, 0.95, "b.wav"), row(300, 0.8, "c.wav")]),
+      bestClips([
+        row(100, 0.7, "a.wav"),
+        row(200, 0.95, "b.wav"),
+        row(300, 0.8, "c.wav"),
+      ]),
     ).toEqual({
       "Cardinalis cardinalis": { clip: "b.wav", confidence: 0.95, ts: 200 },
     });
@@ -924,9 +943,9 @@ describe("bestClips (#333 / #442)", () => {
   });
 
   it("ignores rows with no confidence (the tally's narrow shape)", () => {
-    expect(bestClips([{ species_sci: "Cardinalis cardinalis", ts: 100 }])).toEqual(
-      {},
-    );
+    expect(
+      bestClips([{ species_sci: "Cardinalis cardinalis", ts: 100 }]),
+    ).toEqual({});
   });
 
   it("prefers fuller song inside the confidence window (#442)", () => {
@@ -958,7 +977,9 @@ describe("bestClips (#333 / #442)", () => {
     // same clip this function crowns on the page. Add cases there, not here.
     const fixture = JSON.parse(
       readFileSync(
-        fileURLToPath(new URL("../../fixtures/best_clips.json", import.meta.url)),
+        fileURLToPath(
+          new URL("../../fixtures/best_clips.json", import.meta.url),
+        ),
         "utf8",
       ),
     ) as {
@@ -997,11 +1018,46 @@ describe("bestClips (#333 / #442)", () => {
 describe("showcaseBySpecies (#551)", () => {
   it("groups rows per species in slot order and drops malformed ones", () => {
     const out = showcaseBySpecies([
-      { species_sci: "A", slot: 3, clip: "a3.wav", confidence: 0.8, vocal_fill: 0.3, ts: 300 },
-      { species_sci: "A", slot: 1, clip: "a1.wav", confidence: 0.95, vocal_fill: 0.6, ts: 100 },
-      { species_sci: "B", slot: 1, clip: "b1.wav", confidence: null, vocal_fill: null, ts: null },
-      { species_sci: "A", slot: 2, clip: null, confidence: 0.9, vocal_fill: 0.5, ts: 200 },
-      { species_sci: "A", slot: 4, clip: "a4.wav", confidence: 0.9, vocal_fill: 0.5, ts: 400 },
+      {
+        species_sci: "A",
+        slot: 3,
+        clip: "a3.wav",
+        confidence: 0.8,
+        vocal_fill: 0.3,
+        ts: 300,
+      },
+      {
+        species_sci: "A",
+        slot: 1,
+        clip: "a1.wav",
+        confidence: 0.95,
+        vocal_fill: 0.6,
+        ts: 100,
+      },
+      {
+        species_sci: "B",
+        slot: 1,
+        clip: "b1.wav",
+        confidence: null,
+        vocal_fill: null,
+        ts: null,
+      },
+      {
+        species_sci: "A",
+        slot: 2,
+        clip: null,
+        confidence: 0.9,
+        vocal_fill: 0.5,
+        ts: 200,
+      },
+      {
+        species_sci: "A",
+        slot: 4,
+        clip: "a4.wav",
+        confidence: 0.9,
+        vocal_fill: 0.5,
+        ts: 400,
+      },
     ]);
     expect(out.A.map((s) => s.slot)).toEqual([1, 3]);
     expect(out.A[0]).toEqual({
@@ -1083,6 +1139,55 @@ describe("shapeRoster", () => {
       // First contact is untouched -- the historical record keeps its place.
       first_clip: "amcrest/100-Northern_Cardinal.wav",
     });
+  });
+  it("takes the best recording from the showcase's slot 1 when there is one (#855)", () => {
+    // bestClips would crown the 0.95 row, but its file was pruned; the pass
+    // ranks only clips on disk and keeps what it picks.
+    const roster = shapeRoster(
+      life.slice(0, 1),
+      [
+        {
+          species_sci: "Cardinalis cardinalis",
+          ts: 500,
+          confidence: 0.95,
+          clip: "amcrest/500-Northern_Cardinal.wav",
+        },
+      ],
+      null,
+      {
+        "Cardinalis cardinalis": [
+          {
+            slot: 1,
+            clip: "amcrest/900-Northern_Cardinal.wav",
+            confidence: 0.93,
+            vocal_fill: 0.4,
+            ts: 900,
+          },
+          { slot: 2, clip: "b.wav", confidence: 0.9, vocal_fill: 0.5, ts: 200 },
+        ],
+      },
+    );
+    expect(roster[0]).toMatchObject({
+      best_clip: "amcrest/900-Northern_Cardinal.wav",
+      best_confidence: 0.93,
+      best_ts: 900,
+    });
+  });
+  it("falls back to bestClips when the showcase has no slot 1 (#855)", () => {
+    const roster = shapeRoster(
+      life.slice(0, 1),
+      [
+        {
+          species_sci: "Cardinalis cardinalis",
+          ts: 500,
+          confidence: 0.95,
+          clip: "amcrest/500-Northern_Cardinal.wav",
+        },
+      ],
+      null,
+      { "Cardinalis cardinalis": [] },
+    );
+    expect(roster[0].best_clip).toBe("amcrest/500-Northern_Cardinal.wav");
   });
   it("carries the showcase onto the entry, empty when the pass never ran (#551)", () => {
     const withShowcase = shapeRoster(life.slice(0, 1), [], null, {
@@ -1375,7 +1480,10 @@ describe("reconcileRail", () => {
       [tile("A", "American Robin", 1)],
       [entry("B", "Blue Jay", 5, 1)],
     );
-    expect(next).toEqual([tile("A", "American Robin", 1), tile("B", "Blue Jay", 1)]);
+    expect(next).toEqual([
+      tile("A", "American Robin", 1),
+      tile("B", "Blue Jay", 1),
+    ]);
   });
   it("picks up a common-name correction from the store", () => {
     const next = reconcileRail(
@@ -1793,8 +1901,7 @@ describe("hourBuckets", () => {
       expect(bars).toHaveLength(Math.round((to - from) / 3600));
       for (let i = 1; i < bars.length; i++)
         expect(bars[i].ts).toBeGreaterThan(bars[i - 1].ts);
-      for (const b of bars)
-        expect(new Date(b.ts * 1000).getMinutes()).toBe(0);
+      for (const b of bars) expect(new Date(b.ts * 1000).getMinutes()).toBe(0);
     };
     it("tiles a spring-forward day without skipping an hour", () => {
       // US spring-forward 2026: March 8 (noon's month is 0-based).
@@ -1830,8 +1937,7 @@ describe("visitHourTicks", () => {
 
   it("marks every sixth local hour across the window", () => {
     const ticks = visitHourTicks(ts0, ts1);
-    for (const t of ticks)
-      expect(new Date(t.ts * 1000).getHours() % 6).toBe(0);
+    for (const t of ticks) expect(new Date(t.ts * 1000).getHours() % 6).toBe(0);
     // Both edges excluded -- a gridline on the frame is just the frame --
     // so 48 hours from noon gives 18/00/06/12/18/00/06, not nine.
     expect(ticks).toHaveLength(7);
@@ -1939,9 +2045,7 @@ describe("detectionFromRow", () => {
         wind_suspect: 1,
         rms: 0.013,
       }),
-    ).toEqual(
-      bird({ wind_suspect: true, rms: 0.013 }),
-    );
+    ).toEqual(bird({ wind_suspect: true, rms: 0.013 }));
   });
   it("keeps a pruned-era NULL rms and clip honest", () => {
     const e = detectionFromRow({
@@ -2203,7 +2307,11 @@ describe("yardRecords", () => {
   });
   it("streak ends today or survives an unfinished today", () => {
     const now = at(2026, 7, 20);
-    const heardToday = [at(2026, 7, 18, 7), at(2026, 7, 19, 7), at(2026, 7, 20, 7)];
+    const heardToday = [
+      at(2026, 7, 18, 7),
+      at(2026, 7, 19, 7),
+      at(2026, 7, 20, 7),
+    ];
     expect(yardRecords(heardToday, now).streak).toBe(3);
     // Not heard *yet* today: the streak through yesterday still stands.
     const throughYesterday = [at(2026, 7, 18, 7), at(2026, 7, 19, 7)];
@@ -2217,7 +2325,11 @@ describe("yardRecords", () => {
   });
   it("counts the longest silence in whole days, the ongoing one included", () => {
     const now = at(2026, 7, 20);
-    const gapInside = [at(2026, 7, 1, 7), at(2026, 7, 11, 7), at(2026, 7, 20, 7)];
+    const gapInside = [
+      at(2026, 7, 1, 7),
+      at(2026, 7, 11, 7),
+      at(2026, 7, 20, 7),
+    ];
     expect(yardRecords(gapInside, now).longestSilenceDays).toBe(10);
     // A bird gone twelve days: the silence running NOW is the record.
     const goneQuiet = [at(2026, 7, 1, 7), at(2026, 7, 8, 12)];
@@ -2385,7 +2497,9 @@ describe("rhythmCellExplain", () => {
 });
 
 describe("weatherChips", () => {
-  const stats = (over: Partial<NonNullable<AnalysisStats["weather"]>> = {}) => ({
+  const stats = (
+    over: Partial<NonNullable<AnalysisStats["weather"]>> = {},
+  ) => ({
     weather: {
       enough: true,
       conditions: [
@@ -2519,16 +2633,16 @@ describe("rareReturns (#549)", () => {
   it("the visit cap is inclusive at five", () => {
     const five = rare("five", "Five Timer", 5, now - 3600);
     const six = rare("six", "Six Timer", 6, now - 3600);
-    expect(rareReturns([five, six], now, since).map((e) => e.species_sci)).toEqual(
-      ["five"],
-    );
+    expect(
+      rareReturns([five, six], now, since).map((e) => e.species_sci),
+    ).toEqual(["five"]);
   });
   it("a return older than the window is no longer news", () => {
     const stale = rare("stale", "Stale", 2, now - RARE_RETURN_WINDOW_S - 1);
     const edge = rare("edge", "Edge", 2, now - RARE_RETURN_WINDOW_S);
-    expect(rareReturns([stale, edge], now, since).map((e) => e.species_sci)).toEqual(
-      ["edge"],
-    );
+    expect(
+      rareReturns([stale, edge], now, since).map((e) => e.species_sci),
+    ).toEqual(["edge"]);
   });
   it("hands lifers and week-old newcomers to New Arrivals", () => {
     const newcomer = {
@@ -2555,7 +2669,9 @@ describe("rareReturns (#549)", () => {
     expect(rareReturns([hit], now, now - 13 * DAY)).toEqual([]);
     expect(rareReturns([hit], now, null)).toEqual([]);
     // Fourteen days exactly: mature.
-    expect(rareReturns([hit], now, now - RARE_RETURN_MATURITY_S)).toHaveLength(1);
+    expect(rareReturns([hit], now, now - RARE_RETURN_MATURITY_S)).toHaveLength(
+      1,
+    );
   });
   it("ignores an entry with no last visit on record", () => {
     const bare = entry("bare", "Bare", 2, 0, 0, now - 30 * DAY) as RosterEntry;
@@ -2621,7 +2737,14 @@ describe("rare-return notice helpers (#549)", () => {
   const echo = (ts: number) => `@${ts}`;
   it("builds the strip notice: the bird is the title, the stamp is the kind", () => {
     const e = {
-      ...entry("Dryocopus pileatus", "Pileated Woodpecker", 3, 1, 1, 1_690_000_000),
+      ...entry(
+        "Dryocopus pileatus",
+        "Pileated Woodpecker",
+        3,
+        1,
+        1,
+        1_690_000_000,
+      ),
       last_ts: 1_700_000_000,
       image_file: "Dryocopus_pileatus.jpg",
     } as RosterEntry;
@@ -2653,7 +2776,11 @@ describe("rare-return notice helpers (#549)", () => {
     expect(n.species_sci).toBe("Columba livia");
   });
   it("the moment is the visit's opening, null when the roster has none (#602)", () => {
-    const e = entry("Dryocopus pileatus", "Pileated Woodpecker", 3) as RosterEntry;
+    const e = entry(
+      "Dryocopus pileatus",
+      "Pileated Woodpecker",
+      3,
+    ) as RosterEntry;
     expect(rareReturnNotice({ ...e, last_ts: 1_700_000_500 }, echo).ts).toBe(
       1_700_000_500,
     );
@@ -2685,8 +2812,12 @@ describe("new best recording (#447 Phase 2)", () => {
     ({
       ...e,
       showcase: [
-        ...(s2 ? [{ slot: 2, clip: s2, confidence: 0.88, vocal_fill: 0.5, ts: 1 }] : []),
-        ...(s3 ? [{ slot: 3, clip: s3, confidence: 0.81, vocal_fill: 0.4, ts: 2 }] : []),
+        ...(s2
+          ? [{ slot: 2, clip: s2, confidence: 0.88, vocal_fill: 0.5, ts: 1 }]
+          : []),
+        ...(s3
+          ? [{ slot: 3, clip: s3, confidence: 0.81, vocal_fill: 0.4, ts: 2 }]
+          : []),
       ],
     }) as RosterEntry;
   const change = (slot: number, sci: string) =>
@@ -2711,7 +2842,12 @@ describe("new best recording (#447 Phase 2)", () => {
   it("a new champion path fires; a same-path rewrite stays silent", () => {
     const seed = championPaths(hydrated);
     const later = [
-      champ("Cardinalis cardinalis", "Northern Cardinal", "amcrest/900-NC.wav", 0.97),
+      champ(
+        "Cardinalis cardinalis",
+        "Northern Cardinal",
+        "amcrest/900-NC.wav",
+        0.97,
+      ),
       // Same path, better number: the in-place rewrite case, quiet in v1.
       champ("Turdus migratorius", "American Robin", "amcrest/200-AR.wav", 0.99),
       champ("Strix varia", "Barred Owl", null, null),
@@ -2751,8 +2887,14 @@ describe("new best recording (#447 Phase 2)", () => {
       change(2, "Turdus migratorius"),
       change(3, "Cardinalis cardinalis"),
     ]);
-    expect(got[0]).toMatchObject({ clip: "amcrest/950-AR.wav", confidence: 0.88 });
-    expect(got[1]).toMatchObject({ clip: "amcrest/960-NC.wav", confidence: 0.81 });
+    expect(got[0]).toMatchObject({
+      clip: "amcrest/950-AR.wav",
+      confidence: 0.88,
+    });
+    expect(got[1]).toMatchObject({
+      clip: "amcrest/960-NC.wav",
+      confidence: 0.81,
+    });
   });
 
   it("a slot filling for the first time is the showcase growing, not news", () => {
@@ -2766,7 +2908,12 @@ describe("new best recording (#447 Phase 2)", () => {
     const seed = championPaths([show(hydrated[0], "amcrest/050-NC.wav", null)]);
     const later = [
       show(
-        champ("Cardinalis cardinalis", "Northern Cardinal", "amcrest/900-NC.wav", 0.97),
+        champ(
+          "Cardinalis cardinalis",
+          "Northern Cardinal",
+          "amcrest/900-NC.wav",
+          0.97,
+        ),
         "amcrest/100-NC.wav", // yesterday's champion, demoted
         null,
       ),
@@ -2789,11 +2936,21 @@ describe("new best recording (#447 Phase 2)", () => {
 
   it("builds the strip notice keyed by species + clip path, carrying the clip", () => {
     const e = {
-      ...champ("Cardinalis cardinalis", "Northern Cardinal", "amcrest/900-NC.wav", 0.973),
+      ...champ(
+        "Cardinalis cardinalis",
+        "Northern Cardinal",
+        "amcrest/900-NC.wav",
+        0.973,
+      ),
       image_file: "Cardinalis_cardinalis.jpg",
     } as RosterEntry;
     expect(
-      newBestNotice({ entry: e, slot: 1, clip: "amcrest/900-NC.wav", confidence: 0.973 }),
+      newBestNotice({
+        entry: e,
+        slot: 1,
+        clip: "amcrest/900-NC.wav",
+        confidence: 0.973,
+      }),
     ).toEqual({
       id: newBestNoticeId("Cardinalis cardinalis", "amcrest/900-NC.wav"),
       kind: "new_best",
@@ -2807,12 +2964,17 @@ describe("new best recording (#447 Phase 2)", () => {
       ts: 1000,
     });
     const owl = champ("Strix varia", "Barred Owl", "b.wav", null);
-    expect(newBestNotice({ entry: owl, slot: 2, clip: "b2.wav", confidence: null })).toMatchObject({
+    expect(
+      newBestNotice({ entry: owl, slot: 2, clip: "b2.wav", confidence: null }),
+    ).toMatchObject({
       title: "We've captured a new call from the Barred Owl!",
       body: "a new second call for its showcase · press play to hear it",
       clip: "b2.wav",
     });
-    expect(newBestNotice({ entry: owl, slot: 3, clip: "b3.wav", confidence: 0.8 }).body).toBe(
+    expect(
+      newBestNotice({ entry: owl, slot: 3, clip: "b3.wav", confidence: 0.8 })
+        .body,
+    ).toBe(
       "a new third call for its showcase · confidence 0.80 · press play to hear it",
     );
   });
@@ -2822,25 +2984,50 @@ describe("new best recording (#447 Phase 2)", () => {
       ...champ("Strix varia", "Barred Owl", "b.wav"),
       best_ts: 1_700_000_100,
       showcase: [
-        { slot: 2, clip: "b2.wav", confidence: 0.8, vocal_fill: null, ts: 1_700_000_200 },
-        { slot: 3, clip: "b3.wav", confidence: 0.7, vocal_fill: null, ts: null },
+        {
+          slot: 2,
+          clip: "b2.wav",
+          confidence: 0.8,
+          vocal_fill: null,
+          ts: 1_700_000_200,
+        },
+        {
+          slot: 3,
+          clip: "b3.wav",
+          confidence: 0.7,
+          vocal_fill: null,
+          ts: null,
+        },
       ],
     } as RosterEntry;
-    expect(newBestNotice({ entry: e, slot: 1, clip: "b.wav", confidence: 0.9 }).ts).toBe(
-      1_700_000_100,
-    );
-    expect(newBestNotice({ entry: e, slot: 2, clip: "b2.wav", confidence: 0.8 }).ts).toBe(
-      1_700_000_200,
-    );
-    expect(newBestNotice({ entry: e, slot: 3, clip: "b3.wav", confidence: 0.7 }).ts).toBeNull();
+    expect(
+      newBestNotice({ entry: e, slot: 1, clip: "b.wav", confidence: 0.9 }).ts,
+    ).toBe(1_700_000_100);
+    expect(
+      newBestNotice({ entry: e, slot: 2, clip: "b2.wav", confidence: 0.8 }).ts,
+    ).toBe(1_700_000_200);
+    expect(
+      newBestNotice({ entry: e, slot: 3, clip: "b3.wav", confidence: 0.7 }).ts,
+    ).toBeNull();
     const bare = { ...e, best_ts: null, showcase: [] } as RosterEntry;
-    expect(newBestNotice({ entry: bare, slot: 1, clip: "b.wav", confidence: 0.9 }).ts).toBeNull();
-    expect(newBestNotice({ entry: bare, slot: 2, clip: "x.wav", confidence: null }).ts).toBeNull();
+    expect(
+      newBestNotice({ entry: bare, slot: 1, clip: "b.wav", confidence: 0.9 })
+        .ts,
+    ).toBeNull();
+    expect(
+      newBestNotice({ entry: bare, slot: 2, clip: "x.wav", confidence: null })
+        .ts,
+    ).toBeNull();
   });
 
   it("merging keeps one notice per species, newest champion winning, arrival order kept", () => {
     const nb = (sci: string, common: string, clip: string) =>
-      newBestNotice({ entry: champ(sci, common, clip), slot: 1, clip, confidence: 0.9 });
+      newBestNotice({
+        entry: champ(sci, common, clip),
+        slot: 1,
+        clip,
+        confidence: 0.9,
+      });
     const a1 = nb("A", "Alpha", "a1.wav");
     const b1 = nb("B", "Beta", "b1.wav");
     const a2 = nb("A", "Alpha", "a2.wav");
@@ -2857,7 +3044,12 @@ describe("desk-check samples: ?notice=<kinds> (#447)", () => {
   const now = 1_700_000_000;
   const yard = [
     { ...entry("Zz", "Zebra Finch", 40, 0, 1, 0), image_file: null },
-    { ...entry("Cc", "Carolina Wren", 300, 0, 1, 1_650_000_000), image_file: "Cc.jpg", best_clip: "c.wav", best_confidence: 0.91 },
+    {
+      ...entry("Cc", "Carolina Wren", 300, 0, 1, 1_650_000_000),
+      image_file: "Cc.jpg",
+      best_clip: "c.wav",
+      best_confidence: 0.91,
+    },
     { ...entry("Aa", "Acadian Flycatcher", 1, 0, 0, 0), image_file: null },
   ] as RosterEntry[];
   const echo = (ts: number) => `@${ts}`;
@@ -2907,7 +3099,9 @@ describe("desk-check samples: ?notice=<kinds> (#447)", () => {
       ...DEMO_NOTICE_KINDS,
     ]);
     expect(
-      demoNoticesFor("new_best, new_best,demo", yard, now, echo).map((n) => n.id),
+      demoNoticesFor("new_best, new_best,demo", yard, now, echo).map(
+        (n) => n.id,
+      ),
     ).toEqual(["demo:new_best", "demo:announcement-strip"]);
   });
   it("every sample is stamped `now`, so the flag desk-checks the moment line (#602)", () => {
@@ -2916,7 +3110,12 @@ describe("desk-check samples: ?notice=<kinds> (#447)", () => {
     }
   });
   it("sample ids never collide with a real notice's dismiss key", () => {
-    const real = newBestNotice({ entry: yard[1], slot: 1, clip: "c.wav", confidence: 0.91 });
+    const real = newBestNotice({
+      entry: yard[1],
+      slot: 1,
+      clip: "c.wav",
+      confidence: 0.91,
+    });
     const sample = sampleNotice("new_best", yard[1], now, echo);
     expect(sample?.id).not.toBe(real.id);
   });
@@ -2965,9 +3164,9 @@ describe("aviaryTitle (station H1)", () => {
 
 describe("announcement strip helpers (#447 Phase 1)", () => {
   it("builds stable new-best and dismiss keys", () => {
-    expect(newBestNoticeId("Cardinalis cardinalis", "house/1-Cardinal.wav")).toBe(
-      "new_best:Cardinalis cardinalis:house/1-Cardinal.wav",
-    );
+    expect(
+      newBestNoticeId("Cardinalis cardinalis", "house/1-Cardinal.wav"),
+    ).toBe("new_best:Cardinalis cardinalis:house/1-Cardinal.wav");
     expect(noticeDismissKey("new_best:x:y")).toBe(
       "aviary.notice.dismissed.new_best:x:y",
     );
@@ -3062,7 +3261,11 @@ describe("announcement strip helpers (#447 Phase 1)", () => {
 
     it("keeps queue order within a kind and leaves its input alone", () => {
       const queue = [rare(3), rare(1), rare(2)];
-      expect(ids(noticeChain(queue, none, 3).chain)).toEqual(["r3", "r1", "r2"]);
+      expect(ids(noticeChain(queue, none, 3).chain)).toEqual([
+        "r3",
+        "r1",
+        "r2",
+      ]);
       expect(ids(queue)).toEqual(["r3", "r1", "r2"]);
       expect(noticeChain([], none, 3)).toEqual({ chain: [], cut: [] });
     });
@@ -3098,19 +3301,31 @@ describe("species mask", () => {
   ];
 
   it("maskPayloadFrom: a missing or malformed meta row is no mask", () => {
-    expect(maskPayloadFrom(undefined, mask)).toEqual({ mask: null, species: [] });
+    expect(maskPayloadFrom(undefined, mask)).toEqual({
+      mask: null,
+      species: [],
+    });
     expect(maskPayloadFrom(null, mask)).toEqual({ mask: null, species: [] });
     expect(
-      maskPayloadFrom({ ts: 1, week: 43, status: "partial", error: null }, mask),
+      maskPayloadFrom(
+        { ts: 1, week: 43, status: "partial", error: null },
+        mask,
+      ),
     ).toEqual({ mask: null, species: [] });
     expect(
-      maskPayloadFrom({ ts: null, week: 43, status: "masked", error: null }, mask),
+      maskPayloadFrom(
+        { ts: null, week: 43, status: "masked", error: null },
+        mask,
+      ),
     ).toEqual({ mask: null, species: [] });
   });
 
   it("maskPayloadFrom: masked carries the rows, unmasked carries none", () => {
     expect(
-      maskPayloadFrom({ ts: 1700, week: 43, status: "masked", error: null }, mask),
+      maskPayloadFrom(
+        { ts: 1700, week: 43, status: "masked", error: null },
+        mask,
+      ),
     ).toEqual({
       mask: { ts: 1700, week: 43, status: "masked", error: null },
       species: mask,
@@ -3238,7 +3453,6 @@ describe("species mask", () => {
   });
 });
 
-
 // --- the on-demand refresh (#613) ---------------------------------------------
 
 describe("refreshUrl", () => {
@@ -3276,12 +3490,15 @@ describe("refreshStep", () => {
   });
 
   it("fails on a refusal, a failed job, or the deadline", () => {
-    expect(refreshStep(writing, { type: "refused", busy: true }, 1001))
-      .toEqual({ kind: "failed", reason: "busy", at: 1001 });
-    expect(refreshStep(writing, { type: "refused", busy: false }, 1001))
-      .toEqual({ kind: "failed", reason: "model", at: 1001 });
-    expect(refreshStep(writing, { type: "status", state: "failed" }, 1040))
-      .toEqual({ kind: "failed", reason: "model", at: 1040 });
+    expect(refreshStep(writing, { type: "refused", busy: true }, 1001)).toEqual(
+      { kind: "failed", reason: "busy", at: 1001 },
+    );
+    expect(
+      refreshStep(writing, { type: "refused", busy: false }, 1001),
+    ).toEqual({ kind: "failed", reason: "model", at: 1001 });
+    expect(
+      refreshStep(writing, { type: "status", state: "failed" }, 1040),
+    ).toEqual({ kind: "failed", reason: "model", at: 1040 });
     expect(
       refreshStep(writing, { type: "tick" }, 1000 + REFRESH_DEADLINE_S),
     ).toBe(writing);
@@ -3296,10 +3513,12 @@ describe("refreshStep", () => {
 
   it("offers the control again after the hold", () => {
     const failed: RefreshUi = { kind: "failed", reason: "model", at: 2000 };
-    expect(refreshStep(failed, { type: "tick" }, 2000 + REFRESH_HOLD_S - 1))
-      .toBe(failed);
-    expect(refreshStep(failed, { type: "tick" }, 2000 + REFRESH_HOLD_S))
-      .toEqual(idle);
+    expect(
+      refreshStep(failed, { type: "tick" }, 2000 + REFRESH_HOLD_S - 1),
+    ).toBe(failed);
+    expect(
+      refreshStep(failed, { type: "tick" }, 2000 + REFRESH_HOLD_S),
+    ).toEqual(idle);
   });
 
   it("ignores status and refusals when nothing is being written", () => {
@@ -3324,7 +3543,6 @@ describe("refreshLabel", () => {
     );
   });
 });
-
 
 // --- the field journal (#614) -------------------------------------------------
 
@@ -3377,9 +3595,9 @@ describe("fieldNote (#626)", () => {
     expect(old?.title).toBe("the rhythm");
     expect(old?.text).toBe("r\nw");
     expect(old?.ts).toBeNull();
-    expect(fieldNote({ entries: [], weather: "w", fallback: true })?.author).toBe(
-      "plain record",
-    );
+    expect(
+      fieldNote({ entries: [], weather: "w", fallback: true })?.author,
+    ).toBe("plain record");
   });
   it("is null without any prose", () => {
     expect(fieldNote({ entries: [] })).toBeNull();
@@ -3402,8 +3620,12 @@ describe("rhythmCaption (#626)", () => {
     ).toBe("busiest 12am–3am");
   });
   it("is null without a window or a histogram", () => {
-    expect(rhythmCaption({ hours: Array(24).fill(0), peak_window: null })).toBeNull();
-    expect(rhythmCaption({ peak_window: { start_hour: 6, end_hour: 9 } })).toBeNull();
+    expect(
+      rhythmCaption({ hours: Array(24).fill(0), peak_window: null }),
+    ).toBeNull();
+    expect(
+      rhythmCaption({ peak_window: { start_hour: 6, end_hour: 9 } }),
+    ).toBeNull();
     expect(rhythmCaption(null)).toBeNull();
   });
 });
@@ -3553,7 +3775,10 @@ describe("fun facts (#422)", () => {
     // The first day >= DAY0 whose slot is the shared one, and the same
     // slot one cycle later.
     let day = DAY0;
-    while (((day % FACT_CYCLE_DAYS) + FACT_CYCLE_DAYS) % FACT_CYCLE_DAYS !== target)
+    while (
+      ((day % FACT_CYCLE_DAYS) + FACT_CYCLE_DAYS) % FACT_CYCLE_DAYS !==
+      target
+    )
       day++;
     const first = factOfTheDay(pool, life, "house", day)?.fact.id;
     const second = factOfTheDay(pool, life, "house", day + FACT_CYCLE_DAYS)
@@ -3620,32 +3845,47 @@ describe("fun facts (#422)", () => {
     // event is on screen, so dismissing the event reveals it.
     const { chain } = noticeChain([rare, fact], () => false, NOTICE_CHAIN_CAP);
     expect(pickVisibleNotice(chain, () => false)?.id).toBe("r1");
-    expect(pickVisibleNotice(chain, (id) => id === "r1")?.id).toBe(
-      fact.id,
-    );
+    expect(pickVisibleNotice(chain, (id) => id === "r1")?.id).toBe(fact.id);
   });
 });
 
 describe("weekIndex (#697)", () => {
   it("turns over between a Sunday and the Monday after it", () => {
-    expect(weekIndex(new Date(2026, 10, 23))).toBe(weekIndex(new Date(2026, 10, 22)) + 1);
+    expect(weekIndex(new Date(2026, 10, 23))).toBe(
+      weekIndex(new Date(2026, 10, 22)) + 1,
+    );
   });
 
   it("holds from the first minute of Monday to the last of Sunday", () => {
     const week = weekIndex(new Date(2026, 10, 16, 0, 0, 0));
-    for (let d = 0; d < 7; d++) expect(weekIndex(new Date(2026, 10, 16 + d, 12))).toBe(week);
+    for (let d = 0; d < 7; d++)
+      expect(weekIndex(new Date(2026, 10, 16 + d, 12))).toBe(week);
     expect(weekIndex(new Date(2026, 10, 22, 23, 59, 59))).toBe(week);
   });
 
   it("keeps counting across New Year and a daylight-saving change", () => {
-    expect(weekIndex(new Date(2027, 0, 4))).toBe(weekIndex(new Date(2026, 11, 28)) + 1);
-    expect(weekIndex(new Date(2027, 0, 1))).toBe(weekIndex(new Date(2026, 11, 28)));
-    expect(weekIndex(new Date(2026, 2, 9))).toBe(weekIndex(new Date(2026, 2, 2)) + 1);
+    expect(weekIndex(new Date(2027, 0, 4))).toBe(
+      weekIndex(new Date(2026, 11, 28)) + 1,
+    );
+    expect(weekIndex(new Date(2027, 0, 1))).toBe(
+      weekIndex(new Date(2026, 11, 28)),
+    );
+    expect(weekIndex(new Date(2026, 2, 9))).toBe(
+      weekIndex(new Date(2026, 2, 2)) + 1,
+    );
   });
 });
 
 describe("pickCover (#697)", () => {
-  const all = ["Cardinalis cardinalis", "Poecile atricapillus", "Sitta carolinensis", "Cyanocitta cristata", "Zenaida macroura", "Haemorhous mexicanus", "Spinus tristis"].map((id) => ({ id }));
+  const all = [
+    "Cardinalis cardinalis",
+    "Poecile atricapillus",
+    "Sitta carolinensis",
+    "Cyanocitta cristata",
+    "Zenaida macroura",
+    "Haemorhous mexicanus",
+    "Spinus tristis",
+  ].map((id) => ({ id }));
   const monday = new Date(2026, 10, 16);
   const mondayOf = (week: number) => new Date(2026, 0, 5 + 7 * week);
 
@@ -3670,13 +3910,17 @@ describe("pickCover (#697)", () => {
 
   it("holds one pick from Monday to Sunday", () => {
     const pick = pickCover(all, monday);
-    for (let d = 0; d < 7; d++) expect(pickCover(all, new Date(2026, 10, 16 + d, 13, 30))).toBe(pick);
+    for (let d = 0; d < 7; d++)
+      expect(pickCover(all, new Date(2026, 10, 16 + d, 13, 30))).toBe(pick);
   });
 
   it("never shows the same one two weeks running, whatever the size", () => {
     for (let size = 2; size <= all.length; size++) {
       const some = all.slice(0, size);
-      for (let w = 0; w < 160; w++) expect(pickCover(some, mondayOf(w + 1))).not.toBe(pickCover(some, mondayOf(w)));
+      for (let w = 0; w < 160; w++)
+        expect(pickCover(some, mondayOf(w + 1))).not.toBe(
+          pickCover(some, mondayOf(w)),
+        );
     }
   });
 
@@ -3688,7 +3932,8 @@ describe("pickCover (#697)", () => {
       while (weekIndex(mondayOf(start)) % size !== 0) start++;
       for (let round = 0; round < 6; round++) {
         const shown = new Set<unknown>();
-        for (let t = 0; t < size; t++) shown.add(pickCover(some, mondayOf(start + round * size + t)));
+        for (let t = 0; t < size; t++)
+          shown.add(pickCover(some, mondayOf(start + round * size + t)));
         expect(shown.size).toBe(size);
       }
     }
@@ -3722,7 +3967,14 @@ describe("archivePills", () => {
     expect(r.more).toBe(2);
   });
   it("a query shows its matches, plus the selection, and no toggle", () => {
-    const r = archivePills(order, roster, new Set([order[0]]), "wood", false, 2);
+    const r = archivePills(
+      order,
+      roster,
+      new Set([order[0]]),
+      "wood",
+      false,
+      2,
+    );
     expect(r.shown).toEqual([order[0], order[2], order[3]]);
     expect(r.matches).toBe(2);
     expect(r.more).toBe(0);
