@@ -17,9 +17,11 @@ import {
   entranceSide,
   fitBox,
   flutterBeats,
+  nextCall,
   pinchZoom,
   preenPose,
   settleTurn,
+  songPauseMs,
   wheelZoom,
   wrapAngle,
   ZOOM_MAX,
@@ -27,6 +29,41 @@ import {
 } from "./speciesBird";
 import { birdShow, DRESSED_SPECIES } from "./feederSpecies";
 import cards from "../data/species-cards.json";
+
+describe("Sing to Me", () => {
+  const calls = ["best", "second", "third"];
+
+  it("starts with the best call and can take either alternate next", () => {
+    const start = nextCall(calls, [], 0.9);
+    expect(start).toEqual(["best"]);
+    expect(nextCall(calls, start, 0)[0]).toBe("second");
+    expect(nextCall(calls, start, 0.9)[0]).toBe("third");
+  });
+
+  it("uses every call once a round without repeating across the boundary", () => {
+    let round: string[] = [];
+    for (const draw of [0.1, 0.8, 0.4, 0.7]) {
+      const previous = round[0];
+      for (let i = 0; i < calls.length; i++) {
+        round = nextCall(calls, round, draw);
+        if (i === 0) expect(round[0]).not.toBe(previous);
+      }
+      expect(new Set(round)).toEqual(new Set(calls));
+    }
+  });
+
+  it("can repeat a lone recording and drops unavailable calls", () => {
+    expect(nextCall(["best"], ["best"], 0.7)).toEqual(["best"]);
+    expect(nextCall(["second", "third"], ["best"], 0)[0]).toBe("second");
+    expect(nextCall([], ["best"], 0)).toEqual([]);
+  });
+
+  it("varies the gap between finished calls", () => {
+    expect(songPauseMs(0)).toBe(1500);
+    expect(songPauseMs(0.5)).toBe(3250);
+    expect(songPauseMs(1)).toBe(5000);
+  });
+});
 
 describe("species card downloads", () => {
   const folder = join(__dirname, "../public/species-cards");

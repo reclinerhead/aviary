@@ -21,12 +21,16 @@ type Props = {
   /** The clip the page is playing, or null; and the element playing it. */
   playing: string | null;
   audio: () => HTMLAudioElement | null;
+  singing: boolean;
+  onSing?: () => void;
 };
 
 /** A keypress turns the bird this share of the stage's width. */
 const KEY_TURN_PX = 0.08;
 
-export function SpeciesBird({ sci, common, playing, audio }: Props) {
+const ACTION = "stamp min-h-10 w-28 whitespace-nowrap rounded border border-linebright bg-[#101b16]/90 px-1 text-[10px] text-ink enabled:hover:bg-panel-2";
+
+export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Props) {
   const choices = plumageChoices(sci);
   const [plumage, setPlumage] = useState(choices?.[0]);
   const [spread, setSpread] = useState(false);
@@ -152,6 +156,9 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     };
   }, [sci, choices]);
 
+  // Reuse just the small beak tracks for the profile's repeated calls.
+  // Raw and enhanced recordings have different URLs and different envelopes.
+  const tracks = useRef(new Map<string, { track: Float32Array; durationS: number }>());
   // Sing along with the page's recording: the same beak track the feeder
   // makes from a clip, read against the player's own clock.
   useEffect(() => {
@@ -165,12 +172,18 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     const learn = async () => {
       const src = a.currentSrc || a.src;
       if (!src) return;
+      const cached = tracks.current.get(src);
+      if (cached) {
+        stage.current?.sing({ ...cached, clock: () => a.currentTime });
+        return;
+      }
       try {
         const [{ bandEnvelope, beakTrack }, res] = await Promise.all([import("@/lib/feeder"), fetch(src)]);
         if (!res.ok || dead) return;
         const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await res.arrayBuffer());
         if (dead) return;
         const track = beakTrack(bandEnvelope(sound.getChannelData(0), sound.sampleRate));
+        tracks.current.set(src, { track, durationS: sound.duration });
         stage.current?.sing({ track, durationS: sound.duration, clock: () => a.currentTime });
       } catch {
         // No beak to follow: the bird just carries on.
@@ -267,16 +280,28 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
         }`}
       />
       {state === "ready" && (
-        <button
-          type="button"
-          className="stamp absolute top-0 right-1 min-h-10 rounded border border-linebright bg-[#101b16]/90 px-2 text-[10px] text-ink hover:bg-panel-2"
-          onClick={() => {
-            stage.current?.setWings(!spread);
-            setSpread(!spread);
-          }}
-        >
-          {!spread ? "Spread wings" : birdShow(sci).kind === "flier" ? "Resume flight" : "Fold wings"}
-        </button>
+        <div className="absolute top-0 right-1 flex gap-2">
+          <button
+            type="button"
+            className={`${ACTION} disabled:opacity-50 data-[singing=true]:border-led data-[singing=true]:text-led`}
+            data-singing={singing}
+            disabled={!onSing}
+            title={!onSing ? "No recordings available" : undefined}
+            onClick={onSing}
+          >
+            {singing ? "Stop singing" : "Sing to Me"}
+          </button>
+          <button
+            type="button"
+            className={ACTION}
+            onClick={() => {
+              stage.current?.setWings(!spread);
+              setSpread(!spread);
+            }}
+          >
+            {!spread ? "Spread wings" : birdShow(sci).kind === "flier" ? "Resume flight" : "Fold wings"}
+          </button>
+        </div>
       )}
       {state === "ready" && choices && (
         <div role="group" aria-label="Plumage" className="absolute inset-x-2 bottom-1 mx-auto flex max-w-75 rounded border border-linebright bg-[#101b16]/95 p-0.5">

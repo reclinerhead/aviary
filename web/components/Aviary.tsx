@@ -98,6 +98,7 @@ import {
   NOTICE_KIND_INK,
   type NoticeInk,
   championPaths,
+  slotPaths,
   demoNoticesFor,
   mergeNewBestNotices,
   newBestChanges,
@@ -147,6 +148,7 @@ import {
 } from "@/lib/quiz";
 import { FeederNoteBox } from "@/components/FeederNoteBox";
 import { SpeciesBird } from "@/components/SpeciesBird";
+import { nextCall, songPauseMs } from "@/lib/speciesBird";
 import cards from "@/data/species-cards.json";
 import { plumageChoices } from "@/lib/feederSpecies";
 import { VisitsChart } from "@/components/VisitsChart";
@@ -413,7 +415,7 @@ type ClipPlayer = {
   // deliberately waits for the next clip.
   gain: number;
   setGain: (v: number) => void;
-  toggle: (clip: string) => void;
+  toggle: (clip: string, skipEnhanced?: boolean) => void;
   // The element doing the playing, or null before the first clip: the
   // species page's bird (#812) sings along with it.
   element: () => HTMLAudioElement | null;
@@ -564,7 +566,7 @@ function useClipPlayer(): ClipPlayer {
   );
 
   const toggle = useCallback(
-    (clip: string) => {
+    (clip: string, skipEnhanced = false) => {
       let a = audioRef.current;
       if (!a) {
         a = new Audio();
@@ -602,11 +604,12 @@ function useClipPlayer(): ClipPlayer {
       // is idempotent and cheap, so ask every time rather than tracking.
       if (ctxRef.current?.state === "suspended") void ctxRef.current.resume();
       if (playingRef.current === clip) {
+        attemptRef.current?.abort();
         a.pause();
         stop(null);
         return;
       }
-      start(a, clip, enhancedRef.current);
+      start(a, clip, enhancedRef.current && !skipEnhanced);
     },
     [start, stop],
   );
@@ -639,6 +642,7 @@ function useClipPlayer(): ClipPlayer {
 
   useEffect(
     () => () => {
+      attemptRef.current?.abort();
       audioRef.current?.pause();
       audioRef.current = null;
       // The context holds an OS audio handle; closing it releases the
@@ -663,6 +667,53 @@ function useClipPlayer(): ClipPlayer {
     setGain,
     toggle,
     element,
+  };
+}
+
+/** Sing to Me uses the profile's one player. The last call stays in the
+ * round through the quiet gap, when the player itself has no lit slot. */
+function useSpeciesPlayer(entry: RosterEntry | null) {
+  const player = useClipPlayer();
+  const { playing, faded, rawOnly, toggle } = player;
+  const calls = useMemo(
+    () => entry ? [...new Set(slotPaths(entry))].filter((clip) => clip && !faded.has(clip)) : [],
+    [entry, faded],
+  );
+  const [round, setRound] = useState<string[]>([]);
+  const singing = round.length > 0 && calls.length > 0;
+
+  // Only schedule after the clip ends (or both renderings fail). Changing
+  // the gain, turning the bird or swapping plumage leaves the timer alone.
+  useEffect(() => {
+    if (!singing || playing) return;
+    const timer = window.setTimeout(() => {
+      const next = nextCall(calls, round, Math.random());
+      setRound(next);
+      // Avoid a fresh 404 on every repeat. A manual play still checks again.
+      toggle(next[0], rawOnly.has(next[0]));
+    }, songPauseMs(Math.random()));
+    return () => window.clearTimeout(timer);
+  }, [singing, playing, calls, round, rawOnly, toggle]);
+
+  return {
+    ...player,
+    singing,
+    canSing: calls.length > 0,
+    toggleSinging() {
+      if (singing) {
+        setRound([]);
+        if (playing) toggle(playing);
+      } else if (calls.length) {
+        // Start in the click itself so mobile browsers allow the first play.
+        setRound([calls[0]]);
+        if (playing !== calls[0]) toggle(calls[0]);
+      }
+    },
+    toggle(clip: string) {
+      // A manual choice takes over even during a pause.
+      setRound([]);
+      toggle(clip);
+    },
   };
 }
 
@@ -3590,7 +3641,7 @@ export function SpeciesProfile({
   const [draftIgnore, setDraftIgnore] = useState(false);
   const [draftMapOverride, setDraftMapOverride] = useState(false);
   const router = useRouter();
-  const player = useClipPlayer();
+  const player = useSpeciesPlayer(entry);
   // A note being written under the bird (#810): the rail stops matching
   // the hero's height and grows, so the bird keeps its size.
   const [noting, setNoting] = useState(false);
@@ -4220,6 +4271,8 @@ export function SpeciesProfile({
                 common={entry?.species_common ?? sci}
                 playing={player.playing}
                 audio={player.element}
+                singing={player.singing}
+                onSing={player.canSing ? player.toggleSinging : undefined}
               />
             </div>
             {/* "Something not quite right?" (#818; #810, #814), the feeder card's

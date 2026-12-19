@@ -4,6 +4,23 @@
 // that needs no WebGL, so it can be tested. It imports nothing, so the
 // species page carries none of the feeder until the bird is on screen.
 
+/** One round visits every playable recording once. At the boundary
+ * avoid the previous call too, unless this bird has only one recording.
+ * The current call comes first, with the rest of the round behind it. */
+export function nextCall(calls: string[], round: string[], random: number): string[] {
+  if (!calls.length) return [];
+  if (!round.length) return [calls[0]];
+  const remaining = calls.filter((clip) => !round.includes(clip));
+  const options = remaining.length ? remaining : calls.filter((clip) => clip !== round[0]);
+  const clip = options[Math.floor(random * options.length)] ?? calls[0];
+  return remaining.length ? [clip, ...round] : [clip];
+}
+
+/** Silence after a whole recording, independent of the recording's length. */
+export function songPauseMs(random: number): number {
+  return 1500 + 3500 * random;
+}
+
 // --- Turning it round by hand --------------------------------------------------
 
 /** A drag across the whole stage turns the bird this far, radians. */
