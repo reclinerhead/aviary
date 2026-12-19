@@ -271,13 +271,13 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
         </button>
       )}
       {state === "ready" && choices && (
-        <div role="group" aria-label="Plumage" className="absolute bottom-1 left-1/2 flex -translate-x-1/2 rounded border border-linebright bg-[#101b16]/95 p-0.5">
+        <div role="group" aria-label="Plumage" className="absolute inset-x-2 bottom-1 mx-auto flex max-w-75 rounded border border-linebright bg-[#101b16]/95 p-0.5">
           {choices.map((choice) => (
             <button
               type="button"
               key={choice}
               aria-pressed={plumage === choice}
-              className="stamp min-h-10 whitespace-nowrap rounded-sm px-2 text-[10px] sm:px-4 sm:text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
+              className="stamp min-h-10 grow whitespace-nowrap rounded-sm px-2 text-[10px] sm:text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
               onClick={() => {
                 stage.current?.setPlumage(choice);
                 setPlumage(choice);

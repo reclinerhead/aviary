@@ -760,9 +760,9 @@ function GainControl({ player }: { player: ClipPlayer }) {
  * outgrow the 340px rail, so there the gain steps take a second right-
  * aligned line -- decided by the viewport at layout, never re-decided while
  * you watch (house rule #1 governs shifts, not breakpoints). */
-function AudioControls({ player }: { player: ClipPlayer }) {
+function AudioControls({ player, centered = false }: { player: ClipPlayer; centered?: boolean }) {
   return (
-    <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+    <span className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${centered ? "justify-center" : "justify-end"}`}>
       <EnhanceToggle player={player} />
       <GainControl player={player} />
     </span>
@@ -4239,9 +4239,9 @@ export function SpeciesProfile({
                 recordings in the hero; and the full record, this species
                 pre-filtered (#276): the archive opens with this bird's
                 filter pill already lit. */}
-            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-2">
-              <AudioControls player={player} />
-              <div className="stamp flex flex-col items-start gap-1 text-[10px] text-inkdim">
+            <div className="flex flex-col items-center gap-3 px-2 pb-2 pt-3">
+              <AudioControls player={player} centered />
+              <div className="stamp flex flex-col items-center gap-1 text-center text-[10px] text-inkdim">
                 <Link
                   href={`/aviary/events?species=${encodeURIComponent(sci)}`}
                   className="transition-colors hover:text-squirrel"
