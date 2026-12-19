@@ -46,10 +46,12 @@
   "Junco hyemalis": {
     "forms": {
       "slate-colored": {
-        "paint": "dark-eyed-junco-slate.png"
+        "paint": "dark-eyed-junco-slate.png",
+        "weight": 5
       },
       "red-backed": {
         "paint": "dark-eyed-junco-red.png",
+        "weight": 1,
         "colors": {
           "back": "#a95f3b",
           "breast": "#b3b2b5",

@@ -1,5 +1,5 @@
 import { isGround, PERCHES, type FeederBird } from "./feeder";
-import { allowsCompanion, plumageChoices } from "./feederSpecies";
+import { allowsCompanion, plumageChoices, plumageWeights } from "./feederSpecies";
 
 // A visual choice, never a claim about the singer. Draw once per arrival.
 // A replay supplies the original timestamp instead of the playback clock.
@@ -9,7 +9,21 @@ export function visitPlumage(sci: string, timestamp: number): { primary: string;
   // Mix the timestamp so consecutive arrivals and regular intervals vary.
   let n = Math.imul(timestamp ^ (timestamp >>> 16), 0x45d9f3b);
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
-  const index = (n >>> 0) % choices.length;
+  let index = (n >>> 0) % choices.length;
+  // Forms with unequal weights (#878) turn up in proportion to them. With
+  // equal weights the draw above stands, as it did before there were any.
+  const weights = plumageWeights(sci);
+  if (weights && weights.some((w) => w !== weights[0])) {
+    let left = ((n >>> 0) / 4294967296) * weights.reduce((sum, w) => sum + w, 0);
+    index = weights.length - 1;
+    for (let i = 0; i < weights.length; i++) {
+      left -= weights[i];
+      if (left < 0) {
+        index = i;
+        break;
+      }
+    }
+  }
   const primary = choices[index];
   if (choices.length === 2 && allowsCompanion(sci) && (n >>> 0) < 0x40000000) {
     return { primary, companion: choices[1 - index] };
