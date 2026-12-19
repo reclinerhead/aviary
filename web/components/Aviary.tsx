@@ -147,6 +147,7 @@ import {
 } from "@/lib/quiz";
 import { FeederNoteBox } from "@/components/FeederNoteBox";
 import { SpeciesBird } from "@/components/SpeciesBird";
+import { plumageChoices } from "@/lib/feederSpecies";
 import { VisitsChart } from "@/components/VisitsChart";
 import { WinterScene } from "@/components/Winter";
 
@@ -3518,6 +3519,20 @@ type Analysis = {
   entries: JournalEntry[];
 };
 
+// The species page's bird panel has a floor of its own (#881), so a short
+// description cannot squash it: about 520 px of stage, 680 px of panel,
+// less on a short screen (never under the old 480 px), and a plumage
+// toggle's 48 px on top. The stage's floor is the same room, kept while a
+// note is being written. Whole class names, for Tailwind to find.
+const RAIL_FLOOR = {
+  plain: "lg:min-h-[max(480px,min(680px,calc(100dvh-2rem)))]",
+  forms: "lg:min-h-[max(528px,min(728px,calc(100dvh-2rem)))]",
+};
+const STAGE_FLOOR = {
+  plain: "lg:min-h-[max(320px,min(520px,calc(100dvh-12rem)))]",
+  forms: "lg:min-h-[max(368px,min(568px,calc(100dvh-12rem)))]",
+};
+
 export function SpeciesProfile({
   sci,
   stationName,
@@ -3576,6 +3591,8 @@ export function SpeciesProfile({
   // A note being written under the bird (#810): the rail stops matching
   // the hero's height and grows, so the bird keeps its size.
   const [noting, setNoting] = useState(false);
+  // A species with a plumage toggle gets the toggle's height on top (#881).
+  const forms = !!plumageChoices(sci);
 
   // Escape cancels the confirm -- the overlays' idiom -- but never an
   // in-flight delete, which has no honest way to be called back.
@@ -4169,11 +4186,16 @@ export function SpeciesProfile({
               child is absolutely positioned -- so the grid row is sized by
               the hero alone and the bird then fills it exactly, bottom
               edges flush. The minimum keeps a short hero from squashing
-              the bird. Below lg the panels stack and the stage has a fixed
-              height of its own. */}
-          <div className="relative lg:min-h-[480px]">
+              the bird (#881): it is the room a long description gives,
+              about 520 px of stage, so a two-line description draws the
+              bird as large as a long one, and the hero stretches to match.
+              A short screen caps it, down to the old 480 px, so the whole
+              panel can be seen at once. A plumage toggle adds its own
+              48 px rather than taking them from the bird. Below lg the
+              panels stack and the stage has a fixed height of its own. */}
+          <div className={`relative flex flex-col ${forms ? RAIL_FLOOR.forms : RAIL_FLOOR.plain}`}>
           <section
-            className={`panel flex flex-col rounded-sm border border-line bg-panel ${noting ? "" : "lg:absolute lg:inset-0"}`}
+            className={`panel flex flex-1 flex-col rounded-sm border border-line bg-panel ${noting ? "" : "lg:absolute lg:inset-0"}`}
           >
             <PanelLabel
               title="At the Feeder"
@@ -4184,7 +4206,9 @@ export function SpeciesProfile({
               }
             />
             <div
-              className={`h-[340px] min-h-0 px-2 sm:h-[400px] ${noting ? "lg:h-[400px]" : "lg:h-auto lg:flex-1"}`}
+              className={`min-h-0 px-2 lg:h-auto lg:flex-1 ${forms ? "h-[388px] sm:h-[448px]" : "h-[340px] sm:h-[400px]"} ${
+                noting ? (forms ? STAGE_FLOOR.forms : STAGE_FLOOR.plain) : ""
+              }`}
             >
               <SpeciesBird
                 sci={sci}
