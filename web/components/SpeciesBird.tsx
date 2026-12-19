@@ -156,6 +156,12 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
     };
   }, [sci, choices]);
 
+  // Keep the wings free of idle stretches even while the beak track is
+  // loading, or between recordings in a round of Sing to Me.
+  useEffect(() => {
+    if (state === "ready" && stage.current) stage.current.playback = singing || playing !== null;
+  }, [state, singing, playing]);
+
   // Reuse just the small beak tracks for the profile's repeated calls.
   // Raw and enhanced recordings have different URLs and different envelopes.
   const tracks = useRef(new Map<string, { track: Float32Array; durationS: number }>());

@@ -21,10 +21,13 @@ import {
   nextCall,
   pinchZoom,
   preenPose,
+  restingWings,
   settleTurn,
   songPauseMs,
   songPose,
   wheelZoom,
+  wingExtension,
+  wingStretch,
   wrapAngle,
   ZOOM_MAX,
   ZOOM_MIN,
@@ -108,6 +111,44 @@ describe("singing posture", () => {
     };
     expect(run(30).lift).toBeCloseTo(run(120).lift, 6);
     expect(run(30).accent).toBeCloseTo(run(120).accent, 6);
+  });
+});
+
+describe("idle wing stretches", () => {
+  it("waits 14 to 30 seconds, opens, holds for three seconds and folds before the next wait", () => {
+    expect(restingWings(0, 1).until).toBe(30);
+    const rest = restingWings(0, 0);
+    const draw = () => 0.5;
+    expect(wingStretch(rest, 13.99, true, draw)).toBe(rest);
+    const opening = wingStretch(rest, 14, true, draw);
+    expect(opening.out).toBe(true);
+    expect(wingExtension(0, opening.out, 0.7)).toBe(1);
+    expect(wingStretch(opening, 17.69, true, draw)).toBe(opening);
+    const folding = wingStretch(opening, 17.7, true, draw);
+    expect(folding.out).toBe(false);
+    expect(wingExtension(1, folding.out, 0.7)).toBe(0);
+    expect(folding.until).toBeCloseTo(17.7 + 0.7 + 22);
+  });
+
+  it("waits for other poses to finish and gives way if a recording starts", () => {
+    const rest = restingWings(0, 0);
+    const draw = () => 0;
+    expect(wingStretch(rest, 19, false, draw)).toBe(rest);
+    const opening = wingStretch(rest, 20, true, draw);
+    expect(opening.out).toBe(true);
+    const folding = wingStretch(opening, 20.35, false, draw);
+    expect(folding.out).toBe(false);
+    expect(folding.until).toBeCloseTo(20.35 + 0.7 + 14);
+  });
+
+  it("keeps both manual positions indefinitely and reverses smoothly mid-fold", () => {
+    const manual = { out: true, until: null };
+    const half = wingExtension(1, false, 0.35);
+    expect(half).toBeCloseTo(0.5);
+    expect(wingExtension(half, manual.out, 0.07)).toBeCloseTo(0.6);
+    expect(wingStretch(manual, 100, false, () => 0)).toBe(manual);
+    const folded = { out: false, until: null };
+    expect(wingStretch(folded, 200, true, () => 0)).toBe(folded);
   });
 });
 

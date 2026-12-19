@@ -53,6 +53,36 @@ export function songPauseMs(random: number): number {
   return 1500 + 3500 * random;
 }
 
+// --- Wing stretches -------------------------------------------------------------
+
+/** Only the viewer can take over indefinitely. Both button positions
+ * have a null deadline, including after the viewer folds the wings. */
+export type WingStretch = { out: boolean; until: number | null };
+const WING_MOVE_S = 0.7;
+const WING_HOLD_S = 3;
+
+export function restingWings(now: number, random: number): WingStretch {
+  return { out: false, until: now + 14 + random * 16 };
+}
+
+/** Wait for a break between other poses. Yield an automatic stretch to
+ * playback. Draw the next interval only once, as the wings start folding. */
+export function wingStretch(wings: WingStretch, now: number, free: boolean, random: () => number): WingStretch {
+  if (wings.until === null) return wings;
+  if (wings.out) {
+    if (!free || now >= wings.until) return restingWings(now + WING_MOVE_S, random());
+  } else if (free && now >= wings.until) {
+    return { out: true, until: now + WING_MOVE_S + WING_HOLD_S };
+  }
+  return wings;
+}
+
+/** The same travel in either direction, even if a click reverses it.
+ * Each model eases this progress into its own pose. */
+export function wingExtension(current: number, out: boolean, dt: number): number {
+  return Math.min(1, Math.max(0, current + (out ? dt : -dt) / WING_MOVE_S));
+}
+
 // --- Turning it round by hand --------------------------------------------------
 
 /** A drag across the whole stage turns the bird this far, radians. */
