@@ -77,6 +77,9 @@ export type SpeciesLook = {
    * data/feeder-paint.json. Drawn over the feather regions in place of
    * the colours and marks, which stay as the fallback. */
   paint?: string;
+  /** Every painted variant (#869), the first being `paint`. A visiting
+   * bird wears one of them, by weight: see pickPaint(). */
+  paints?: readonly PaintVariant[];
   crest?: boolean;
   /** Size against the plain bird (a sparrow-sized 1). Kept gentle: a true
    * crow beside a true chickadee would not fit one feeder. */
@@ -112,17 +115,58 @@ const HEX = /^#[0-9a-f]{6}$/i;
 /** A paint file's name: a PNG directly in public/models/, nothing else. */
 const PAINT_FILE = /^[a-z0-9-]+\.png$/;
 
-/** The painted songbirds (#867): scientific name to texture file, from
- * data/feeder-paint.json. A new painted species is its PNG and one line
- * there. A name that is not a plain PNG file name is dropped. */
-export const PAINTS: ReadonlyMap<string, string> = new Map(
-  Object.entries(paintTable as Record<string, unknown>).filter(
-    (row): row is [string, string] => typeof row[1] === "string" && PAINT_FILE.test(row[1]),
-  ),
+/** One painted plumage of a species: its file, and how often a visiting
+ * bird wears it, against the species' other variants. */
+export type PaintVariant = { file: string; weight: number };
+
+/** A species has at most this many painted variants (#869). */
+export const MAX_PAINT_VARIANTS = 3;
+
+/** One line of data/feeder-paint.json as variants: a file name alone is
+ * one variant; a list is up to three of `{ file, weight }`. Anything that
+ * is not a plain PNG file name is dropped, as is a weight that is not a
+ * positive number (a missing weight is 1). */
+function paintVariants(row: unknown): PaintVariant[] {
+  const rows = typeof row === "string" ? [{ file: row }] : Array.isArray(row) ? row : [];
+  const variants: PaintVariant[] = [];
+  for (const r of rows as { file?: unknown; weight?: unknown }[]) {
+    if (!r || typeof r.file !== "string" || !PAINT_FILE.test(r.file)) continue;
+    const weight = r.weight === undefined ? 1 : r.weight;
+    if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) continue;
+    variants.push({ file: r.file, weight });
+  }
+  return variants.slice(0, MAX_PAINT_VARIANTS);
+}
+
+/** The painted songbirds (#867): scientific name to its texture files,
+ * from data/feeder-paint.json. A new painted species is its PNG and one
+ * line there. A species may have up to three variants (#869): a male, a
+ * female, a regional form. The first listed is the one the looks sheet
+ * and the species page show. */
+export const PAINTS: ReadonlyMap<string, readonly PaintVariant[]> = new Map(
+  Object.entries(paintTable as Record<string, unknown>)
+    .map(([species, row]) => [species, paintVariants(row)] as const)
+    .filter(([, variants]) => variants.length > 0),
 );
 
 /** Each paint file once, for the stage to fetch. */
-export const PAINT_FILES: readonly string[] = [...new Set(PAINTS.values())];
+export const PAINT_FILES: readonly string[] = [...new Set([...PAINTS.values()].flatMap((v) => v.map((x) => x.file)))];
+
+/** The file one bird of this look wears (#869). `at` is that bird's own
+ * number in [0, 1), fixed for its visit, so it keeps its plumage while it
+ * is here and a replay shows the same bird. Variants turn up in
+ * proportion to their weights; a look with one is always that one. */
+export function pickPaint(look: SpeciesLook, at: number): string | undefined {
+  const variants = look.paints;
+  if (!variants || variants.length < 2) return look.paint;
+  const total = variants.reduce((sum, v) => sum + v.weight, 0);
+  let left = Math.min(Math.max(at, 0), 1) * total;
+  for (const v of variants) {
+    left -= v.weight;
+    if (left < 0) return v.file;
+  }
+  return variants[variants.length - 1].file;
+}
 
 /** An entry as the stage wants it. The table is checked where it is
  * written and again in CI; this still drops anything the model has no
@@ -139,8 +183,11 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
     if (typeof color === "string" && HEX.test(color)) marks[mark] = color;
   }
   const look: SpeciesLook = { colors, marks, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
-  const paint = PAINTS.get(entry.species_sci);
-  if (paint) look.paint = paint;
+  const paints = PAINTS.get(entry.species_sci);
+  if (paints) {
+    look.paint = paints[0].file;
+    look.paints = paints;
+  }
   return look;
 }
 

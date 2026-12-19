@@ -101,8 +101,11 @@ import {
   PLAIN_LOOK,
   DRESSED_SPECIES,
   LOOK_ENTRIES,
+  MAX_PAINT_VARIANTS,
   PAINTS,
   PAINT_FILES,
+  pickPaint,
+  type SpeciesLook,
   flyKind,
   groundKind,
   wingEdgeColor,
@@ -530,27 +533,60 @@ describe("demoSong", () => {
 });
 
 describe("the paint list (#867)", () => {
-  it("names a species with a look, and a 512 px PNG that is there", () => {
-    expect(PAINTS.get("Cyanocitta cristata")).toBe("blue-jay.png");
-    // Every row of the file is kept: none was dropped for a bad name.
-    expect(PAINTS.size).toBe(Object.keys(paintTable).length);
+  it("names a species with a look, and 512 px PNGs that are there", () => {
+    expect(PAINTS.get("Cyanocitta cristata")).toEqual([{ file: "blue-jay.png", weight: 1 }]);
     expect(PAINT_FILES.length).toBeGreaterThan(0);
-    for (const [species, file] of PAINTS) {
+    // Every row of the file is kept whole: nothing dropped for a bad name,
+    // a bad weight, or being a fourth variant.
+    const rows = paintTable as Record<string, unknown>;
+    expect(PAINTS.size).toBe(Object.keys(rows).length);
+    for (const [species, variants] of PAINTS) {
+      const row = rows[species];
+      expect(variants.length, species).toBe(Array.isArray(row) ? row.length : 1);
+      expect(variants.length, species).toBeLessThanOrEqual(MAX_PAINT_VARIANTS);
+      expect(new Set(variants.map((v) => v.file)).size, species).toBe(variants.length);
       expect(DRESSED_SPECIES, species).toContain(species);
       // The paint is laid out for the songbird, not the walkers' or fliers' models.
       expect(groundKind(species), species).toBeNull();
       expect(flyKind(species), species).toBeNull();
-      const png = readFileSync(join(__dirname, "../public/models", file));
-      expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)], file).toEqual([512, 512]);
+      for (const { file } of variants) {
+        const png = readFileSync(join(__dirname, "../public/models", file));
+        expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)], file).toEqual([512, 512]);
+      }
     }
+  });
+
+  it("gives each visiting bird one variant, by weight (#869)", () => {
+    const one: SpeciesLook = { colors: {}, paint: "a.png", paints: [{ file: "a.png", weight: 1 }] };
+    for (const at of [0, 0.5, 0.999]) expect(pickPaint(one, at)).toBe("a.png");
+    expect(pickPaint({ colors: {}, paint: "a.png" }, 0.7)).toBe("a.png");
+    expect(pickPaint(PLAIN_LOOK, 0.3)).toBeUndefined();
+    const three: SpeciesLook = {
+      colors: {},
+      paint: "a.png",
+      paints: [
+        { file: "a.png", weight: 6 },
+        { file: "b.png", weight: 3 },
+        { file: "c.png", weight: 1 },
+      ],
+    };
+    expect(pickPaint(three, 0)).toBe("a.png");
+    expect(pickPaint(three, 0.59)).toBe("a.png");
+    expect(pickPaint(three, 0.61)).toBe("b.png");
+    expect(pickPaint(three, 0.89)).toBe("b.png");
+    expect(pickPaint(three, 0.91)).toBe("c.png");
+    expect(pickPaint(three, 1)).toBe("c.png");
+    const seen = { "a.png": 0, "b.png": 0, "c.png": 0 } as Record<string, number>;
+    for (let i = 0; i < 1000; i++) seen[pickPaint(three, i / 1000)!]++;
+    expect(seen).toEqual({ "a.png": 600, "b.png": 300, "c.png": 100 });
   });
 });
 
 describe("speciesLook", () => {
   it("dresses a known species and leaves a stranger plain", () => {
     expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, paint: "blue-jay.png" });
-    expect(DRESSED_SPECIES.filter((id) => speciesLook(id).paint)).toEqual([...PAINTS.keys()]);
+    expect(DRESSED_SPECIES.filter((id) => speciesLook(id).paint).sort()).toEqual([...PAINTS.keys()].sort());
     expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
     expect(DRESSED_SPECIES).toContain("Cyanocitta cristata");
   });

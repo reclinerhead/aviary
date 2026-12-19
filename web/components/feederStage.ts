@@ -112,6 +112,7 @@ import {
   REGIONS,
   flyKind,
   groundKind,
+  pickPaint,
   speciesLook,
   wingEdgeColor,
   type FlyShape,
@@ -956,7 +957,10 @@ export class FeederStage {
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = source.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
+    // Which of its species' painted variants this visitor is (#869): its
+    // own draw, apart from `rnd`, so the rest of its visit is as before.
+    const variant = hash(`paint|${bird.species_sci}|${bird.arrived_ts}`) / 4294967296;
+    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages, variant));
     for (const m of materials) markAsBird(m);
     model.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.renderOrder = BIRD_ORDER;
@@ -1220,7 +1224,8 @@ export class FeederStage {
     if (!this.model || this.peeker || this.focus !== null) return false;
     const look = speciesLook(species_sci);
     const model = this.model.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
+    const variant = hash(`paint|${species_sci}|${seed}`) / 4294967296;
+    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages, variant));
     model.traverse((o) => {
       // It is beside the camera, nowhere near the feeder: its shadow is not
       // the feeder's to wear.
@@ -3681,9 +3686,16 @@ export async function loadPlumages(files: readonly string[] = PAINT_FILES): Prom
   return plumages;
 }
 
-/** The atlas a look is painted from, if it has one and it loaded. */
-export function plumageFor(look: SpeciesLook, plumages: ReadonlyMap<string, THREE.Texture>): THREE.Texture | undefined {
-  return look.paint ? plumages.get(look.paint) : undefined;
+/** The atlas a look is painted from, if it has one and it loaded. A
+ * species with variants (#869) gives each bird one by `at`, that bird's
+ * own number in [0, 1); without it, the first listed. */
+export function plumageFor(
+  look: SpeciesLook,
+  plumages: ReadonlyMap<string, THREE.Texture>,
+  at?: number,
+): THREE.Texture | undefined {
+  const file = at === undefined ? look.paint : pickPaint(look, at);
+  return file ? plumages.get(file) : undefined;
 }
 
 const painted = new Set(["back", "breast", "belly", "crown", "cheek", "throat",
