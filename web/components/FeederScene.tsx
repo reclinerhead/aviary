@@ -479,6 +479,8 @@ export function FeederScene({
     let demoSpecials: SpecialVisit[] = [];
     /** The special visitor being replayed, if the replay is one. */
     let special: SpecialVisit | null = null;
+    /** While a replay runs, the moment it lights the scene for (#858). */
+    let replayLitTs: number | null = null;
     let rosterTimer: ReturnType<typeof setTimeout> | null = null;
     /** When each bird next wants to sing, ms. Infinity: it is busy. */
     const due = new Map<string, number>();
@@ -750,12 +752,14 @@ export function FeederScene({
       quietSince = Date.now();
       setReplaying(null);
       setArrival(null);
+      const wasLit = special !== null || replayLitTs !== null;
+      replayLitTs = null;
       if (special) {
         special = null;
         setFeatured(null);
-        // Back to the hour it really is.
-        light();
       }
+      // Back to the hour it really is.
+      if (wasLit) light();
       // Whoever is really here comes in together.
       show({ birds: live, changes: live.map((bird) => ({ kind: "arrive" as const, bird })) }, 0.8);
     }
@@ -773,12 +777,14 @@ export function FeederScene({
       mode = "replay";
       setReplaying(period);
       setArrival(null);
-      // A special visitor is shown in the light of the hour it was heard,
-      // so a night bird comes in under the moon (#759).
-      const lit = special !== null || visit !== undefined;
+      // A replay is shown in the light of the hour it happened (#858): a
+      // noon visit watched in the evening is still noon. A special visitor
+      // in the light of the hour it was heard, so a night bird comes in
+      // under the moon (#759).
       special = visit ?? null;
+      replayLitTs = Math.round((period.start + period.end) / 2);
       setFeatured(special);
-      if (lit) light();
+      light();
       const cues = replayCues(period);
       cuesLeft = cues.length;
       replayTimers = cues.map((cue) =>
@@ -1383,10 +1389,12 @@ export function FeederScene({
     const light = () => {
       const sky = hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date()));
       // "Asleep", and no replay starting by itself, go by the real hour
-      // even while a special visitor's own hour is on screen.
+      // even while a replay's or a special visitor's own hour is on screen.
       dark = sky.night;
       setNight(sky.night);
-      stage.setSky(special ? skyAt(new Date(special.event.ts * 1000)) : sky);
+      // A review hour (?hour=) still wins over an ordinary replay's.
+      const shownTs = special ? special.event.ts : hour === null ? replayLitTs : null;
+      stage.setSky(shownTs !== null ? skyAt(new Date(shownTs * 1000)) : sky);
     };
     light();
 

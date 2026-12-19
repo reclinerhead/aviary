@@ -558,7 +558,14 @@ export class FeederStage {
   private skyDome: THREE.Mesh;
   private disc: THREE.Mesh;
   /** Shared by every bird's materials: the glow on their edges. */
-  private rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.45 } };
+  private rim: Rim = {
+    color: { value: new THREE.Color("#fff1d6") },
+    strength: { value: 0.45 },
+    front: { value: new THREE.Color(0, 0, 0) },
+  };
+  /** Birds flying over (#803) are far out past the feeder: the edge glow,
+   * but not the soft light from behind the viewer. */
+  private farRim: Rim = { color: this.rim.color, strength: this.rim.strength };
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private tmpColor = new THREE.Color();
@@ -677,6 +684,7 @@ export class FeederStage {
     this.fill.intensity = sky.fillStrength;
     this.rim.color.value.set(sky.rimColor);
     this.rim.strength.value = sky.rimStrength;
+    this.rim.front!.value.set(FRONT_COLOR).multiplyScalar(frontFor(sky.sunStrength, sky.fillStrength));
     const fog = this.scene.fog as THREE.Fog;
     fog.color.set(sky.fog);
     const see = visibility(this.weather);
@@ -1167,7 +1175,7 @@ export class FeederStage {
     const look = speciesLook(bird.species_sci);
     const birds: Flier[] = plan.mates.map(() => {
       const model = source.clone(true);
-      const materials = dressBird(model, look.colors, this.rim);
+      const materials = dressBird(model, look.colors, this.farRim);
       // The long neck is painted from the region the species names.
       const neck = materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
       const from = (kind.neck && look.colors[kind.neck]) || look.colors.back;
@@ -3388,8 +3396,10 @@ function flakeTexture(): THREE.Texture {
   return new THREE.CanvasTexture(canvas);
 }
 
-/** The rim light's colour and strength, shared by every bird's material. */
-export type Rim = { color: { value: THREE.Color }; strength: { value: number } };
+/** The rim light's colour and strength, shared by every bird's material.
+ * `front` is the soft light from behind the viewer (#858), its colour
+ * already scaled by its strength; none is no light. */
+export type Rim = { color: { value: THREE.Color }; strength: { value: number }; front?: { value: THREE.Color } };
 
 /** Give a copy of the model one species' colours: a flat material per
  * region, the model's own colour where the species names none.
@@ -3482,18 +3492,32 @@ function behindBirds(o: THREE.Object3D): void {
 
 /** Light the bird's edges: faces turned away from the viewer pick up the
  * rim colour, the way backlit feathers glow. Added to the stock Lambert
- * shader, so everything else about the material is three.js's own. */
+ * shader, so everything else about the material is three.js's own.
+ *
+ * And the soft front light (#858): a lamp somewhere behind the viewer,
+ * a little above and to the left, that lights only the birds. It is fixed
+ * to the camera, so it follows the view, and it casts no shadow. Its
+ * strength is in the units of a three.js light's intensity. */
 function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
+  const front = rim.front ?? { value: new THREE.Color(0, 0, 0) };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.rimColor = rim.color;
     shader.uniforms.rimStrength = rim.strength;
+    shader.uniforms.frontLight = front;
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;")
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;\nuniform vec3 frontLight;",
+      )
       .replace(
         "#include <emissivemap_fragment>",
         "#include <emissivemap_fragment>\n" +
           "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
-          "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );",
+          "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );\n" +
+          // Wrapped a little past the edge, so the light falls off softly
+          // rather than ending in a hard line across the bird.
+          `float frontFace = saturate( ( dot( normal, vec3( ${FRONT_DIR.join(", ")} ) ) + 0.3 ) / 1.3 );\n` +
+          "totalEmissiveRadiance += frontLight * frontFace * diffuseColor.rgb * RECIPROCAL_PI;",
       );
   };
   m.customProgramCacheKey = () => "feeder-rim";
@@ -3522,6 +3546,26 @@ function lerpAngle(a: number, b: number, t: number): number {
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
+}
+
+/** The soft front light's colour (#858): a little warm, like a porch lamp. */
+const FRONT_COLOR = "#fff1e0";
+
+/** Toward the front light, in the camera's frame (+z is toward the viewer):
+ * behind the viewer, a little up and to the left. */
+const FRONT_DIR = (() => {
+  const [x, y, z] = [-0.3, 0.45, 1];
+  const n = Math.hypot(x, y, z);
+  return [x / n, y / n, z / n].map((v) => v.toFixed(4));
+})();
+
+/** How strong the soft front light on the birds is for the hour's light
+ * (#858). None in bright sun, coming up as the day dims: dusk, dawn,
+ * overcast and night. Midday's sun and sky together are about 3.4,
+ * golden hour about 3.4, dusk about 1.9, night 1.7. */
+export function frontFor(sun: number, fill: number): number {
+  const dark = Math.min(1, Math.max(0, (3.2 - (sun + fill)) / 1.3));
+  return 1.3 * dark;
 }
 
 /** The spotlight on a tapped bird for the hour's light (#824): how strong,
