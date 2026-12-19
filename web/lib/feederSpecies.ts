@@ -107,42 +107,57 @@ export type LookEntry = {
 /** Every entry in the table, in the file's order (by scientific name). */
 export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
+export const FLICKER = "Colaptes auratus";
+
 const HEX = /^#[0-9a-f]{6}$/i;
 
 /** A paint file's name: a PNG directly in public/models/, nothing else. */
 const PAINT_FILE = /^[a-z0-9-]+\.png$/;
 
-/** Single paintings keep their short filename form. A pair shares the
- * species row, with optional region overrides for unpainted parts and
- * the fallback when the phone cannot fetch a texture. */
-export type Plumage = "male" | "female";
-type PaintEntry = string | {
-  male: string;
-  female: { paint: string; colors?: SpeciesLook["colors"] };
+/** The first form uses the species row as its fallback. Other forms can
+ * override colours and add or remove marks. Only explicit pairs can visit
+ * together. Labels come straight from the paint list. */
+type PaintForm = {
+  paint: string;
+  colors?: SpeciesLook["colors"];
+  marks?: Partial<Record<Mark, string | null>>;
 };
+type PaintEntry = string | { forms: Record<string, PaintForm>; companions?: boolean };
 const paintings: Record<string, PaintEntry> = paintTable;
-const pairs = new Map<string, { paint: string; colors: SpeciesLook["colors"] }>();
 const defaults = new Map<string, string>();
+const choices = new Map<string, readonly string[]>();
+const files = new Set<string>();
 for (const [sci, row] of Object.entries(paintings)) {
-  const file = typeof row === "string" ? row : row.male;
-  if (!PAINT_FILE.test(file)) continue;
-  defaults.set(sci, file);
-  if (typeof row !== "string" && PAINT_FILE.test(row.female.paint)) {
-    const colors: SpeciesLook["colors"] = {};
-    for (const region of REGIONS) {
-      const color = row.female.colors?.[region];
-      if (color && HEX.test(color)) colors[region] = color;
+  if (typeof row === "string") {
+    if (PAINT_FILE.test(row)) {
+      defaults.set(sci, row);
+      files.add(row);
     }
-    pairs.set(sci, { paint: row.female.paint, colors });
+    continue;
   }
+  const labels = Object.keys(row.forms).filter((label) => PAINT_FILE.test(row.forms[label].paint));
+  if (!labels.length) continue;
+  defaults.set(sci, row.forms[labels[0]].paint);
+  if (labels.length > 1) choices.set(sci, labels);
+  for (const label of labels) files.add(row.forms[label].paint);
 }
 
-export function hasPair(sci: string): boolean {
-  return pairs.has(sci);
+export function plumageChoices(sci: string): readonly string[] | undefined {
+  return choices.get(sci);
+}
+
+export function allowsCompanion(sci: string): boolean {
+  const row = paintings[sci];
+  return typeof row === "object" && row.companions === true;
+}
+
+/** Include a fly-by at the camera in the same limit as the feeder. */
+export function singleVisitor(sci: string): boolean {
+  return choices.has(sci) && !allowsCompanion(sci);
 }
 
 export const PAINTS: ReadonlyMap<string, string> = defaults;
-export const PAINT_FILES = [...new Set([...defaults.values(), ...Array.from(pairs.values(), (p) => p.paint)])];
+export const PAINT_FILES = [...files];
 
 /** An entry as the stage wants it. The table is checked where it is
  * written and again in CI; this still drops anything the model has no
@@ -167,10 +182,23 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
 const LOOKS: ReadonlyMap<string, SpeciesLook> = new Map(LOOK_ENTRIES.map((e) => [e.species_sci, lookFrom(e)]));
 
 /** The look for a species, by scientific name (the bird record's key). */
-export function speciesLook(species_sci: string, plumage: Plumage = "male"): SpeciesLook {
+export function speciesLook(species_sci: string, plumage?: string): SpeciesLook {
   const base = LOOKS.get(species_sci) ?? PLAIN_LOOK;
-  const alt = plumage === "female" && pairs.get(species_sci);
-  return alt ? { ...base, paint: alt.paint, colors: { ...base.colors, ...alt.colors } } : base;
+  const row = paintings[species_sci];
+  if (!plumage || typeof row !== "object" || !choices.get(species_sci)?.includes(plumage)) return base;
+  const form = row.forms[plumage];
+  const colors = { ...base.colors };
+  const marks = { ...base.marks };
+  for (const region of REGIONS) {
+    const color = form.colors?.[region];
+    if (color && HEX.test(color)) colors[region] = color;
+  }
+  for (const mark of MARKS) {
+    const color = form.marks?.[mark];
+    if (color === null) delete marks[mark];
+    else if (color && HEX.test(color)) marks[mark] = color;
+  }
+  return { ...base, paint: form.paint, colors, marks };
 }
 
 /** The species this box has heard that the table has no look for yet

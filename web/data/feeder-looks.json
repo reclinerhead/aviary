@@ -1854,7 +1854,7 @@
     {
       "species_sci": "Colaptes auratus",
       "species_common": "Northern Flicker",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
@@ -1868,14 +1868,14 @@
         "crown": "#8e8e93",
         "cheek": "#d8b8a0",
         "throat": "#dcbca6",
-        "eye": "#1c1b1e",
-        "beak": "#3a3a3e",
+        "eye": "#100e13",
+        "beak": "#2c3036",
         "crest": "#8e8e93",
         "wing": "#9a8266",
         "wingtip": "#6a5838",
         "tail": "#2a2622",
         "tailtip": "#1c1b1e",
-        "leg": "#9aa3ad"
+        "leg": "#7e7572"
       },
       "marks": {
         "moustache": "#1c1b1e",

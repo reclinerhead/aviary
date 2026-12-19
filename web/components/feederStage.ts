@@ -11,6 +11,7 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
+import { flickerFold, wingExtension } from "@/lib/flicker";
 import { sparePerch, visitPlumage } from "@/lib/feederPair";
 import { cloneBird, crestPitch, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
@@ -109,17 +110,18 @@ import {
 } from "@/lib/feederSnow";
 import {
   FLY_SHAPES,
+  FLICKER,
   MARK_PREFIX,
   PAINT_FILES,
   REGIONS,
   flyKind,
   groundKind,
   speciesLook,
+  singleVisitor,
   wingEdgeColor,
   type FlyShape,
   type GroundKind,
   type Mark,
-  type Plumage,
   type Region,
   type SpeciesLook,
 } from "@/lib/feederSpecies";
@@ -151,7 +153,7 @@ export type StageEvents = {
   onPerched?: (species_sci: string) => void;
   /** A bird has left. `overhead`: it went out over the viewer's head
    * (#848), so it may yet look in at the camera (#850). */
-  onGone?: (species_sci: string, overhead?: boolean) => void;
+  onGone?: (species_sci: string, overhead?: boolean, plumage?: string) => void;
   /** A pass over the yard (#803) has gone out of sight. */
   onFlownOver?: (species_sci: string) => void;
   /** Something on stage made a small sound (#782): the cage was pushed
@@ -416,6 +418,7 @@ const COMPANION = "@companion";
 
 type Actor = {
   key: string;
+  plumage?: string;
   bird: FeederBird;
   root: THREE.Group;
   parts: Parts;
@@ -974,8 +977,9 @@ export class FeederStage {
     }
   }
 
-  private land(bird: FeederBird, delayS: number, caption: string, swoop: boolean, key: string, plumage?: Plumage): void {
+  private land(bird: FeederBird, delayS: number, caption: string, swoop: boolean, key: string, plumage?: string): void {
     if (!this.model) return;
+    if (this.peeker?.species_sci === bird.species_sci && singleVisitor(bird.species_sci)) this.clearPeek();
     this.remove(key);
     // A bird given a spot on the ground (#794) has a model of its own and
     // comes in on foot.
@@ -1061,6 +1065,7 @@ export class FeederStage {
 
     this.actors.set(key, {
       key,
+      plumage,
       bird,
       root,
       parts,
@@ -1253,9 +1258,10 @@ export class FeederStage {
    * (lib/feederPeek.ts). It hangs off the camera, so it keeps its place in
    * the picture whatever the camera does. False when one cannot come: the
    * model is not here yet, one is already looking in, or a card is open. */
-  peek(species_sci: string, seed: number, edge?: PeekEdge): boolean {
+  peek(species_sci: string, seed: number, edge?: PeekEdge, plumage?: string): boolean {
+    if (singleVisitor(species_sci) && this.actors.has(species_sci)) return false;
     if (!this.model || this.peeker || this.focus !== null) return false;
-    const look = speciesLook(species_sci);
+    const look = speciesLook(species_sci, plumage);
     const model = cloneBird(this.model, species_sci);
     const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
     model.traverse((o) => {
@@ -2141,7 +2147,7 @@ export class FeederStage {
           const sci = a.bird.species_sci;
           const overhead = f.toFromEye !== undefined;
           this.remove(a.key);
-          if (a.key !== COMPANION) this.events.onGone?.(sci, overhead);
+          if (a.key !== COMPANION) this.events.onGone?.(sci, overhead, a.plumage);
           return;
         }
       }
@@ -2242,6 +2248,12 @@ export class FeederStage {
       bodyPitch = lerp(-0.5, CLING_BODY, c) + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
       headPitch = lerp(0.42, CLING_HEAD, c);
       tailPitch = lerp(0.22, CLING_TAIL, c);
+      if (a.bird.species_sci === FLICKER) {
+        bodyPitch -= 0.12 * (1 - c);
+        headPitch += 0.08 * (1 - c);
+        // Brace the stiff tail against the wire instead of trailing it behind.
+        tailPitch -= 0.39 * c;
+      }
       if (a.bird.species_sci === "Cardinalis cardinalis") {
         tailPitch += 0.17 * Math.max(0, Math.sin(this.clock * 0.9 + a.seed)) ** 12;
       }
@@ -3782,7 +3794,8 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
-      const map = from.map ?? (painted.has(name) || mesh.geometry.name === "cardinalCrest" ? plumage : null);
+      const customUV = mesh.geometry.name === "cardinalCrest" || mesh.geometry.name === "flickerBill";
+      const map = from.map ?? (painted.has(name) || customUV ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
         color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),
@@ -3796,7 +3809,8 @@ export function dressBird(
       }
       // The tom's bronze and blue-green breast shifts with the viewing angle.
       const iridescent = !!from.map && (name === "breast" || name === "back" || name === "wing");
-      addRim(lambert, rim, iridescent);
+      const extension = map && name.startsWith("wing") ? wingExtension(model) : undefined;
+      addRim(lambert, rim, iridescent, extension);
       m = lambert;
       made.set(name, m);
     }
@@ -3850,9 +3864,29 @@ function behindBirds(o: THREE.Object3D): void {
  * a little above and to the left, that lights only the birds. It is fixed
  * to the camera, so it follows the view, and it casts no shadow. Its
  * strength is in the units of a three.js light's intensity. */
-function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false): void {
+function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false, extension?: { value: number }): void {
   const front = rim.front ?? { value: new THREE.Color(0, 0, 0) };
   m.onBeforeCompile = (shader) => {
+    // The Flicker's folded wing rolls its underside outwards. Reveal
+    // the underwing from tip to root as the vanes clear the flank. The
+    // dorsal and ventral paintings are half an atlas apart. Only the
+    // transition samples both, with no extra draw call or texture.
+    if (extension) {
+      shader.uniforms.wingOpen = extension;
+      shader.fragmentShader = "uniform float wingOpen;\n" + shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        `vec2 dorsal = vec2(mod(vMapUv.x, 0.5), vMapUv.y);
+         if (wingOpen < 0.08) {
+           diffuseColor *= texture2D(map, dorsal);
+         } else if (wingOpen > 0.78) {
+           diffuseColor *= texture2D(map, vMapUv);
+         } else {
+           float tip = smoothstep(0.52, 0.98, vMapUv.y);
+           float reveal = smoothstep(0.45, 0.78, wingOpen + 0.37 * tip);
+           diffuseColor *= mix(texture2D(map, dorsal), texture2D(map, vMapUv), reveal);
+         }`,
+      );
+    }
     shader.uniforms.rimColor = rim.color;
     shader.uniforms.rimStrength = rim.strength;
     shader.uniforms.frontLight = front;
@@ -3875,7 +3909,7 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false): voi
           "totalEmissiveRadiance += frontLight * frontFace * diffuseColor.rgb * RECIPROCAL_PI;",
       );
   };
-  m.customProgramCacheKey = () => iridescent ? "feeder-rim-bronze" : "feeder-rim";
+  m.customProgramCacheKey = () => extension ? "feeder-rim-flicker" : iridescent ? "feeder-rim-bronze" : "feeder-rim";
 }
 
 /** A broad power stroke and a tighter recovery. The wrist trails the
@@ -3897,6 +3931,7 @@ export function poseWing(
   );
   arm.scale.set(lerp(1, FOLD_SCALE, fold), 1, lerp(1, FOLD_CHORD, fold));
   wrist.scale.z = lerp(1, 0.71, fold);
+  flickerFold(arm, wrist, fold);
   wrist.rotation.set(
     0.24 * recovery * open,
     sign * (-0.05 * fold + 0.58 * recovery * open),

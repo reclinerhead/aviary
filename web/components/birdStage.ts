@@ -18,7 +18,7 @@ import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
-import { birdShow, hasPair, speciesLook, type Plumage, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { FLICKER, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
@@ -96,12 +96,32 @@ export class BirdStage {
   private parts: Parts | null = null;
   private bodyRestY = 0;
   private plumages = new Map<string, THREE.Texture>();
-  private changePlumage?: (choice: Plumage) => void;
+  private wingsOut = false;
+  private extension = 0;
+  private changePlumage?: (choice: string) => void;
 
-  setPlumage(choice: Plumage): void {
+  setPlumage(choice: string): void {
     this.changePlumage?.(choice);
     this.draw();
   }
+
+  /** Hold the Flicker in a wing stretch so either side can be inspected.
+   * A stopped viewer (reduced motion) goes straight to the chosen pose. */
+  setWings(out: boolean): void {
+    if (this.species_sci !== FLICKER) return;
+    this.wingsOut = out;
+    if (out) {
+      this.peckT = this.preenT = -1;
+      this.hop = 1;
+      this.idle = 0;
+    }
+    if (!this.running) {
+      this.extension = out ? 1 : 0;
+      this.place();
+      this.step(0);
+    }
+  }
+
   private materials: THREE.Material[] = [];
   private settingMaterials: THREE.Material[] = [];
   private target = new THREE.Vector3();
@@ -178,8 +198,11 @@ export class BirdStage {
           ? FLIER_MODEL_URLS[this.show.fly.shape]
           : MODEL_URL;
     const files = this.look.paint ? [this.look.paint] : [];
-    const alternate = hasPair(this.species_sci) && speciesLook(this.species_sci, "female");
-    if (alternate && alternate.paint) files.push(alternate.paint);
+    const choices = plumageChoices(this.species_sci);
+    for (const choice of choices?.slice(1) ?? []) {
+      const file = speciesLook(this.species_sci, choice).paint;
+      if (file) files.push(file);
+    }
     const [gltf, plumages] = await Promise.all([
       new GLTFLoader().loadAsync(url),
       loadPlumages(files),
@@ -192,7 +215,7 @@ export class BirdStage {
     const source = gltf.scene.getObjectByName("bird") ?? gltf.scene;
     const model = cloneBird(source, this.species_sci);
     const dress = (look: SpeciesLook) => dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, plumages));
-    if (alternate) {
+    if (choices) {
       // Keep the rig, pose, zoom and audio clock. Restore the original materials
       // before dressing so a previous paint never becomes a baked-in map.
       const original = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
@@ -203,7 +226,7 @@ export class BirdStage {
         for (const m of this.materials) m.dispose();
         for (const [mesh, material] of original) {
           mesh.material = material;
-          mesh.visible = true;
+          if (material instanceof THREE.Material && material.name.startsWith(MARK_PREFIX)) mesh.visible = true;
         }
         this.materials = dress(speciesLook(this.species_sci, choice));
       };
@@ -290,6 +313,7 @@ export class BirdStage {
     const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
     this.half = { w, h: size.y / 2, d: size.z / 2 };
     if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
+    if (this.species_sci === FLICKER) this.half.w *= 1.15;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -346,15 +370,19 @@ export class BirdStage {
 
   /** The camera, on its sphere round the bird: tipped by the hand's tilt. */
   private place(): void {
-    this.distance = fitBox(this.half, FOV, this.aspect) * FRAME[this.show.kind] * this.zoom;
+    const rest = fitBox(this.half, FOV, this.aspect);
+    const t = this.extension;
+    // Pull back before the wrists pass their widest point.
+    const fit = t ? Math.max(rest, fitBox({ w: 1.88, h: 1.39, d: 0.94 }, FOV, this.aspect)) : rest;
+    this.distance = (rest + (fit - rest) * Math.sin(t * Math.PI / 2)) * FRAME[this.show.kind] * this.zoom;
     // A bird in the air is seen from a little above, wings spread.
     const tilt = (this.show.kind === "flier" ? 0.45 : 0.12) + this.turn.tilt;
     this.camera.position.set(
       this.target.x,
-      this.target.y + Math.sin(tilt) * this.distance,
+      this.target.y + 0.1 * t + Math.sin(tilt) * this.distance,
       this.target.z + Math.cos(tilt) * this.distance,
     );
-    this.camera.lookAt(this.target);
+    this.camera.lookAt(this.target.x, this.target.y + 0.1 * t, this.target.z);
   }
 
   // --- Asked of it by the page ------------------------------------------------
@@ -416,7 +444,11 @@ export class BirdStage {
   step(dt: number): void {
     if (!this.parts) return;
     this.clock += dt;
-    if (!this.held) {
+    if (this.extension !== (this.wingsOut ? 1 : 0)) {
+      this.extension = THREE.MathUtils.clamp(this.extension + (this.wingsOut ? 1 : -1) * dt / 0.7, 0, 1);
+      this.place();
+    }
+    if (!this.held && !this.wingsOut) {
       this.idle += dt;
       const before = this.turn;
       this.turn = settleTurn(this.turn, this.idle, dt);
@@ -477,13 +509,18 @@ export class BirdStage {
     const song = this.singing();
     let bodyPitch = -0.5 + Math.sin(this.clock * 1.7) * 0.02;
     let headPitch = 0.42;
+    if (this.species_sci === FLICKER) {
+      bodyPitch -= 0.12;
+      headPitch += 0.08;
+    }
     let tailPitch = 0.22;
     let beak = 0;
     let lift = 0;
     let roll = 0;
     let wingLift = 0;
     let fluff = 0;
-    const free = !song.on && this.hop >= 1;
+    const spread = THREE.MathUtils.smoothstep(this.extension, 0, 1);
+    const free = !song.on && this.hop >= 1 && spread === 0;
 
     this.lookAbout(dt, 1.9);
 
@@ -547,7 +584,7 @@ export class BirdStage {
     lift -= this.dip * 0.05;
 
     // Now and then it hops round to face the other way.
-    this.hopIn -= dt;
+    if (!spread) this.hopIn -= dt;
     if (this.hopIn <= 0 && free && this.peckT < 0 && !preening) {
       this.hop = 0;
       this.yawTo = -this.yawTo;
@@ -571,24 +608,35 @@ export class BirdStage {
     this.headYaw = approach(this.headYaw, this.headYawTo, preening ? 9 : 16, dt);
     this.headTilt = approach(this.headTilt, this.headTiltTo, 16, dt);
 
-    this.root.rotation.set(0, this.yaw, roll, "ZYX");
+    // The shoulders lift first. Keep the feet planted and fan the tail.
+    const yaw = this.yaw * (1 - spread);
+    bodyPitch -= 0.18 * spread;
+    headPitch += 0.15 * spread;
+    this.root.rotation.set(0, yaw, roll, "ZYX");
     p.body.rotation.x = bodyPitch;
     p.body.position.y = this.bodyRestY + lift;
     p.body.scale.set(1 + beak * 0.035 + fluff * 0.06, 1 + beak * 0.035 + fluff * 0.04, 1 + beak * 0.035 + fluff * 0.06);
-    p.head.rotation.set(headPitch, this.headYaw, this.headTilt, "YXZ");
+    p.head.rotation.set(headPitch, this.headYaw + spread * 0.4, this.headTilt, "YXZ");
+    if (this.species_sci === FLICKER) p.tail.scale.x = 1 + 1.45 * spread;
     p.tail.rotation.x = tailPitch + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - beak * 0.25;
+    const stretch = spread ? (0.59 + 0.035 * Math.sin(this.clock * 2.4)) * spread : 0;
     for (const [w1, w2, sign] of [
       [p.wingL1, p.wingL2, 1],
       [p.wingR1, p.wingR2, -1],
     ] as const) {
       // Folded, as on the feeder; the one being preened held a little out.
       const out = sign === this.preenSide ? wingLift : 0;
-      poseWing(w1, w2, sign, 1, 0, 0, 0);
+      poseWing(w1, w2, sign, 1 - spread, 1.7, stretch, 0);
+      if (spread > 0) {
+        w1.scale.x *= 1 + 0.15 * spread;
+        w1.scale.z *= 1 + 0.18 * spread;
+        w1.rotation.x -= 0.39 * spread;
+      }
       w1.rotation.y -= sign * FOLD_YAW * out * 0.18;
-      w1.rotation.z = sign * out * 0.35;
+      w1.rotation.z += sign * out * 0.35;
     }
   }
 

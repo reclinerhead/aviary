@@ -98,6 +98,8 @@ import {
   REGIONS,
   MARKS,
   speciesLook,
+  plumageChoices,
+  singleVisitor,
   lookFrom,
   PLAIN_LOOK,
   DRESSED_SPECIES,
@@ -542,6 +544,14 @@ describe("the paint list (#867)", () => {
       expect(groundKind(species), species).toBeNull();
       expect(flyKind(species), species).toBeNull();
     }
+    for (const [sci, row] of Object.entries(paintTable)) {
+      if (typeof row === "string") continue;
+      expect(plumageChoices(sci)).toEqual(Object.keys(row.forms));
+      for (const [label, form] of Object.entries(row.forms)) {
+        expect(speciesLook(sci, label).paint).toBe(form.paint);
+        expect(PAINT_FILES).toContain(form.paint);
+      }
+    }
     for (const file of PAINT_FILES) {
       const png = readFileSync(join(__dirname, "../public/models", file));
       expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
@@ -575,6 +585,40 @@ describe("alternate plumage", () => {
     expect(pairs.every((v) => v.primary !== v.companion)).toBe(true);
     const [again] = fold([heard(sci, 1700000000), heard(sci, 1700000003)]);
     expect(visitPlumage(sci, again.arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("keeps one Flicker on the cage through repeat hearings, even with spare perches", () => {
+    const flicker = "Colaptes auratus";
+    const forms = ["yellow-shafted", "red-shafted"];
+    expect(plumageChoices(flicker)).toEqual(forms);
+    expect(singleVisitor(flicker)).toBe(true);
+    expect(singleVisitor(sci)).toBe(false);
+    const visits = Array.from({ length: 512 }, (_, i) => visitPlumage(flicker, 1700000000 + i)!);
+    expect(new Set(visits.map((v) => v.primary))).toEqual(new Set(forms));
+    expect(visits.every((v) => v.companion === undefined)).toBe(true);
+    const start = 1700000000;
+    const next = start + visits.findIndex((v) => v.primary !== visits[0].primary);
+    const first = hearBird([], heard(flicker, start));
+    const again = hearBird(first.birds, heard(flicker, next));
+    expect(again.birds).toHaveLength(1);
+    expect(again.birds[0]).toMatchObject({ perch: SUET_PERCH, arrived_ts: start, last_heard_ts: next });
+    expect(again.changes.map((c) => c.kind)).toEqual(["heard"]);
+    expect(visitPlumage(flicker, again.birds[0].arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("gives each form its own face even without a texture", () => {
+    const sci = "Colaptes auratus";
+    const red = speciesLook(sci, "red-shafted");
+    const yellow = speciesLook(sci);
+    expect(red.paint).toBe("northern-flicker-red.png");
+    expect(yellow.paint).toBe("northern-flicker-yellow.png");
+    expect(red.marks?.nape).toBeUndefined();
+    expect(red.marks?.moustache).toBe("#e43422");
+    expect(yellow.marks?.nape).toBe("#d42a1f");
+    expect(yellow.marks?.moustache).toBe("#1c1b1e");
+    expect(red.marks?.bib).toEqual(yellow.marks?.bib);
+    expect(speciesLook(sci, "female")).toBe(yellow);
+    expect(PAINT_FILES).toEqual(expect.arrayContaining([red.paint, yellow.paint]));
   });
 
   it("leaves the detection roster untouched and counts suet, but not ground birds", () => {
