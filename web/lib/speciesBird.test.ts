@@ -1,6 +1,8 @@
 // The bird on a species page (#812): which way each species is shown, the
 // turn by hand and its easing back, the preen, and the framing.
 
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   PREEN_S,
@@ -22,7 +24,23 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
 } from "./speciesBird";
-import { birdShow } from "./feederSpecies";
+import { birdShow, DRESSED_SPECIES } from "./feederSpecies";
+import cards from "../data/species-cards.json";
+
+describe("species card downloads", () => {
+  const folder = join(__dirname, "../public/species-cards");
+
+  it("lists each downloadable card exactly once", () => {
+    expect(Object.values(cards).sort()).toEqual(readdirSync(folder).sort());
+  });
+
+  it.each(Object.entries(cards))("has a JPEG for %s", (sci, file) => {
+    expect(DRESSED_SPECIES).toContain(sci);
+    expect(file).toMatch(/^[a-z0-9-]+\.jpg$/);
+    const image = readFileSync(join(folder, file));
+    expect(image.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  });
+});
 
 describe("birdShow", () => {
   it("perches a songbird, stands a turkey or duck, and flies a hawk or goose", () => {

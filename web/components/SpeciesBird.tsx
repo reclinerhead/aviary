@@ -10,10 +10,13 @@
 // asked for reduced motion finds it already there.
 
 import { useEffect, useRef, useState } from "react";
+import cards from "@/data/species-cards.json";
 import { canSpreadWings, plumageChoices } from "@/lib/feederSpecies";
 import type { BirdStage } from "./birdStage";
 import { dragTurn, wheelZoom, type EntranceSide } from "@/lib/speciesBird";
 import { playFlutter } from "@/lib/wingFlutter";
+
+const cardFiles = new Map(Object.entries(cards));
 
 type Props = {
   sci: string;
@@ -27,6 +30,7 @@ type Props = {
 const KEY_TURN_PX = 0.08;
 
 export function SpeciesBird({ sci, common, playing, audio }: Props) {
+  const card = cardFiles.get(sci);
   const choices = plumageChoices(sci);
   const [plumage, setPlumage] = useState(choices?.[0]);
   const [spread, setSpread] = useState(false);
@@ -258,6 +262,16 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}
       />
+      {card && (
+        <a
+          href={`/species-cards/${card}`}
+          download={card}
+          aria-label={`Download card for ${common} (JPEG)`}
+          className="stamp absolute top-0 left-1 inline-flex min-h-10 items-center gap-1 text-[10px] text-inkdim underline decoration-linebright underline-offset-4 hover:text-squirrel"
+        >
+          Download card ↓
+        </a>
+      )}
       {state === "ready" && canSpreadWings(sci) && (
         <button
           type="button"

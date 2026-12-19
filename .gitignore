@@ -26,6 +26,8 @@ weather_history.json
 *.jpg
 # ...but the porch's three default tile photos are part of the page (#696).
 !porch/covers/*.jpg
+# Rendered bird cards are downloadable from Species pages.
+!web/public/species-cards/*.jpg
 
 # Node / Next.js (web/ has its own .gitignore; this is belt-and-suspenders)
 node_modules/
