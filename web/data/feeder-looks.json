@@ -5471,7 +5471,7 @@
     {
       "species_sci": "Sitta carolinensis",
       "species_common": "White-breasted Nuthatch",
-      "source": "generated",
+      "source": "hand",
       "model": "google/gemini-4-carbon",
       "generated": "2026-12-18",
       "basis": "portrait+description+notes",
@@ -5482,11 +5482,11 @@
         "back": "#6d8299",
         "breast": "#f3f1ea",
         "belly": "#ebe6dd",
-        "crown": "#f3f1ea",
+        "crown": "#182033",
         "cheek": "#f3f1ea",
         "throat": "#f3f1ea",
         "eye": "#1c1b1e",
-        "beak": "#b0b7bf",
+        "beak": "#303543",
         "crest": "#f3f1ea",
         "wing": "#5c6f84",
         "wingtip": "#333d47",
@@ -5495,7 +5495,6 @@
         "leg": "#5c6066"
       },
       "marks": {
-        "crownstripe": "#1c2d42",
         "nape": "#1c2d42",
         "tailsides": "#f3f1ea"
       }

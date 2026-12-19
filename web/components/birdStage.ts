@@ -13,6 +13,7 @@
 // turn it round by hand to see it from any side.
 
 import * as THREE from "three";
+import { cloneBird } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
@@ -178,7 +179,7 @@ export class BirdStage {
     }
     this.plumage = plumage;
     const source = gltf.scene.getObjectByName("bird") ?? gltf.scene;
-    const model = source.clone(true);
+    const model = cloneBird(source, this.species_sci);
     this.materials = dressBird(model, this.look.colors, this.rim, this.look.marks, this.plumage);
     if (this.show.kind === "flier") {
       // The long neck is painted from the region the species names, as

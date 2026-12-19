@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { cloneBird } from "@/lib/songbird";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MODEL_URL, dressBird, loadPlumages, plumageFor, poseAtRest, type Rim } from "@/components/feederStage";
 import { LOOK_ENTRIES, PLAIN_LOOK, REGIONS, lookFrom, type LookEntry, type SpeciesLook } from "@/lib/feederSpecies";
@@ -47,7 +48,7 @@ function drawLooks(
       const model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
       for (const { key, look } of looks) {
         if (dead) break;
-        const bird = model.clone(true);
+        const bird = cloneBird(model, key);
         const materials = dressBird(bird, look.colors, rim, look.marks, plumageFor(look, plumages));
         poseAtRest(bird, Boolean(look.crest));
         const root = new THREE.Group();
