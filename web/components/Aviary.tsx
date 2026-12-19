@@ -147,6 +147,7 @@ import {
 } from "@/lib/quiz";
 import { FeederNoteBox } from "@/components/FeederNoteBox";
 import { SpeciesBird } from "@/components/SpeciesBird";
+import cards from "@/data/species-cards.json";
 import { plumageChoices } from "@/lib/feederSpecies";
 import { VisitsChart } from "@/components/VisitsChart";
 import { WinterScene } from "@/components/Winter";
@@ -3533,6 +3534,8 @@ const STAGE_FLOOR = {
   forms: "lg:min-h-[max(368px,min(568px,calc(100dvh-12rem)))]",
 };
 
+const cardFiles = new Map(Object.entries(cards));
+
 export function SpeciesProfile({
   sci,
   stationName,
@@ -3593,6 +3596,7 @@ export function SpeciesProfile({
   const [noting, setNoting] = useState(false);
   // A species with a plumage toggle gets the toggle's height on top (#881).
   const forms = !!plumageChoices(sci);
+  const card = cardFiles.get(sci);
 
   // Escape cancels the confirm -- the overlays' idiom -- but never an
   // in-flight delete, which has no honest way to be called back.
@@ -4237,12 +4241,24 @@ export function SpeciesProfile({
                 filter pill already lit. */}
             <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-2">
               <AudioControls player={player} />
-              <Link
-                href={`/aviary/events?species=${encodeURIComponent(sci)}`}
-                className="stamp text-[10px] text-inkdim transition-colors hover:text-squirrel"
-              >
-                browse the full record →
-              </Link>
+              <div className="stamp flex flex-col items-start gap-1 text-[10px] text-inkdim">
+                <Link
+                  href={`/aviary/events?species=${encodeURIComponent(sci)}`}
+                  className="transition-colors hover:text-squirrel"
+                >
+                  browse the full record →
+                </Link>
+                {card && (
+                  <a
+                    href={`/species-cards/${card}`}
+                    download={card}
+                    aria-label={`Download card for ${entry?.species_common ?? sci} (JPEG)`}
+                    className="inline-flex min-h-8 items-center transition-colors hover:text-squirrel"
+                  >
+                    Download card ↓
+                  </a>
+                )}
+              </div>
             </div>
           </section>
           </div>
