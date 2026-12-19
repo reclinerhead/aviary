@@ -399,7 +399,11 @@ export function FeederScene({
     guest: (sci: string, common: string) => { sci: string; common: string; visiting: boolean } | null;
     /** The tour's bird flies off, if it is still here. */
     dismissGuest: () => void;
+    /** CSS pixels at the bottom of the canvas the buttons cover (#860). */
+    floor: (px: number) => void;
   } | null>(null);
+  const buttonsRef = useRef<HTMLElement>(null);
+  const floorRef = useRef(0);
   /** The bird whose card is up (#752), and whether it is still here. */
   const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead; tour?: boolean } | null>(null);
   /** Whether the page has had its first tap yet, and the sound button. */
@@ -561,6 +565,7 @@ export function FeederScene({
       },
       retroRows,
     );
+    stage.setFloor(floorRef.current);
     const fit = () => stage.resize(canvas.clientWidth, canvas.clientHeight);
     const watcher = new ResizeObserver(fit);
     watcher.observe(canvas);
@@ -804,6 +809,10 @@ export function FeederScene({
       goLive,
       replay,
       joinSongs,
+      floor: (px) => {
+        floorRef.current = px;
+        stage.setFloor(px);
+      },
       pick: (x, y) => {
         const sci = stage.pick(x, y);
         const bird = sci ? onStage().find((b) => b.species_sci === sci) : undefined;
@@ -1832,6 +1841,26 @@ export function FeederScene({
   }
 
   // The guided tour (#843): once per browser, when the scene is up.
+  // The camera keeps the scene above the two buttons (#860): measure how
+  // much of the canvas they cover, with a little air over them, whenever
+  // either changes size.
+  useEffect(() => {
+    const nav = buttonsRef.current;
+    const canvas = canvasRef.current;
+    if (!loaded || !nav || !canvas) return;
+    const measure = () => {
+      const gap = 10;
+      const px = canvas.getBoundingClientRect().bottom - nav.getBoundingClientRect().top + gap;
+      floorRef.current = px;
+      controlsRef.current?.floor(px);
+    };
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(nav);
+    watcher.observe(canvas);
+    measure();
+    return () => watcher.disconnect();
+  }, [loaded]);
+
   useEffect(() => {
     if (!loaded) return;
     let stored: string | null = null;
@@ -2030,6 +2059,7 @@ export function FeederScene({
       {/* The one switch: two big buttons. */}
       {loaded && (
         <nav
+          ref={buttonsRef}
           className={`absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3 ${pointing ? "z-[16]" : ""}`}
           aria-label="What to watch"
         >

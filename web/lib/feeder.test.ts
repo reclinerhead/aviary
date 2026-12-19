@@ -72,6 +72,7 @@ import {
   LABEL_GAP,
   lookWheel,
   lookZoomMax,
+  overFloor,
   LOOK_ZOOM_MIN,
   LOOK_ZOOM_REACH,
   FOCUS_WIDE_ASPECT,
@@ -1382,5 +1383,24 @@ describe("overheadExit (#848)", () => {
         expect(exitedTop).toBe(true);
       }
     }
+  });
+});
+
+describe("the frame over the buttons (#860)", () => {
+  const frame = { cx: 0.3, cy: 1.2, halfH: 1, halfW: 1.6 };
+
+  it("keeps the top and puts the old bottom where the buttons start", () => {
+    const share = 0.12;
+    const out = overFloor(frame, share, 1.6);
+    expect(out.cy + out.halfH).toBeCloseTo(frame.cy + frame.halfH);
+    // The old bottom, as a share of the new frame's height from its bottom.
+    const oldBottom = frame.cy - frame.halfH;
+    expect((oldBottom - (out.cy - out.halfH)) / (2 * out.halfH)).toBeCloseTo(share);
+    expect(out.halfW).toBeCloseTo(out.halfH * 1.6);
+    expect(out.cx).toBe(frame.cx);
+  });
+
+  it("leaves the frame alone with no buttons", () => {
+    expect(overFloor(frame, 0, 1.6)).toBe(frame);
   });
 });

@@ -41,6 +41,7 @@ import {
   type LabelBox,
   lookWheel,
   lookZoomMax,
+  overFloor,
   LOOK_ZOOM_HOLD_S,
   LOOK_ZOOM_BACK_RATE,
   groundAt,
@@ -154,6 +155,9 @@ export type StageSound =
   | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number };
 
 const FOV = 26;
+/** The buttons never take more than this share of the frame (#860): on a
+ * very short window the scene would otherwise shrink to a strip. */
+const FLOOR_MAX_SHARE = 0.3;
 /** How large a songbird of size 1 is drawn against its model (#798). The
  * feeder, its spacing and the camera's frames were all tuned by eye with
  * every bird at this size, so it is the size of the plain bird, and a
@@ -2421,6 +2425,20 @@ export class FeederStage {
 
   // --- The camera -----------------------------------------------------------
 
+  /** CSS pixels at the bottom of the screen that the buttons cover. */
+  private floorPx = 0;
+
+  /** How much of the screen, from its bottom, the buttons and the gap over
+   * them take (components/FeederScene.tsx measures it): the camera keeps
+   * what it frames above that line. */
+  setFloor(px: number): void {
+    this.floorPx = Math.max(0, px);
+  }
+
+  private floorShare(): number {
+    return this.height > 0 ? Math.min(FLOOR_MAX_SHARE, this.floorPx / this.height) : 0;
+  }
+
   /** How much of the screen's width a bird's card covers when it stands at
    * the right: components/FeederCard.tsx is min(26rem, 42vw) wide, 12 px
    * from the edge, and the bird wants a little air before it. */
@@ -2502,6 +2520,13 @@ export class FeederStage {
     // The visitor's wheel (#831), on top of all that: out toward the whole
     // feeder, or in on the same middle. Quick while the wheel is turning,
     // the camera's own pace once it eases home.
+    // The two big buttons sit over the bottom of the screen: what the camera
+    // chose to show goes above them, so nothing on the ground walks behind
+    // them. Not for a close-up, which frames its bird clear of the card.
+    if (!close) {
+      Object.assign(want, overFloor(want, this.floorShare(), this.aspect));
+      Object.assign(whole, overFloor(whole, this.floorShare(), this.aspect));
+    }
     this.easeZoom(dt);
     this.zoomMax = lookZoomMax(want, whole);
     this.zoom = Math.min(this.zoom, Math.max(1, this.zoomMax));
