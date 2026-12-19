@@ -11,6 +11,7 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
+import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   BEAK_MAX_RAD,
@@ -119,7 +120,7 @@ import {
 } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
-/** The ground birds (#794): tools/blender/gamebird.py's two shapes. */
+/** The ground birds (#794): tools/blender/gamebird.py's three shapes. */
 export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
   turkey: "/models/turkey.glb",
   pheasant: "/models/pheasant.glb",
@@ -308,11 +309,6 @@ export const GROUND_PECK = {
   pheasant: { body: 0.75, neck: 1.2, head: -0.2 },
   duck: { body: 0.6, neck: 0.9, head: -0.3 },
 } as const;
-/** How long a turkey holds its tail fanned, seconds, and how long the fan
- * takes to rise or fall. */
-export const STRUT_S = 7.5;
-export const STRUT_EASE_S = 0.9;
-
 /** What a bird on the ground has that a bird on the feeder does not. */
 type Walker = {
   kind: GroundKind;
@@ -1183,9 +1179,9 @@ export class FeederStage {
     a.song = song;
     a.fed = false;
     a.sinceSong = 0;
-    // A tom often gobbles with his tail up.
+    // A gobble can bring a nearly due display forward by a few seconds.
     const w = a.walker;
-    if (w?.fan && w.strutT < 0 && !w.strolling && rand01(a.seed + Math.floor(this.clock * 389))() < 0.6) w.strutT = 0;
+    if (w?.fan && w.strutIn <= 3 && w.strutT < 0 && !w.strolling) w.strutT = 0;
     return true;
   }
 
@@ -2362,7 +2358,7 @@ export class FeederStage {
     } else {
       // Now and then it strolls a few steps along the ground. Not while it
       // eats, sings, struts, listens, or is being looked at closely.
-      const busy = a.peckT >= 0 || a.phase === "singing" || w.strutT >= 0 || a.attend !== null;
+      const busy = a.peckT >= 0 || a.phase === "singing" || w.strut > 0 || a.attend !== null;
       if (w.strolling) {
         pace = shape.pace * STROLL_PACE;
       } else if (!busy && this.focus !== a.bird.species_sci) {
@@ -2425,7 +2421,7 @@ export class FeederStage {
       // It eats what has fallen under the shelves: the same bouts as at
       // the seed, with the whole neck going down to the snow.
       let dipTo = 0;
-      if (a.phase === "perched" && pace === 0 && w.strutT < 0) {
+      if (a.phase === "perched" && pace === 0 && w.strutT < 0 && w.strut === 0) {
         if (a.peckT < 0) {
           a.peckIn -= dt;
           if (a.attend) a.peckIn = Math.max(a.peckIn, 0.6);
@@ -2490,15 +2486,15 @@ export class FeederStage {
 
       // The tom struts: tail up and spread, wings dropped, chest out.
       if (w.fan) {
-        if (w.strutT < 0 && a.phase === "perched" && a.peckT < 0 && pace === 0) {
+        if (w.strutT < 0) {
           w.strutIn -= dt;
-          if (w.strutIn <= 0) w.strutT = 0;
+          if (w.strutIn <= 0 && a.phase === "perched" && a.peckT < 0 && pace === 0) w.strutT = 0;
         }
         if (w.strutT >= 0) {
           w.strutT += dt;
           if (w.strutT >= STRUT_S && a.phase !== "singing") {
             w.strutT = -1;
-            w.strutIn = 25 + (a.seed % 30);
+            w.strutIn = strutRest(rand01(a.seed + Math.floor(this.clock * 389))());
           }
         }
       }
@@ -2509,9 +2505,6 @@ export class FeederStage {
     }
     w.strut = clamp01(w.strut + ((w.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
     const strut = smooth(w.strut);
-    bodyPitch -= strut * 0.1;
-    neckPitch -= strut * 0.42;
-    headPitch += strut * 0.5;
 
     a.beak = beakTo;
     a.headYaw = approach(a.headYaw, a.headYawTo, 14, dt);
@@ -2532,22 +2525,13 @@ export class FeederStage {
     // A duck rolls onto the foot it is standing on.
     a.root.rotation.set(0, a.yaw, 0);
     p.body.rotation.set(bodyPitch, 0, Math.cos(w.gait) * shape.waddle * m);
-    p.body.scale.setScalar(1 + a.beak * 0.02 + strut * 0.05);
+    p.body.scale.setScalar(1 + a.beak * 0.02);
     w.neck.rotation.x = neckPitch;
     p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");
     p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
     p.tail.rotation.x = tailPitch;
-    if (w.fan) {
-      // The fan rises from lying back along the tail and opens as it comes.
-      w.fan.visible = strut > 0.02;
-      p.tail.visible = strut < 0.5;
-      w.fan.rotation.x = lerp(-1.35, -0.22, strut);
-      w.fan.scale.set(lerp(0.2, 1, strut), lerp(0.55, 1, strut), 1);
-      for (const [wing, sign] of [[p.wingL1, 1], [p.wingR1, -1]] as const) {
-        wing.rotation.set(-0.28 * strut, 0, sign * 0.3 * strut);
-      }
-    }
+    if (w.fan) poseTurkey(p, w.neck, w.fan, strut);
   }
 
   // --- The weather ----------------------------------------------------------
@@ -3730,7 +3714,7 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
-      const map = painted.has(name) ? plumage : null;
+      const map = from.map ?? (painted.has(name) ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
         color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),
@@ -3742,7 +3726,9 @@ export function dressBird(
         lambert.polygonOffsetFactor = -2;
         lambert.polygonOffsetUnits = -2;
       }
-      addRim(lambert, rim);
+      // The tom's bronze and blue-green breast shifts with the viewing angle.
+      const iridescent = !!from.map && (name === "breast" || name === "back" || name === "wing");
+      addRim(lambert, rim, iridescent);
       m = lambert;
       made.set(name, m);
     }
@@ -3796,7 +3782,7 @@ function behindBirds(o: THREE.Object3D): void {
  * a little above and to the left, that lights only the birds. It is fixed
  * to the camera, so it follows the view, and it casts no shadow. Its
  * strength is in the units of a three.js light's intensity. */
-function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
+function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false): void {
   const front = rim.front ?? { value: new THREE.Color(0, 0, 0) };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.rimColor = rim.color;
@@ -3811,6 +3797,9 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
         "#include <emissivemap_fragment>",
         "#include <emissivemap_fragment>\n" +
           "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
+          (iridescent
+            ? "diffuseColor.rgb *= mix(vec3(1.24, 0.99, 0.83), vec3(0.6, 1.27, 1.52), smoothstep(0.05, 0.58, rimEdge));\n"
+            : "") +
           "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );\n" +
           // Wrapped a little past the edge, so the light falls off softly
           // rather than ending in a hard line across the bird.
@@ -3818,7 +3807,7 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
           "totalEmissiveRadiance += frontLight * frontFace * diffuseColor.rgb * RECIPROCAL_PI;",
       );
   };
-  m.customProgramCacheKey = () => "feeder-rim";
+  m.customProgramCacheKey = () => iridescent ? "feeder-rim-bronze" : "feeder-rim";
 }
 
 /** A broad power stroke and a tighter recovery. The wrist trails the
