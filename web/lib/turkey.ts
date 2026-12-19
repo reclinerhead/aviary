@@ -25,12 +25,11 @@ export function poseTurkey(
   body.scale.x *= 1 + 0.27 * puff;
   body.scale.y *= 1 + 0.34 * puff;
   body.scale.z *= 1 + 0.09 * puff;
-  neck.rotation.x += 0.26 * puff;
-  neck.scale.y = 1 - 0.39 * puff;
-  neck.position.y = 0.15 - 0.095 * puff;
-  head.rotation.x -= 0.33 * puff;
-  // Keep the skull round as the neck draws down into the ruff.
-  head.scale.set(1 / body.scale.x, 1 / (neck.scale.y * body.scale.y), 1 / body.scale.z);
+  // Draw the neck back over the shoulders as the chest rises. Counter
+  // part of that turn at the skull so the bill tips just above level.
+  neck.rotation.x -= 0.58 * puff;
+  head.rotation.x += 0.29 * puff;
+  head.scale.set(1 / body.scale.x, 1 / body.scale.y, 1 / body.scale.z);
   const snood = head.getObjectByName("snood");
   if (snood) snood.scale.y = 0.42 + 0.72 * puff;
   const mesh = fan as THREE.Mesh;
