@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import paintTable from "../data/feeder-paint.json";
 import type { BirdEvent } from "./bus";
 import {
   OVERHEAD_EXIT_SHARE,
@@ -98,6 +101,10 @@ import {
   PLAIN_LOOK,
   DRESSED_SPECIES,
   LOOK_ENTRIES,
+  PAINTS,
+  PAINT_FILES,
+  flyKind,
+  groundKind,
   wingEdgeColor,
   suetAppeal,
   speciesWithoutLooks,
@@ -522,10 +529,28 @@ describe("demoSong", () => {
   });
 });
 
+describe("the paint list (#867)", () => {
+  it("names a species with a look, and a 512 px PNG that is there", () => {
+    expect(PAINTS.get("Cyanocitta cristata")).toBe("blue-jay.png");
+    // Every row of the file is kept: none was dropped for a bad name.
+    expect(PAINTS.size).toBe(Object.keys(paintTable).length);
+    expect(PAINT_FILES.length).toBeGreaterThan(0);
+    for (const [species, file] of PAINTS) {
+      expect(DRESSED_SPECIES, species).toContain(species);
+      // The paint is laid out for the songbird, not the walkers' or fliers' models.
+      expect(groundKind(species), species).toBeNull();
+      expect(flyKind(species), species).toBeNull();
+      const png = readFileSync(join(__dirname, "../public/models", file));
+      expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)], file).toEqual([512, 512]);
+    }
+  });
+});
+
 describe("speciesLook", () => {
   it("dresses a known species and leaves a stranger plain", () => {
-    expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, pattern: "blue-jay" });
-    expect(DRESSED_SPECIES.filter((id) => speciesLook(id).pattern)).toEqual(["Cyanocitta cristata"]);
+    expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, paint: "blue-jay.png" });
+    expect(DRESSED_SPECIES.filter((id) => speciesLook(id).paint)).toEqual([...PAINTS.keys()]);
     expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
     expect(DRESSED_SPECIES).toContain("Cyanocitta cristata");
   });

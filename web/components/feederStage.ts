@@ -108,6 +108,7 @@ import {
 import {
   FLY_SHAPES,
   MARK_PREFIX,
+  PAINT_FILES,
   REGIONS,
   flyKind,
   groundKind,
@@ -117,6 +118,7 @@ import {
   type GroundKind,
   type Mark,
   type Region,
+  type SpeciesLook,
 } from "@/lib/feederSpecies";
 
 export const MODEL_URL = "/models/songbird.glb";
@@ -572,7 +574,7 @@ export class FeederStage {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private feeder = new THREE.Group();
-  private plumage?: THREE.Texture;
+  private plumages = new Map<string, THREE.Texture>();
   private model: THREE.Object3D | null = null;
   private groundModels = new Map<GroundKind, THREE.Object3D>();
   private flierModels = new Map<FlyShape, THREE.Object3D>();
@@ -774,10 +776,10 @@ export class FeederStage {
 
   /** Fetch the model. Birds asked for before this resolves are not drawn. */
   async load(url: string = MODEL_URL): Promise<void> {
-    const [gltf, plumage] = await Promise.all([new GLTFLoader().loadAsync(url), loadPlumage()]);
-    this.plumage = plumage;
+    const [gltf, plumages] = await Promise.all([new GLTFLoader().loadAsync(url), loadPlumages()]);
+    this.plumages = plumages;
     if (this.disposed) {
-      this.plumage?.dispose();
+      for (const texture of plumages.values()) texture.dispose();
       return;
     }
     this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
@@ -954,7 +956,7 @@ export class FeederStage {
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = source.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks, look.pattern && this.plumage);
+    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
     for (const m of materials) markAsBird(m);
     model.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.renderOrder = BIRD_ORDER;
@@ -1218,7 +1220,7 @@ export class FeederStage {
     if (!this.model || this.peeker || this.focus !== null) return false;
     const look = speciesLook(species_sci);
     const model = this.model.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks, look.pattern && this.plumage);
+    const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
     model.traverse((o) => {
       // It is beside the camera, nowhere near the feeder: its shadow is not
       // the feeder's to wear.
@@ -1955,7 +1957,7 @@ export class FeederStage {
   }
 
   dispose(): void {
-    this.plumage?.dispose();
+    for (const texture of this.plumages.values()) texture.dispose();
     this.disposed = true;
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
@@ -3655,17 +3657,33 @@ function flakeTexture(): THREE.Texture {
  * already scaled by its strength; none is no light. */
 export type Rim = { color: { value: THREE.Color }; strength: { value: number }; front?: { value: THREE.Color } };
 
-/** One sRGB atlas per scene. The region colours remain a fallback for
- * older models without UVs and offline clients missing the artwork. */
-export async function loadPlumage(): Promise<THREE.Texture | undefined> {
+/** One species' sRGB atlas (#863), by its file in public/models/. The
+ * region colours remain a fallback for older models without UVs and
+ * offline clients missing the artwork. */
+export async function loadPlumage(file: string): Promise<THREE.Texture | undefined> {
   try {
-    const texture = await new THREE.TextureLoader().loadAsync("/models/blue-jay.png");
+    const texture = await new THREE.TextureLoader().loadAsync(`/models/${file}`);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.flipY = false;
     return texture;
   } catch {
     return undefined;
   }
+}
+
+/** Every painted species' atlas (#867), by file name, for a scene that
+ * may show any of them. One that fails to load is left out, and its
+ * species is drawn in its plain colours. */
+export async function loadPlumages(files: readonly string[] = PAINT_FILES): Promise<Map<string, THREE.Texture>> {
+  const loaded = await Promise.all(files.map(async (file) => [file, await loadPlumage(file)] as const));
+  const plumages = new Map<string, THREE.Texture>();
+  for (const [file, texture] of loaded) if (texture) plumages.set(file, texture);
+  return plumages;
+}
+
+/** The atlas a look is painted from, if it has one and it loaded. */
+export function plumageFor(look: SpeciesLook, plumages: ReadonlyMap<string, THREE.Texture>): THREE.Texture | undefined {
+  return look.paint ? plumages.get(look.paint) : undefined;
 }
 
 const painted = new Set(["back", "breast", "belly", "crown", "cheek", "throat",
