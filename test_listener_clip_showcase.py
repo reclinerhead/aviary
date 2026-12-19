@@ -447,3 +447,67 @@ def test_a_species_with_no_clip_on_disk_is_empty(store):
     seed(conn, media, n=2, write=False)
     assert sc.pick_pass(conn, media) == {"empty": 1}
     assert sc.stored_slots(conn, "Poecile atricapillus") == {}
+
+
+# --- machine noise (#857) --------------------------------------------------------
+
+def write_saw_clip(path, seconds=9.0):
+    """A clip whose last two seconds are a broadband saw."""
+    rng = np.random.default_rng(3)
+    x = 0.003 * rng.standard_normal(int(seconds * SR))
+    i = int((seconds - 2.0) * SR)
+    x[i:] += 0.1 * rng.standard_normal(x.size - i)
+    pcm = (np.clip(x, -1, 1) * 32767).astype("<i2")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+
+
+def test_a_noisy_champion_leaves_the_showcase(store, capsys):
+    conn, media, _ = store
+    seed(conn, media, n=4)
+    assert sc.pick_pass(conn, media, now=1) == {"picked": 1}
+    sci = "Poecile atricapillus"
+    assert sc.stored_slots(conn, sci)[1] == "rear/1000-x.wav"  # fullest
+    write_saw_clip(os.path.join(media, "rear/1000-x.wav"))
+    capsys.readouterr()
+
+    counts = sc.noise_pass(conn, media, now=2)
+    assert counts == {"noise-checked": 4, "noisy": 1}
+    assert "rear/1000-x.wav: 2.0 s of machine noise" in capsys.readouterr().out
+    p = sc.plan_species(conn, media, sci)
+    assert p["noisy"] == {"rear/1000-x.wav"}
+    assert "rear/1000-x.wav" not in [r["clip"] for r in p["rows"]]
+    assert p["noise_todo"] == []
+    assert sc.pick_pass(conn, media, now=3) == {"picked": 1}
+    assert sc.stored_slots(conn, sci)[1] == "rear/1001-x.wav"   # next best
+
+    # Checked once per file: nothing to do until the file changes.
+    assert sc.noise_pass(conn, media, now=4) == {}
+
+
+def test_a_species_whose_every_clip_is_noisy_keeps_its_showcase(store):
+    conn, media, _ = store
+    seed(conn, media, n=2)
+    for c in ("rear/1000-x.wav", "rear/1001-x.wav"):
+        write_saw_clip(os.path.join(media, c))
+    sc.noise_pass(conn, media, now=1)
+    p = sc.plan_species(conn, media, "Poecile atricapillus")
+    assert p["noisy"] == set() and len(p["rows"]) == 2
+    assert sc.pick_pass(conn, media, now=2) == {"picked": 1}
+    assert sc.stored_slots(conn, "Poecile atricapillus")[1] == "rear/1000-x.wav"
+
+
+def test_the_noise_check_takes_the_shelf_first_and_honours_its_limit(store):
+    conn, media, _ = store
+    seed(conn, media, n=4)
+    conn.execute(
+        "INSERT INTO species_showcase (species_sci, slot, clip, chosen_ts)"
+        " VALUES ('Poecile atricapillus', 1, 'rear/1003-x.wav', 0)")
+    conn.commit()
+    assert sc.noise_pass(conn, media, limit=1, now=1) == {
+        "noise-checked": 1, "noise-deferred": 3}
+    assert [r["clip"] for r in conn.execute("SELECT clip FROM clip_noise")] \
+        == ["rear/1003-x.wav"]

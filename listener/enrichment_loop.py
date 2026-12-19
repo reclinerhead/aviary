@@ -119,6 +119,8 @@ FILL_TICK_CAP = 200   # vocal_fill scores per tick (#447 Phase 0): same
                       # bound shape as the enhance pass
 SHOWCASE_TICK_CAP = 200   # clips embedded per tick (#551): ~10 s on orchid;
                           # a whole-store backfill is the hand CLI's job
+NOISE_TICK_CAP = 300      # clips checked for machine noise per tick (#857):
+                          # ~25 ms each, so a few seconds; the shelf goes first
 SHOWCASE_TIMEOUT_S = 900  # the encode subprocess: model load + 200 clips
                           # is well under a minute; a hang must not eat
                           # the loop
@@ -377,6 +379,11 @@ def run_showcase_pass(cap=None, now=None):
     try:
         if not has_table(conn, "sightings"):
             return counts
+        # The machine-noise check (#857) is numpy only: it runs here, before
+        # the plan, so a clip it rules out never reaches the encoder.
+        for k, v in sc.noise_pass(conn, media, limit=NOISE_TICK_CAP).items():
+            if k != "noise-checked":
+                counts[k] = v
         n_todo, stale = sc.plan(conn, media)
     finally:
         conn.close()

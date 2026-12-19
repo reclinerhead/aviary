@@ -62,6 +62,11 @@
 #   species_showcase  (species_sci, slot) -> clip + the distances that
 #                     justified it; sightings.exempt_clips() reads it so
 #                     retention never removes a showcase clip
+#   clip_noise        (#857) seconds of machine noise per clip path, keyed
+#                     on the raw file's mtime like clip_signature; a clip
+#                     at cn.NOISE_MAX_S or more leaves the pool whenever
+#                     the species has a clean one (a saw across the street
+#                     must not become the best recording)
 #
 # RUNS UNDER THE BIRDNET VENV. The enrichment loop lives in the repo venv,
 # which has numpy but no TensorFlow, so the loop plans in-process (SQL +
@@ -89,6 +94,7 @@ import wave
 import numpy as np
 
 from listener import clip_enhance as ce
+from listener import clip_noise as cn
 from listener import gate
 
 DEFAULT_DB_PATH = "earl.db"
@@ -143,6 +149,14 @@ CREATE TABLE IF NOT EXISTS species_showcase (
     chosen_ts   INTEGER NOT NULL,
     PRIMARY KEY (species_sci, slot)
 );
+CREATE TABLE IF NOT EXISTS clip_noise (
+    clip        TEXT PRIMARY KEY,
+    species_sci TEXT NOT NULL,
+    src_mtime   REAL NOT NULL,
+    noise_s     REAL,
+    computed_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS clip_noise_species ON clip_noise(species_sci);
 """
 
 
@@ -397,36 +411,89 @@ def store_signature(conn, *, clip, sighting_id, sci, vec, src, src_mtime, now):
          float(src_mtime), int(now)))
 
 
+def noise_source(media_dir, r):
+    """(full path, mtime) of the file the noise check measures: the raw
+    clip, which is what was recorded (the calibration in clip_noise ran on
+    raw clips), else the sibling the encoder reads."""
+    full = os.path.join(media_dir, r["clip"])
+    try:
+        st = os.stat(full)
+        if st.st_size > 0:
+            return full, st.st_mtime
+    except OSError:
+        pass
+    return r["src_full"], r["src_mtime"]
+
+
+def load_noise(conn, sci):
+    """{clip: (src_mtime, noise_s)} for one species."""
+    return {r["clip"]: (float(r["src_mtime"]), r["noise_s"]) for r in
+            conn.execute("SELECT clip, src_mtime, noise_s FROM clip_noise"
+                         " WHERE species_sci = ?", (sci,))}
+
+
+def store_noise(conn, *, clip, sci, noise_s, src_mtime, now):
+    conn.execute(
+        "INSERT OR REPLACE INTO clip_noise (clip, species_sci, src_mtime,"
+        " noise_s, computed_ts) VALUES (?, ?, ?, ?, ?)",
+        (clip, sci, float(src_mtime), noise_s, int(now)))
+
+
 def plan_species(conn, media_dir, sci):
     """Everything the two arms need for one species, computed once:
-        rows      the pool rows whose file is on disk, each with 'src'
+        rows      the pool rows whose file is on disk, each with 'src',
+                  less the noisy ones when a clean one exists (#857)
         todo      rows still needing a (current) signature
         vecs      {clip: vec} for rows that have one
+        noise_todo  rows on disk still needing a (current) noise check
+        noisy     clips left out for machine noise
         fp        fingerprint of the embedded pool (what a pick depends on)
         cmax      the species' real max confidence
     A row is re-embedded when its source file is newer than the stored
-    signature or is a different file (raw -> enh sibling landed)."""
+    signature or is a different file (raw -> enh sibling landed). A row not
+    yet checked for noise counts as clean until it is: the check runs
+    in-process on the next tick, and the fingerprint then moves."""
     rows, cmax = species_pool(conn, sci)
     sigs = load_signatures(conn, sci)
-    present, todo, vecs = [], [], {}
+    noise = load_noise(conn, sci)
+    on_disk, noise_todo, noisy = [], [], set()
     for r in rows:
         src = source_for(media_dir, r["clip"])
         if src is None:
             continue
         full, kind, mtime = src
         r = dict(r, src_full=full, src_kind=kind, src_mtime=mtime)
-        present.append(r)
+        nfull, nmtime = noise_source(media_dir, r)
+        r["noise_full"], r["noise_mtime"] = nfull, nmtime
+        on_disk.append(r)
+        got = noise.get(r["clip"])
+        if got is None or got[0] < nmtime:
+            noise_todo.append(r)
+        elif got[1] is not None and got[1] >= cn.NOISE_MAX_S:
+            noisy.add(r["clip"])
+    if len(noisy) < len(on_disk):
+        # Only when something clean is left: a species whose every clip
+        # trips the check (a long rattle may be the bird's own call) keeps
+        # its showcase rather than losing it.
+        present = [r for r in on_disk if r["clip"] not in noisy]
+    else:
+        present, noisy = on_disk, set()
+    todo, vecs = [], {}
+    for r in present:
         sig = sigs.get(r["clip"])
-        if sig is None or sig[0] != kind or sig[1] < mtime:
+        if sig is None or sig[0] != r["src_kind"] or sig[1] < r["src_mtime"]:
             todo.append(r)
         elif sig is not None:
             vecs[r["clip"]] = sig[2]
     parts = sorted(f"{r['clip']}|{r['confidence']}|{r['vocal_fill']}|"
                    f"{sigs[r['clip']][1]}" for r in present
                    if r["clip"] in vecs)
+    # What the noise check left out is part of the pool's identity too, so
+    # a clip ruled out moves the fingerprint even before any vector exists.
+    parts += sorted(f"noisy|{c}" for c in noisy)
     fp = hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()
     return {"rows": present, "todo": todo, "vecs": vecs, "fp": fp,
-            "cmax": cmax}
+            "cmax": cmax, "noise_todo": noise_todo, "noisy": noisy}
 
 
 def stored_fingerprint(conn, sci):
@@ -453,6 +520,50 @@ def plan(conn, media_dir):
         if p["rows"] and p["fp"] != stored_fingerprint(conn, sci):
             stale.append((sci, common))
     return n_todo, stale
+
+
+# --- The noise arm (numpy only, in-process) -----------------------------------
+
+def noise_pass(conn, media_dir, *, limit=None, only_sci=None, now=None,
+               log=print):
+    """Check pool clips for machine noise (#857), bounded. The clips on the
+    shelf now go first, so a noisy champion is the first thing caught after
+    a deploy. Returns counts."""
+    now = time.time() if now is None else now
+    shelf = {r["clip"] for r in conn.execute(
+        "SELECT clip FROM species_showcase")}
+    todo = []
+    for sci, _common in pool_species(conn):
+        if only_sci is not None and sci != only_sci:
+            continue
+        todo.extend(plan_species(conn, media_dir, sci)["noise_todo"])
+    counts = {}
+    if not todo:
+        return counts
+    todo.sort(key=lambda r: r["clip"] not in shelf)   # stable: pool order
+    if limit is not None and len(todo) > limit:
+        counts["noise-deferred"] = len(todo) - limit
+        todo = todo[:limit]
+    checked = noisy = 0
+    for r in todo:
+        secs = cn.score_wav(r["noise_full"])
+        if secs is None:
+            log(f"[showcase] {r['clip']}: unreadable for the noise check")
+        elif secs >= cn.NOISE_MAX_S:
+            noisy += 1
+            if r["clip"] in shelf:
+                log(f"[showcase] {r['clip']}: {secs:.1f} s of machine noise"
+                    f" -- leaves the showcase")
+        # An unreadable file is stored as NULL (clean): it stays out of the
+        # worklist, and the encoder's own unreadable line already says so.
+        store_noise(conn, clip=r["clip"], sci=r["species_sci"], noise_s=secs,
+                    src_mtime=r["noise_mtime"], now=now)
+        checked += 1
+    conn.commit()
+    counts["noise-checked"] = checked
+    if noisy:
+        counts["noisy"] = noisy
+    return counts
 
 
 # --- The encoder arm (BirdNET venv) ------------------------------------------
@@ -687,6 +798,9 @@ def main(argv=None):
                   flush=True)
             return 0
         counts = {}
+        if not args.embed_only:
+            counts.update(noise_pass(conn, media, only_sci=args.refresh,
+                                     limit=args.limit))
         if not args.pick_only:
             counts.update(embed_pass(conn, media, limit=args.limit,
                                      only_sci=args.refresh, force=args.force))
