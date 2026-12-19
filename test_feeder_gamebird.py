@@ -90,3 +90,25 @@ def test_the_committed_model_is_built_from_these_numbers(kind):
     assert at["leg_L"][1] == pytest.approx(k["hip"][2], abs=1e-5)
     assert at["leg_L"][0] == pytest.approx(k["hip"][0], abs=1e-5)
     assert at["leg_R"][0] == pytest.approx(-k["hip"][0], abs=1e-5)
+
+
+def test_turkey_has_one_textured_fan_with_a_continuous_spread():
+    model = model_json("turkey")
+    nodes = {n["name"]: n for n in model["nodes"]}
+    assert "mesh" not in nodes["tail"]
+    assert "snood" in nodes
+    fan = model["meshes"][nodes["fan"]["mesh"]]
+    assert fan["extras"]["targetNames"] == ["Folded", "Half"]
+    assert len(fan["primitives"]) == 1
+    vane = fan["primitives"][0]
+    assert "TEXCOORD_0" in vane["attributes"]
+    vertices = model["accessors"][vane["attributes"]["POSITION"]]["count"]
+    assert len(vane["targets"]) == 2
+    for target in vane["targets"]:
+        assert model["accessors"][target["POSITION"]]["count"] == vertices
+    assert len(model["images"]) == 1
+    assert "bufferView" in model["images"][0]
+    # Keep the feather work within the old turkey's mobile rendering cost.
+    primitives = [p for mesh in model["meshes"] for p in mesh["primitives"]]
+    assert len(primitives) <= 32
+    assert sum(model["accessors"][p["indices"]]["count"] for p in primitives) <= 5874 * 3
