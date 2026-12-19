@@ -139,3 +139,127 @@ export function fitBox(
   const tanH = tanV * aspect;
   return Math.max(half.h / tanV, half.w / tanH) + half.d;
 }
+
+// --- Coming in (#874) --------------------------------------------------------------
+
+/** How the species is shown (`birdShow` in feederSpecies.ts, which this
+ * file does not import). */
+export type EntranceKind = "perch" | "ground" | "flier";
+export type EntranceSide = "left" | "right" | "top";
+
+/** How long the entrance takes, seconds: a songbird's flight to its branch,
+ * a ground bird's brisk walk to its patch, a flier's glide to the middle.
+ * Todd's "about a second"; the walk is given a little longer so the legs
+ * can keep up. */
+export const ENTRANCE_S: Record<EntranceKind, number> = { perch: 1.0, ground: 1.25, flier: 1.15 };
+
+/** Which side it comes from, for a random `r` in 0..1: the left, the right
+ * or the top in equal shares, and never the top for a bird on foot. */
+export function entranceSide(kind: EntranceKind, r: number): EntranceSide {
+  if (kind === "ground") return r < 0.5 ? "left" : "right";
+  return r < 1 / 3 ? "left" : r < 2 / 3 ? "right" : "top";
+}
+
+/** What the camera sees round the bird's resting place, in scene units:
+ * how far the picture reaches to either side of it and above it, and how
+ * far the bird itself reaches from its own middle with its wings out. */
+export type EntranceView = { halfW: number; top: number; reach: number };
+
+/** A path in to the resting place (0, 0): where it starts, out of the
+ * picture, and the point the curve bends toward. `dir` is the way it is
+ * travelling as it gets there, 1 rightward and -1 leftward. */
+export type EntrancePlan = {
+  kind: EntranceKind;
+  side: EntranceSide;
+  dir: 1 | -1;
+  from: { x: number; y: number };
+  ctrl: { x: number; y: number };
+};
+
+/** Plan the way in from `side`. It starts a full reach beyond the edge,
+ * so no wingtip shows before it moves. From the top it comes down one
+ * half of the picture (`r` in 0..1 picks which) and swings in level. */
+export function entrancePlan(kind: EntranceKind, side: EntranceSide, view: EntranceView, r: number): EntrancePlan {
+  const out = view.halfW + view.reach;
+  if (side === "top") {
+    const half = r < 0.5 ? -1 : 1;
+    const x = half * view.halfW * 0.5;
+    return {
+      kind,
+      side,
+      dir: half < 0 ? 1 : -1,
+      // Further out than at the sides: its wings are up and its legs hang.
+      from: { x, y: view.top + view.reach * 1.6 },
+      ctrl: { x: x * 0.9, y: view.top * 0.15 },
+    };
+  }
+  const dir = side === "left" ? 1 : -1;
+  if (kind === "ground") return { kind, side, dir, from: { x: -dir * out, y: 0 }, ctrl: { x: (-dir * out) / 2, y: 0 } };
+  // A songbird comes in from a little above its branch and levels off; a
+  // flier keeps nearly level the whole way.
+  const high = view.top * (kind === "perch" ? 0.45 : 0.25);
+  return { kind, side, dir, from: { x: -dir * out, y: high }, ctrl: { x: -dir * out * 0.3, y: high * 0.35 } };
+}
+
+export type EntrancePose = {
+  /** Where the bird is, from its resting place. */
+  x: number;
+  y: number;
+  /** The way it is heading: 1 rightward, -1 leftward, and how steeply it
+   * is climbing (negative: coming down), as rise over distance. */
+  dir: 1 | -1;
+  climb: number;
+  /** The share of the time gone, 0 to 1. */
+  raw: number;
+  /** The last stretch, 0 to 1: a songbird flaring to land, a walker
+   * slowing to a stand, a flier turning to its place. */
+  flare: number;
+  /** Wings set and gliding in mid-approach, 0 to 1 (a songbird). */
+  glide: number;
+  done: boolean;
+};
+
+const BRAKE: Record<EntranceKind, number> = { perch: 2.4, ground: 1.6, flier: 2.2 };
+
+/** Where the bird is `t` seconds in. It brakes into its place, as an
+ * arrival at the feeder does (the same ease for a songbird). */
+export function entranceAt(plan: EntrancePlan, t: number): EntrancePose {
+  const raw = Math.min(1, Math.max(0, t / ENTRANCE_S[plan.kind]));
+  const at = (r: number) => {
+    const u = 1 - Math.pow(1 - r, BRAKE[plan.kind]);
+    const a = (1 - u) * (1 - u);
+    const b = 2 * (1 - u) * u;
+    return { x: a * plan.from.x + b * plan.ctrl.x, y: a * plan.from.y + b * plan.ctrl.y };
+  };
+  const here = at(raw);
+  const ahead = at(Math.min(1, raw + 0.02));
+  const behind = at(Math.max(0, raw - 0.02));
+  const dx = ahead.x - behind.x;
+  const dy = ahead.y - behind.y;
+  const flareFrom = plan.kind === "perch" ? 0.5 : plan.kind === "ground" ? 0.7 : 0.45;
+  return {
+    x: here.x,
+    y: here.y,
+    dir: Math.abs(dx) < 1e-6 ? plan.dir : dx > 0 ? 1 : -1,
+    climb: dy / Math.max(1e-6, Math.hypot(dx, dy)),
+    raw,
+    flare: ease((raw - flareFrom) / (1 - flareFrom)),
+    glide: plan.kind === "perch" ? ease((raw - 0.22) / 0.12) * (1 - ease((raw - 0.52) / 0.14)) : 0,
+    done: raw >= 1,
+  };
+}
+
+/** The wing flutter heard as a songbird comes in: one soft puff of air per
+ * wingbeat, `at` seconds in, each a share (0..1) of the flutter's own
+ * quiet peak. It swells toward the landing, where the wings work hardest,
+ * and the last beat falls before the bird is down. */
+export function flutterBeats(durationS: number): { at: number; gain: number }[] {
+  const beats: { at: number; gain: number }[] = [];
+  const hz = 9;
+  for (let at = 0.06; at < durationS - 0.08; at += 1 / hz) {
+    const u = at / durationS;
+    // Quiet through the mid-approach glide, fullest in the flare.
+    beats.push({ at, gain: 0.25 + 0.75 * Math.sin(Math.PI * Math.pow(u, 1.5)) });
+  }
+  return beats;
+}

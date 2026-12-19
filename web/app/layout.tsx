@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Fraunces, Sometype_Mono } from "next/font/google";
+import { SoundUnlock } from "@/components/SoundUnlock";
 import { WinterSnow } from "@/components/Winter";
 import { isWinterSeason } from "@/lib/season";
 import "./globals.css";
@@ -42,6 +43,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         {children}
+        <SoundUnlock />
         {winter && <WinterSnow />}
       </body>
     </html>

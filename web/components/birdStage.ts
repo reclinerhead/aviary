@@ -2,8 +2,8 @@
 // no feeder, sky or weather round it. The same model, the same species look
 // (dressBird), the same rest pose and the same moves (lib/feeder.ts's
 // pecks, walk and beak; feederStage.ts's folds and ground-bird numbers),
-// put together here for one bird that never arrives or leaves. The feeder
-// itself is untouched by it.
+// put together here for one bird that never leaves. The feeder itself is
+// untouched by it.
 //
 // A songbird sits on a bare branch, looks about, pecks at the bark, hops
 // round and preens. A turkey, pheasant or duck stands on a patch of ground
@@ -11,6 +11,11 @@
 // as it is only ever seen passing over the feeder. Any of them sings, beak
 // moving, while the page plays one of its recordings; and the viewer can
 // turn it round by hand to see it from any side.
+//
+// It comes in when the panel is first seen (#874), from the left, the right
+// or the top: a songbird flies to its branch as it would to the feeder, a
+// ground bird walks briskly to its patch from one side, and a flier glides
+// to the middle and stays. About a second (lib/speciesBird.ts).
 
 import * as THREE from "three";
 import { cloneBird, crestPitch, juncoFlick } from "@/lib/songbird";
@@ -19,7 +24,18 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
 import { FLICKER, canSpreadWings, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
-import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
+import {
+  ENTRANCE_S,
+  entranceAt,
+  entrancePlan,
+  entranceSide,
+  fitBox,
+  preenPose,
+  settleTurn,
+  type EntrancePlan,
+  type EntrancePose,
+  type EntranceSide,
+} from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
   poseWing,
@@ -34,6 +50,7 @@ import {
   PECK_HEAD,
   PECK_TAIL,
   STAND_YAW,
+  WALK_YAW,
   dressBird,
   type Rim,
   type Song,
@@ -57,6 +74,13 @@ const GRASS = "#56703f";
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const approach = (a: number, b: number, rate: number, dt: number) => a + (b - a) * (1 - Math.exp(-rate * dt));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** A flier's own heading at rest, radians: a little toward the viewer. */
+const FLIER_YAW = 0.6;
+/** Folding the wings after landing, seconds, and how many steps a second
+ * a ground bird takes walking in. */
+const FOLD_S = 0.3;
+const WALK_IN_HZ = 2.6;
 
 function rand01(seed: number): () => number {
   let s = seed >>> 0 || 1;
@@ -168,6 +192,15 @@ export class BirdStage {
   private stepT = -1;
   private gait = 0;
 
+  // Coming in (#874): the path while it is on its way, and null once it
+  // is down. `waiting` hides it until the panel is seen.
+  private entrance: { plan: EntrancePlan; t: number } | null = null;
+  private waiting = false;
+  private flap = 0;
+  /** Wings folded, 0 (flying) to 1; and the last of the landing's lean. */
+  private fold = 1;
+  private landed = 0;
+
   constructor(
     private canvas: HTMLCanvasElement,
     readonly species_sci: string,
@@ -277,7 +310,7 @@ export class BirdStage {
       this.pose(0);
     } else if (this.show.kind === "flier") {
       this.root.scale.setScalar(this.show.fly.span);
-      this.yaw = this.yawTo = 0.6;
+      this.yaw = this.yawTo = FLIER_YAW;
       this.pose(0);
     } else {
       this.yaw = this.yawTo = STAND_YAW;
@@ -397,6 +430,60 @@ export class BirdStage {
     }
   }
 
+  /** Keep the bird out of sight until `arrive()`: the panel is not yet
+   * where the visitor can see it come in. */
+  hideForEntrance(): void {
+    if (!this.parts) return;
+    this.waiting = true;
+    this.root.visible = false;
+    this.draw();
+  }
+
+  /** Come in now, from `side` or a random one. Answers how long a
+   * songbird's wings will be heard, seconds (0 for a walk or a glide). */
+  arrive(side?: EntranceSide, random: () => number = Math.random): number {
+    if (!this.parts) return 0;
+    const kind = this.show.kind;
+    const halfH = Math.tan((FOV * Math.PI) / 360) * this.distance;
+    // A margin on each: the camera looks a little down on the bird.
+    const view = {
+      halfW: halfH * this.aspect * 1.1,
+      top: this.target.y + halfH * 1.15,
+      reach: kind === "ground" ? this.half.w * 0.8 : this.radius * 1.3,
+    };
+    const plan = entrancePlan(kind, side ?? entranceSide(kind, random()), view, random());
+    this.entrance = { plan, t: 0 };
+    this.waiting = false;
+    this.root.visible = true;
+    this.turn = { yaw: 0, tilt: 0 };
+    this.peckT = this.preenT = this.stepT = -1;
+    this.hop = 1;
+    this.fold = kind === "perch" ? 0 : 1;
+    // It lands facing the way it came in from, as at the feeder.
+    const rest = kind === "perch" ? PERCH_YAW : kind === "ground" ? STAND_YAW : FLIER_YAW;
+    this.yaw = this.yawTo = plan.dir * rest;
+    this.place();
+    this.step(0);
+    return kind === "perch" ? ENTRANCE_S.perch : 0;
+  }
+
+  /** Down at once, wherever it was: the viewer asked for no motion. */
+  land(): void {
+    if (!this.entrance && !this.waiting) return;
+    this.entrance = null;
+    this.waiting = false;
+    this.root.visible = true;
+    this.root.position.set(0, 0, 0);
+    this.fold = 1;
+    this.landed = 0;
+    this.step(0);
+  }
+
+  /** On its way in, or waiting to be: the hand cannot turn it yet. */
+  get entering(): boolean {
+    return this.entrance !== null || this.waiting;
+  }
+
   /** The hand has hold of it: no turning back until it lets go. */
   hold(on: boolean): void {
     this.held = on;
@@ -454,7 +541,21 @@ export class BirdStage {
       this.turn = settleTurn(this.turn, this.idle, dt);
       if (this.turn !== before) this.place();
     }
-    this.pose(dt);
+    const e = this.entrance;
+    const coming = e ? entranceAt(e.plan, (e.t += dt)) : null;
+    this.pose(dt, coming);
+    // Each pose sets the bird where it rests; the way in is added to that.
+    if (this.show.kind === "perch") this.root.position.y = 0;
+    this.root.position.x = coming?.x ?? 0;
+    this.root.position.y += coming?.y ?? 0;
+    if (coming?.done) {
+      this.entrance = null;
+      if (this.show.kind === "perch") {
+        // A bounce on the branch, and the lean of the flare eases out.
+        this.hop = 0;
+        this.landed = 1;
+      }
+    }
     this.draw();
   }
 
@@ -496,10 +597,40 @@ export class BirdStage {
     this.lookIn = 0.5 + this.rnd() * 2.4;
   }
 
-  private pose(dt: number): void {
-    if (this.show.kind === "ground") this.poseGround(dt, this.show.ground);
-    else if (this.show.kind === "flier") this.poseFlier(this.show);
+  private pose(dt: number, coming: EntrancePose | null = null): void {
+    if (this.show.kind === "ground") this.poseGround(dt, this.show.ground, coming);
+    else if (this.show.kind === "flier") this.poseFlier(this.show, coming);
+    else if (coming) this.poseArriving(dt, coming);
     else this.posePerched(dt);
+  }
+
+  /** In the air on its way to the branch: an arrival at the feeder, with
+   * the feeder's numbers (feederStage.ts's "arriving"). It holds its line,
+   * sets its wings and glides a moment, then flares, legs forward. */
+  private poseArriving(dt: number, c: EntrancePose): void {
+    const p = this.parts!;
+    const flare = c.flare;
+    const yaw = c.dir * lerp(Math.PI / 2, PERCH_YAW, flare);
+    const flapAmp = lerp(0.95, 1.2, flare);
+    this.flap += dt * lerp(7, 11, flare) * Math.PI * 2;
+    const effort = 1 - c.glide;
+    this.root.rotation.set(0, yaw, 0, "ZYX");
+    p.body.rotation.x = lerp(-c.climb * 0.6 - 0.1, -0.85, flare);
+    p.body.position.y = this.bodyRestY - 0.019 * effort * Math.sin(this.flap);
+    p.body.scale.setScalar(1);
+    p.head.rotation.set(lerp(0.1, 0.6, flare), 0, 0, "YXZ");
+    p.tail.scale.x = 1.68;
+    p.tail.rotation.x = lerp(0, -0.5, flare) + 0.06 * effort * Math.sin(this.flap - 0.7);
+    p.beakLower.rotation.x = 0;
+    p.beakUpper.rotation.x = 0;
+    if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - 0.3;
+    const legs = lerp(1.25, -0.35, flare);
+    if (p.legL) p.legL.rotation.x = legs;
+    if (p.legR) p.legR.rotation.x = legs;
+    poseWing(p.wingL1, p.wingL2, 1, 0, this.flap, flapAmp, c.glide);
+    poseWing(p.wingR1, p.wingR2, -1, 0, this.flap, flapAmp, c.glide);
+    this.headYaw = this.headYawTo = 0;
+    this.headTilt = this.headTiltTo = 0;
   }
 
   /** On the branch: folded, breathing, looking about, pecking at the bark,
@@ -520,7 +651,18 @@ export class BirdStage {
     let wingLift = 0;
     let fluff = 0;
     const spread = THREE.MathUtils.smoothstep(this.extension, 0, 1);
-    const free = !song.on && this.hop >= 1 && spread === 0;
+    // Just down (#874): the wings fold and the flare's lean eases away.
+    const folding = this.fold < 1;
+    if (folding) {
+      this.fold = Math.min(1, this.fold + dt / FOLD_S);
+      this.flap += dt * 11 * Math.PI * 2;
+    }
+    this.landed = approach(this.landed, 0, 9, dt);
+    if (this.landed < 0.002) this.landed = 0;
+    bodyPitch -= 0.35 * this.landed;
+    headPitch += 0.18 * this.landed;
+    tailPitch -= 0.72 * this.landed;
+    const free = !song.on && this.hop >= 1 && spread === 0 && !folding;
 
     this.lookAbout(dt, 1.9);
 
@@ -618,19 +760,22 @@ export class BirdStage {
     p.body.scale.set(1 + beak * 0.035 + fluff * 0.06, 1 + beak * 0.035 + fluff * 0.04, 1 + beak * 0.035 + fluff * 0.06);
     p.head.rotation.set(headPitch, this.headYaw + spread * 0.4, this.headTilt, "YXZ");
     const flick = juncoFlick(this.species_sci, this.clock) * (1 - spread);
-    p.tail.scale.x = 1 + 1.45 * spread + 0.75 * flick;
+    p.tail.scale.x = 1 + 1.45 * spread + 0.75 * flick + 0.68 * this.landed;
     p.tail.rotation.x = tailPitch + 0.21 * flick + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - beak * 0.25;
     const stretch = spread ? (0.59 + 0.035 * Math.sin(this.clock * 2.4)) * spread : 0;
+    if (p.legL) p.legL.rotation.x = 0;
+    if (p.legR) p.legR.rotation.x = 0;
     for (const [w1, w2, sign] of [
       [p.wingL1, p.wingL2, 1],
       [p.wingR1, p.wingR2, -1],
     ] as const) {
       // Folded, as on the feeder; the one being preened held a little out.
       const out = sign === this.preenSide ? wingLift : 0;
-      poseWing(w1, w2, sign, 1 - spread, 1.7, stretch, 0);
+      if (folding && !spread) poseWing(w1, w2, sign, smooth(this.fold), this.flap, 1.2, 0);
+      else poseWing(w1, w2, sign, 1 - spread, 1.7, stretch, 0);
       if (spread > 0) {
         w1.scale.x *= 1 + 0.15 * spread;
         w1.scale.z *= 1 + 0.18 * spread;
@@ -643,7 +788,7 @@ export class BirdStage {
 
   /** On the ground: the feeder's ground-bird numbers, standing at its spot.
    * It feeds, looks about, turns round with a few steps, and a tom struts. */
-  private poseGround(dt: number, kind: keyof typeof GROUND_BIRDS): void {
+  private poseGround(dt: number, kind: keyof typeof GROUND_BIRDS, coming: EntrancePose | null): void {
     const p = this.parts!;
     const shape = GROUND_BIRDS[kind];
     const song = this.singing();
@@ -653,9 +798,10 @@ export class BirdStage {
     let tailPitch = shape.tail;
     let beak = 0;
     const stepping = this.stepT >= 0;
-    const free = !song.on && !stepping && this.strutT < 0 && this.strut === 0;
+    const free = !song.on && !stepping && this.strutT < 0 && this.strut === 0 && !coming;
 
-    this.lookAbout(dt, 1.5);
+    if (coming) this.headYawTo = this.headTiltTo = 0;
+    else this.lookAbout(dt, 1.5);
 
     let dipTo = 0;
     if (free) {
@@ -701,6 +847,13 @@ export class BirdStage {
       moving = Math.sin(clamp01(this.stepT / 1.6) * Math.PI);
       this.gait += dt * Math.PI * 2 * 1.1;
       if (this.stepT >= 1.6) this.stepT = -1;
+    }
+    if (coming) {
+      // Walking in (#874): side on and brisk, slowing to a stand turned a
+      // little toward the viewer.
+      moving = 1 - coming.flare;
+      this.gait += dt * Math.PI * 2 * WALK_IN_HZ * (0.35 + 0.65 * moving);
+      this.yaw = this.yawTo = coming.dir * lerp(WALK_YAW, STAND_YAW, coming.flare);
     }
     this.yaw = approach(this.yaw, this.yawTo, 2.4, dt);
 
@@ -756,14 +909,22 @@ export class BirdStage {
 
   /** In the air: the way it flies over the feeder, held in one place,
    * banking gently from side to side. */
-  private poseFlier(show: Extract<BirdShow, { kind: "flier" }>): void {
+  private poseFlier(show: Extract<BirdShow, { kind: "flier" }>, coming: EntrancePose | null): void {
     const p = this.parts!;
     const song = this.singing();
     const t = this.clock;
     const wings = wingsAt(show.fly.style, t, 0.7);
-    const bank = Math.sin(t * 0.35) * 0.22;
-    const pitch = Math.sin(t * 0.5) * 0.05;
-    this.root.rotation.set(-pitch, this.yaw + Math.sin(t * 0.21) * 0.2, bank, "YXZ");
+    // Gliding in (#874): wings set, side on, then it banks round to its
+    // own heading as it reaches the middle and takes up its beat.
+    const k = coming ? coming.flare : 1;
+    const turning = coming ? Math.sin(coming.raw * Math.PI) : 0;
+    const bank = Math.sin(t * 0.35) * 0.22 * k - (coming?.dir ?? 0) * 0.3 * turning;
+    const pitch = Math.sin(t * 0.5) * 0.05 * k + (coming ? coming.climb * 0.35 * (1 - k) : 0);
+    const yaw = coming ? lerp(coming.dir * Math.PI / 2, this.yaw, k) : this.yaw;
+    wings.arm = lerp(0.12, wings.arm, k);
+    wings.hand = lerp(0.04, wings.hand, k);
+    wings.gliding = lerp(1, wings.gliding, k);
+    this.root.rotation.set(-pitch, yaw + Math.sin(t * 0.21) * 0.2 * k, bank, "YXZ");
     this.root.position.y = Math.sin(t * 0.9) * this.radius * 0.03;
     p.head.rotation.set(song.on ? -0.15 - song.beak * 0.1 : 0, -bank * 0.4, 0);
     p.beakLower.rotation.x = song.beak * BEAK_MAX_RAD;
