@@ -1173,14 +1173,25 @@ function EarlLamp({
  * tab gets you. Weather is the fourth (#652): the station view used to be
  * the porch's other tile, and the porch is retiring. The feeder (#728) is
  * the one tab that leaves the masthead behind: its page is the full-screen
- * scene, with its own way back. */
-const MASTHEAD_TABS = [
+ * scene, with its own way back.
+ *
+ * `glow` lights a tab that is new, so it stands out in the bar on every
+ * page: warm ink and a soft halo that breathes (`.tab-glow` in
+ * globals.css). The feeder wears it while it is new; delete the field to
+ * retire the glow. */
+const MASTHEAD_TABS: readonly {
+  key: "aviary" | "feeder" | "record" | "mask" | "weather";
+  label: string;
+  short: string;
+  href: string;
+  glow?: boolean;
+}[] = [
   { key: "aviary", label: "dashboard", short: "Dashboard", href: "/aviary" },
-  { key: "feeder", label: "feeder", short: "Feeder", href: "/aviary/feeder" },
+  { key: "feeder", label: "feeder", short: "Feeder", href: "/aviary/feeder", glow: true },
   { key: "record", label: "all detections", short: "Detections", href: "/aviary/events" },
   { key: "mask", label: "species mask", short: "Species", href: "/aviary/mask" },
   { key: "weather", label: "weather", short: "Weather", href: "/aviary/weather" },
-] as const;
+];
 
 /** The phone tab bar's pictures (#738), one per tab key: 24px line drawings
  * in the home link's stroke, so the bar reads as the same hand. */
@@ -1936,7 +1947,9 @@ function AviaryMasthead({
               className={`stamp pb-1.5 text-xs transition-colors hover:text-squirrel ${
                 t.key === tab
                   ? "-mb-px border-b-2 border-ink text-ink"
-                  : "text-inkdim"
+                  : t.glow
+                    ? "tab-glow text-notice"
+                    : "text-inkdim"
               }`}
             >
               {t.label}
@@ -1988,7 +2001,9 @@ function AviaryMasthead({
           className={`-mt-px flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 border-t-2 px-0.5 pt-1 pb-1.5 transition-colors ${
             t.key === tab
               ? "border-ink text-ink"
-              : "border-transparent text-inkdim"
+              : t.glow
+                ? "tab-glow border-transparent text-notice"
+                : "border-transparent text-inkdim"
           }`}
         >
           <TabIcon tab={t.key} />
