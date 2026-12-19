@@ -2791,33 +2791,33 @@
     {
       "species_sci": "Haemorhous mexicanus",
       "species_common": "House Finch",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, breeding",
+      "plumage": "adult male, red",
       "crest": false,
       "size": 1.0,
       "colors": {
-        "back": "#8a6e58",
-        "breast": "#c3433f",
+        "back": "#907761",
+        "breast": "#d64a4d",
         "belly": "#e8dfcf",
-        "crown": "#bc3b39",
-        "cheek": "#8e5a4b",
-        "throat": "#c3433f",
+        "crown": "#bd4340",
+        "cheek": "#946651",
+        "throat": "#dc3b40",
         "eye": "#1c1b1e",
         "beak": "#9c938a",
-        "crest": "#bc3b39",
-        "wing": "#7d6450",
-        "wingtip": "#5e4a3c",
+        "crest": "#bd4340",
+        "wing": "#8a705a",
+        "wingtip": "#614b40",
         "tail": "#6e5745",
         "tailtip": "#6e5745",
         "leg": "#8c6c63"
       },
       "marks": {
-        "rump": "#c3433f",
-        "streaks": "#866650",
-        "wingbars": "#e2d6c4"
+        "forehead": "#dc3b40",
+        "rump": "#dc3b40",
+        "streaks": "#725846"
       }
     },
     {

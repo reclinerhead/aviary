@@ -13,18 +13,22 @@ export function wingExtension(model: Object3D) {
 /** The shared side projection stretches spots into bars across the breast.
  * Wrap across the breast, placing the seam down the spine. Only the
  * narrow strip crossing that seam needs UVs beyond the last half-turn. */
-function mantle(source: BufferGeometry): BufferGeometry {
+export function wrapBreast(source: BufferGeometry, longNeck: boolean): BufferGeometry {
   const g = source.index ? source.toNonIndexed() : source.clone();
   const { position: p, uv } = g.attributes;
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i);
     const centre = Math.max(0, -0.25 * z - 0.023, 0.21 * z - 0.026);
     const angle = Math.atan2(p.getX(i), centre - p.getY(i));
-    const length = Math.asin(Math.max(-1, Math.min(1, (z + 0.045) / 0.445)));
-    // Carry the shoulder into the longer neck, tapering towards the head.
-    const neck = Math.max(0, (z - 0.18) / 0.22);
-    p.setXYZ(i, p.getX(i) * (1 - neck * 0.16), p.getY(i) + neck * 0.03, z + neck * 0.067);
-    uv.setXY(i, (384 - length * 77) / 512, (128 + angle * 116 / Math.PI) / 512);
+    let x = 374 - z * 255;
+    if (longNeck) {
+      const length = Math.asin(Math.max(-1, Math.min(1, (z + 0.045) / 0.445)));
+      // Carry the shoulder into the longer neck, tapering towards the head.
+      const neck = Math.max(0, (z - 0.18) / 0.22);
+      p.setXYZ(i, p.getX(i) * (1 - neck * 0.16), p.getY(i) + neck * 0.03, z + neck * 0.067);
+      x = 384 - length * 77;
+    }
+    uv.setXY(i, x / 512, (128 + angle * 116 / Math.PI) / 512);
   }
   for (let i = 0; i < uv.count; i += 3) {
     const a = uv.getY(i), b = uv.getY(i + 1), c = uv.getY(i + 2);
@@ -122,7 +126,7 @@ export function shapeFlicker(model: Object3D): void {
     if (!body && !wing && name !== "tail" && name !== "tailtip") return;
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
-      if (body) geometry = mantle(mesh.geometry);
+      if (body) geometry = wrapBreast(mesh.geometry, true);
       else geometry = feathers(mesh, name);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();

@@ -3930,15 +3930,15 @@ export function poseWing(
     sign * (FOLD_YAW * fold + open * recovery * 0.12),
     sign * open * lerp(beat + 0.12, 0.22, glide), "YXZ",
   );
-  // The Junco's folded primaries lie in a long, slim point along the tail.
-  const junco = arm.userData.junco;
-  arm.scale.set(lerp(1, junco ? 0.79 : FOLD_SCALE, fold), 1, lerp(1, junco ? 0.62 : FOLD_CHORD, fold));
-  wrist.scale.z = lerp(1, junco ? 0.51 : 0.71, fold);
+  // Junco and House Finch primaries lie in a long, slim point along the tail.
+  const slim = arm.userData.slimFold;
+  arm.scale.set(lerp(1, slim ? 0.79 : FOLD_SCALE, fold), 1, lerp(1, slim ? 0.62 : FOLD_CHORD, fold));
+  wrist.scale.z = lerp(1, slim ? 0.51 : 0.71, fold);
   flickerFold(arm, wrist, fold);
   wrist.rotation.set(
     0.24 * recovery * open,
-    sign * ((junco ? -0.19 : -0.05) * fold + 0.58 * recovery * open),
-    sign * ((junco ? 0.27 : 0.17) * fold + open * lerp(bend, -0.09, glide)),
+    sign * ((slim ? -0.19 : -0.05) * fold + 0.58 * recovery * open),
+    sign * ((slim ? 0.27 : 0.17) * fold + open * lerp(bend, -0.09, glide)),
   );
 }
 

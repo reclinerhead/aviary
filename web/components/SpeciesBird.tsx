@@ -310,7 +310,9 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
               type="button"
               key={choice}
               aria-pressed={plumage === choice}
-              className="stamp min-h-10 grow whitespace-nowrap rounded-sm px-2 text-[10px] sm:text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
+              className={`min-h-10 grow rounded-sm text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink ${
+                choices.length > 2 ? "px-1 text-xs tracking-wider uppercase" : "stamp whitespace-nowrap px-2 text-[10px] sm:text-xs"
+              }`}
               onClick={() => {
                 stage.current?.setPlumage(choice);
                 setPlumage(choice);

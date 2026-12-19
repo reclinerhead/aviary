@@ -58,6 +58,46 @@ describe("Northern Cardinal", () => {
   });
 });
 
+describe("House Finch", () => {
+  const sci = "Haemorhous mexicanus";
+  it("shares wrapped streaks, notched tail and painted bill without reshaping other birds", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, sci);
+    const second = cloneBird(scene, sci);
+    const purple = cloneBird(scene, "Haemorhous purpureus");
+    const material = (name: string, region: string) =>
+      first.getObjectByName(name)!.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+    const breast = material("body", "breast");
+    const tip = material("tail", "tailtip");
+    for (const mesh of [breast, tip, first.getObjectByName("beak_upper") as Mesh, first.getObjectByName("beak_lower") as Mesh]) {
+      const source = (scene.getObjectByName(mesh.name) as Mesh).geometry;
+      expect((purple.getObjectByName(mesh.name) as Mesh).geometry).toBe(source);
+      expect(mesh.geometry).not.toBe(source);
+      expect((second.getObjectByName(mesh.name) as Mesh).geometry).toBe(mesh.geometry);
+      expect(mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count).toBe(source.index!.count);
+    }
+    const uv = breast.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i += 3) {
+      const v = [uv.getY(i), uv.getY(i + 1), uv.getY(i + 2)];
+      expect(Math.max(...v) - Math.min(...v)).toBeLessThan(0.25);
+    }
+    const pos = tip.geometry.attributes.position;
+    const tips = Array.from({ length: pos.count }, (_, i) => ({ x: Math.abs(pos.getX(i)), z: pos.getZ(i) }));
+    const center = Math.min(...tips.filter((t) => t.x < 0.001).map((t) => t.z));
+    expect(Math.min(...tips.filter((t) => t.x > 0.09).map((t) => t.z))).toBeLessThan(center);
+    expect(first.getObjectByName("wing_L_1")!.userData.slimFold).toBe(true);
+    expect(purple.getObjectByName("wing_L_1")!.userData.slimFold).toBeUndefined();
+  });
+
+  it("still loads an older model without texture coordinates", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
+    expect(() => cloneBird(scene, sci)).not.toThrow();
+  });
+});
+
 describe("Dark-eyed Junco", () => {
   it("shares its short painted bill across plumages and keeps the Flicker's curve separate", async () => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
@@ -78,8 +118,8 @@ describe("Dark-eyed Junco", () => {
       const uv = bill.geometry.attributes.uv;
       for (let i = 0; i < uv.count; i++) expect(uv.getY(i) * 512).toBeLessThan(23);
     }
-    expect(first.getObjectByName("wing_L_1")!.userData.junco).toBe(true);
-    expect(scene.getObjectByName("wing_L_1")!.userData.junco).toBeUndefined();
+    expect(first.getObjectByName("wing_L_1")!.userData.slimFold).toBe(true);
+    expect(scene.getObjectByName("wing_L_1")!.userData.slimFold).toBeUndefined();
   });
 
   it("briefly flashes the outer tail at rest", () => {
