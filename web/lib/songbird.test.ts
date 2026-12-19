@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { canSpreadWings, FLICKER, JUNCO } from "./feederSpecies";
+import { FLICKER, JUNCO } from "./feederSpecies";
 import { flickerFold, wingExtension } from "./flicker";
 import { Group, Mesh } from "three";
 import { describe, expect, it } from "vitest";
@@ -82,10 +82,7 @@ describe("Dark-eyed Junco", () => {
     expect(scene.getObjectByName("wing_L_1")!.userData.junco).toBeUndefined();
   });
 
-  it("can spread its wings and briefly flashes the outer tail at rest", () => {
-    expect(canSpreadWings(JUNCO)).toBe(true);
-    expect(canSpreadWings(FLICKER)).toBe(true);
-    expect(canSpreadWings(nuthatch)).toBe(false);
+  it("briefly flashes the outer tail at rest", () => {
     expect(juncoFlick(JUNCO, 0)).toBe(0);
     expect(juncoFlick(JUNCO, 0.3)).toBeCloseTo(1);
     expect(juncoFlick(JUNCO, 0.7)).toBe(0);

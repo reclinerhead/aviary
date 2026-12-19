@@ -4205,7 +4205,8 @@ export function SpeciesProfile({
               title="At the Feeder"
               right={
                 <span className="stamp text-right text-[9px] text-inkfaint">
-                  drag to turn<span className="hidden lg:inline"> · scroll to zoom</span>
+                  drag to turn<span className="hidden lg:pointer-fine:inline"> · scroll to zoom</span>
+                  <span className="hidden pointer-coarse:block">pinch to zoom</span>
                 </span>
               }
             />

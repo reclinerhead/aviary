@@ -53,7 +53,7 @@ export function settleTurn(
   return { yaw: settle(yaw), tilt: settle(turn.tilt) };
 }
 
-// --- Zooming with the wheel ------------------------------------------------------
+// --- Zooming by wheel or touch ---------------------------------------------------
 
 /** How close the wheel can bring the bird, and how far it can send it, as
  * a share of the distance that frames it whole. */
@@ -68,6 +68,13 @@ const ZOOM_PER_PX = 0.0015;
 export function wheelZoom(zoom: number, deltaY: number): number {
   const next = zoom * Math.exp(deltaY * ZOOM_PER_PX);
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+}
+
+/** Keep the bird in proportion to the distance between two fingers.
+ * Ignore coincident touches so crossing fingers cannot jump to a limit. */
+export function pinchZoom(zoom: number, before: number, after: number): number {
+  if (before < 1 || after < 1) return zoom;
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * before / after));
 }
 
 // --- Preening -------------------------------------------------------------------

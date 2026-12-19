@@ -17,6 +17,7 @@ import {
   entranceSide,
   fitBox,
   flutterBeats,
+  pinchZoom,
   preenPose,
   settleTurn,
   wheelZoom,
@@ -153,6 +154,21 @@ describe("wheelZoom", () => {
   it("holds the zoom between its limits", () => {
     expect(wheelZoom(1, -100_000)).toBe(ZOOM_MIN);
     expect(wheelZoom(1, 100_000)).toBe(ZOOM_MAX);
+  });
+});
+
+describe("pinchZoom", () => {
+  it("moves back as the fingers come together and reverses from the current zoom", () => {
+    const back = pinchZoom(0.8, 150, 100);
+    expect(back).toBeCloseTo(1.2);
+    expect(pinchZoom(back, 100, 150)).toBeCloseTo(0.8);
+  });
+
+  it("uses the wheel limits and ignores coincident fingers", () => {
+    expect(pinchZoom(1, 100, 10)).toBe(ZOOM_MAX);
+    expect(pinchZoom(1, 10, 100)).toBe(ZOOM_MIN);
+    expect(pinchZoom(0.8, 100, 0)).toBe(0.8);
+    expect(pinchZoom(0.8, 0, 100)).toBe(0.8);
   });
 });
 
