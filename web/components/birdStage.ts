@@ -26,12 +26,14 @@ import { wingsAt } from "@/lib/feederFlyover";
 import { FLICKER, JUNCO, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import {
   ENTRANCE_S,
+  QUIET,
   entranceAt,
   entrancePlan,
   entranceSide,
   fitBox,
   preenPose,
   settleTurn,
+  songPose,
   type EntrancePlan,
   type EntrancePose,
   type EntranceSide,
@@ -158,6 +160,7 @@ export class BirdStage {
   private disposed = false;
   private rnd: () => number;
   private song: Song | null = null;
+  private voice = QUIET;
 
   /** The hand's turn (radians about the upright, and the view's tilt), and
    * seconds since it last moved. */
@@ -419,11 +422,6 @@ export class BirdStage {
   /** A recording is playing (or has stopped, with null): sing along. */
   sing(song: Song | null): void {
     this.song = song;
-    if (song) {
-      this.peckT = -1;
-      this.preenT = -1;
-      this.stepT = -1;
-    }
   }
 
   /** Keep the bird out of sight until `arrive()`: the panel is not yet
@@ -575,17 +573,6 @@ export class BirdStage {
 
   // --- The bird, one frame ----------------------------------------------------
 
-  private singing(): { beak: number; on: boolean } {
-    const song = this.song;
-    if (!song) return { beak: 0, on: false };
-    const at = song.clock();
-    if (at >= song.durationS) {
-      this.song = null;
-      return { beak: 0, on: false };
-    }
-    return { beak: beakAt(song.track, at), on: true };
-  }
-
   /** Looking about, in snaps: birds do not pan their heads. */
   private lookAbout(dt: number, wide: number): void {
     this.lookIn -= dt;
@@ -595,7 +582,46 @@ export class BirdStage {
     this.lookIn = 0.5 + this.rnd() * 2.4;
   }
 
+  /** The two feeding poses share a clock. A song pauses it, but opening
+   * the wings cancels the peck and lets the lean unwind underneath. */
+  private peck(dt: number, free: boolean): number {
+    const ground = this.show.kind === "ground";
+    let dipTo = 0;
+    let beak = 0;
+    if (!free) {
+      this.peckT = -1;
+    } else if (this.peckT < 0) {
+      this.peckIn -= dt;
+      if (this.peckIn <= 0) {
+        this.peckT = 0;
+        this.pecks = 2 + Math.floor(this.rnd() * (ground ? 4 : 3));
+        this.peckIn = ground ? 3 + this.rnd() * 6 : 5 + this.rnd() * 8;
+      }
+    } else {
+      this.peckT += dt;
+      const pose = peckPose(this.peckT, this.pecks);
+      if (pose.done) this.peckT = -1;
+      dipTo = pose.dip;
+      beak = pose.beak;
+      if (dipTo > 0) {
+        this.headYawTo = this.headTiltTo = 0;
+        this.lookIn = Math.max(this.lookIn, 0.25);
+      }
+    }
+    this.dip = approach(this.dip, dipTo, ground ? 22 : 30, dt);
+    return beak;
+  }
+
   private pose(dt: number, coming: EntrancePose | null = null): void {
+    let beak: number | null = null;
+    if (this.song) {
+      const at = this.song.clock();
+      if (at >= this.song.durationS) this.song = null;
+      else beak = beakAt(this.song.track, at);
+    }
+    // A songbird still flying in starts lifting its head as it lands.
+    const arriving = coming && this.show.kind === "perch";
+    this.voice = songPose(this.voice, beak, arriving ? 0 : dt);
     if (this.show.kind === "ground") this.poseGround(dt, this.show.ground, coming);
     else if (this.show.kind === "flier") this.poseFlier(this.show, coming);
     else if (coming) this.poseArriving(dt, coming);
@@ -619,8 +645,8 @@ export class BirdStage {
     p.head.rotation.set(lerp(0.1, 0.6, flare), 0, 0, "YXZ");
     p.tail.scale.x = 1.68;
     p.tail.rotation.x = lerp(0, -0.5, flare) + 0.06 * effort * Math.sin(this.flap - 0.7);
-    p.beakLower.rotation.x = 0;
-    p.beakUpper.rotation.x = 0;
+    p.beakLower.rotation.x = (this.voice.beak ?? 0) * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -p.beakLower.rotation.x * 0.3;
     if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - 0.3;
     const legs = lerp(1.25, -0.35, flare);
     if (p.legL) p.legL.rotation.x = legs;
@@ -635,7 +661,9 @@ export class BirdStage {
    * hopping round now and then, preening. The feeder's perched numbers. */
   private posePerched(dt: number): void {
     const p = this.parts!;
-    const song = this.singing();
+    const { lift: singing, accent, beak: note } = this.voice;
+    const rest = 1 - singing;
+    const idleDt = singing && !this.extension ? 0 : dt;
     let bodyPitch = -0.5 + Math.sin(this.clock * 1.7) * 0.02;
     let headPitch = 0.42;
     if (this.species_sci === FLICKER) {
@@ -660,13 +688,15 @@ export class BirdStage {
     bodyPitch -= 0.35 * this.landed;
     headPitch += 0.18 * this.landed;
     tailPitch -= 0.72 * this.landed;
-    const free = !song.on && this.hop >= 1 && spread === 0 && !folding;
+    // Pause the peck or preen where it was interrupted. Blend that pose
+    // back in before advancing its clock. A hop already in progress lands.
+    const free = this.hop >= 1 && spread === 0 && !folding;
 
-    this.lookAbout(dt, 1.9);
+    this.lookAbout(idleDt, 1.9);
 
     // Preening: round to one wing, nibbling, back, and a shake.
     if (this.preenT < 0 && free && this.peckT < 0) {
-      this.preenIn -= dt;
+      this.preenIn -= idleDt;
       if (this.preenIn <= 0) {
         this.preenT = 0;
         this.preenSide = this.rnd() < 0.5 ? 1 : -1;
@@ -675,7 +705,7 @@ export class BirdStage {
     }
     let preening = false;
     if (this.preenT >= 0) {
-      this.preenT += dt;
+      this.preenT += idleDt;
       const pp = preenPose(this.preenT, this.preenSide);
       if (pp.done) this.preenT = -1;
       else {
@@ -683,49 +713,26 @@ export class BirdStage {
         this.headYawTo = pp.headYaw;
         this.headTiltTo = pp.headYaw * 0.15;
         this.lookIn = Math.max(this.lookIn, 0.3);
-        headPitch += pp.headPitch;
-        bodyPitch += pp.headPitch * 0.25;
-        wingLift = pp.wing;
+        headPitch += pp.headPitch * rest;
+        bodyPitch += pp.headPitch * 0.25 * rest;
+        wingLift = pp.wing * rest;
         beak = pp.beak;
-        roll = pp.shake;
-        fluff = pp.fluff;
+        roll = pp.shake * rest;
+        fluff = pp.fluff * rest;
       }
     }
 
-    // A bout of pecks at the bark, as at the seed on the feeder's shelf.
-    let dipTo = 0;
-    if (free && !preening) {
-      if (this.peckT < 0) {
-        this.peckIn -= dt;
-        if (this.peckIn <= 0) {
-          this.peckT = 0;
-          this.pecks = 2 + Math.floor(this.rnd() * 3);
-          this.peckIn = 5 + this.rnd() * 8;
-        }
-      } else {
-        this.peckT += dt;
-        const pose = peckPose(this.peckT, this.pecks);
-        if (pose.done) this.peckT = -1;
-        dipTo = pose.dip;
-        beak = pose.beak;
-        if (pose.dip > 0) {
-          this.headYawTo = 0;
-          this.headTiltTo = 0;
-          this.lookIn = Math.max(this.lookIn, 0.25);
-        }
-      }
-    } else if (!preening) {
-      this.peckT = -1;
-    }
-    this.dip = approach(this.dip, dipTo, 30, dt);
-    bodyPitch += this.dip * PECK_BODY;
-    headPitch += this.dip * PECK_HEAD;
-    tailPitch += this.dip * PECK_TAIL;
-    lift -= this.dip * 0.05;
+    const peckBeak = this.peck(idleDt, free && !preening);
+    if (!preening) beak = peckBeak;
+    const dip = this.dip * rest;
+    bodyPitch += dip * PECK_BODY;
+    headPitch += dip * PECK_HEAD;
+    tailPitch += dip * PECK_TAIL;
+    lift -= dip * 0.05;
 
     // Now and then it hops round to face the other way.
-    if (!spread) this.hopIn -= dt;
-    if (this.hopIn <= 0 && free && this.peckT < 0 && !preening) {
+    if (!spread) this.hopIn -= idleDt;
+    if (this.hopIn <= 0 && !singing && free && this.peckT < 0 && !preening) {
       this.hop = 0;
       this.yawTo = -this.yawTo;
       this.hopIn = 9 + this.rnd() * 9;
@@ -737,16 +744,14 @@ export class BirdStage {
     }
     this.yaw = approach(this.yaw, this.yawTo, 9, dt);
 
-    if (song.on) {
-      beak = song.beak;
-      headPitch -= 0.28 + beak * 0.12;
-      bodyPitch -= 0.08;
-      tailPitch -= beak * 0.3;
-      this.headYawTo *= 0.3;
-    }
+    const motion = singing * accent + rest * beak;
+    beak = note ?? beak * rest;
+    headPitch -= singing * (0.28 + accent * 0.12);
+    bodyPitch -= singing * 0.08;
+    tailPitch -= singing * accent * 0.3;
 
-    this.headYaw = approach(this.headYaw, this.headYawTo, preening ? 9 : 16, dt);
-    this.headTilt = approach(this.headTilt, this.headTiltTo, 16, dt);
+    this.headYaw = approach(this.headYaw, this.headYawTo, preening ? 9 : 16, idleDt);
+    this.headTilt = approach(this.headTilt, this.headTiltTo, 16, idleDt);
 
     // The shoulders lift first. Keep the feet planted and fan the tail.
     const yaw = this.yaw * (1 - spread);
@@ -755,14 +760,14 @@ export class BirdStage {
     this.root.rotation.set(0, yaw, roll, "ZYX");
     p.body.rotation.x = bodyPitch;
     p.body.position.y = this.bodyRestY + lift;
-    p.body.scale.set(1 + beak * 0.035 + fluff * 0.06, 1 + beak * 0.035 + fluff * 0.04, 1 + beak * 0.035 + fluff * 0.06);
-    p.head.rotation.set(headPitch, this.headYaw + spread * 0.4, this.headTilt, "YXZ");
+    p.body.scale.set(1 + motion * 0.035 + fluff * 0.06, 1 + motion * 0.035 + fluff * 0.04, 1 + motion * 0.035 + fluff * 0.06);
+    p.head.rotation.set(headPitch, this.headYaw * rest + spread * 0.4, this.headTilt * rest, "YXZ");
     const flick = juncoFlick(this.species_sci, this.clock) * (1 - spread);
     p.tail.scale.x = 1 + 1.45 * spread + 0.75 * flick + 0.68 * this.landed;
     p.tail.rotation.x = tailPitch + 0.21 * flick + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
-    if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - beak * 0.25;
+    if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - motion * 0.25;
     const stretch = spread ? (0.59 + 0.035 * Math.sin(this.clock * 2.4)) * spread : 0;
     if (p.legL) p.legL.rotation.x = 0;
     if (p.legR) p.legR.rotation.x = 0;
@@ -789,53 +794,31 @@ export class BirdStage {
   private poseGround(dt: number, kind: keyof typeof GROUND_BIRDS, coming: EntrancePose | null): void {
     const p = this.parts!;
     const shape = GROUND_BIRDS[kind];
-    const song = this.singing();
+    const { lift: singing, accent, beak: note } = this.voice;
+    const rest = 1 - singing;
+    const idleDt = singing && !this.extension ? 0 : dt;
     let bodyPitch = shape.body + Math.sin(this.clock * 1.3) * 0.012;
     let neckPitch = shape.neck;
     let headPitch = 0;
     let tailPitch = shape.tail;
-    let beak = 0;
     const spread = smooth(this.extension);
     const stepping = this.stepT >= 0;
-    const free = !spread && !song.on && !stepping && this.strutT < 0 && this.strut === 0 && !coming;
+    const free = !spread && !stepping && this.strutT < 0 && this.strut === 0 && !coming;
 
     if (coming) this.headYawTo = this.headTiltTo = 0;
-    else this.lookAbout(dt, 1.5);
+    else this.lookAbout(idleDt, 1.5);
 
-    let dipTo = 0;
-    if (free) {
-      if (this.peckT < 0) {
-        this.peckIn -= dt;
-        if (this.peckIn <= 0) {
-          this.peckT = 0;
-          this.pecks = 2 + Math.floor(this.rnd() * 4);
-          this.peckIn = 3 + this.rnd() * 6;
-        }
-      } else {
-        this.peckT += dt;
-        const pose = peckPose(this.peckT, this.pecks);
-        if (pose.done) this.peckT = -1;
-        dipTo = pose.dip;
-        beak = pose.beak;
-        if (pose.dip > 0) {
-          this.headYawTo = 0;
-          this.headTiltTo = 0;
-          this.lookIn = Math.max(this.lookIn, 0.25);
-        }
-      }
-    } else {
-      this.peckT = -1;
-    }
-    this.dip = approach(this.dip, dipTo, 22, dt);
+    let beak = this.peck(idleDt, free);
+    const dip = this.dip * rest;
     const peck = GROUND_PECK[kind];
-    bodyPitch += this.dip * peck.body;
-    neckPitch += this.dip * peck.neck;
-    headPitch += this.dip * peck.head;
-    tailPitch -= this.dip * peck.body * 0.75;
+    bodyPitch += dip * peck.body;
+    neckPitch += dip * peck.neck;
+    headPitch += dip * peck.head;
+    tailPitch -= dip * peck.body * 0.75;
 
     // Now and then it turns round where it stands, in a few steps.
-    if (!spread) this.hopIn -= dt;
-    if (this.hopIn <= 0 && free && this.peckT < 0) {
+    if (!spread) this.hopIn -= idleDt;
+    if (this.hopIn <= 0 && !singing && free && this.peckT < 0) {
       this.stepT = 0;
       this.yawTo = -this.yawTo;
       this.hopIn = 11 + this.rnd() * 10;
@@ -859,12 +842,12 @@ export class BirdStage {
     // The tom struts: tail up and spread, wings dropped, chest out.
     if (p.fan && !spread) {
       if (this.strutT < 0) {
-        this.strutIn -= dt;
-        if (this.strutIn <= 0 && free && this.peckT < 0 && this.stepT < 0) this.strutT = 0;
+        this.strutIn -= idleDt;
+        if (this.strutIn <= 0 && !singing && free && this.peckT < 0 && this.stepT < 0) this.strutT = 0;
       }
       if (this.strutT >= 0) {
         this.strutT += dt;
-        if (this.strutT >= STRUT_S && !song.on) {
+        if (this.strutT >= STRUT_S && !singing) {
           this.strutT = -1;
           this.strutIn = strutRest(this.rnd());
         }
@@ -873,16 +856,14 @@ export class BirdStage {
     }
     const strut = smooth(this.strut);
 
-    if (song.on) {
-      beak = song.beak;
-      neckPitch += 0.12 + beak * 0.1;
-      headPitch -= 0.3 + beak * 0.15;
-      bodyPitch -= 0.05;
-      this.headYawTo *= 0.3;
-    }
+    const motion = singing * accent + rest * beak;
+    beak = note ?? beak * rest;
+    neckPitch += singing * (0.12 + accent * 0.1);
+    headPitch -= singing * (0.3 + accent * 0.15);
+    bodyPitch -= singing * 0.05;
 
-    this.headYaw = approach(this.headYaw, this.headYawTo, 14, dt);
-    this.headTilt = approach(this.headTilt, this.headTiltTo, 14, dt);
+    this.headYaw = approach(this.headYaw, this.headYawTo, 14, idleDt);
+    this.headTilt = approach(this.headTilt, this.headTiltTo, 14, idleDt);
 
     const walk = walkPose(this.gait);
     this.root.position.y = -shape.leg * walk.sink * moving;
@@ -897,9 +878,9 @@ export class BirdStage {
 
     this.root.rotation.set(0, this.yaw * (1 - spread), 0);
     p.body.rotation.set(bodyPitch, 0, Math.cos(this.gait) * shape.waddle * moving);
-    p.body.scale.setScalar(1 + beak * 0.02);
+    p.body.scale.setScalar(1 + motion * 0.02);
     if (p.neck) p.neck.rotation.x = neckPitch;
-    p.head.rotation.set(headPitch, this.headYaw, this.headTilt, "YXZ");
+    p.head.rotation.set(headPitch, this.headYaw * rest, this.headTilt * rest, "YXZ");
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     p.tail.rotation.x = tailPitch;
@@ -919,7 +900,7 @@ export class BirdStage {
    * banking gently from side to side. */
   private poseFlier(show: Extract<BirdShow, { kind: "flier" }>, coming: EntrancePose | null): void {
     const p = this.parts!;
-    const song = this.singing();
+    const { lift: singing, accent, beak } = this.voice;
     const t = this.clock;
     const wings = wingsAt(show.fly.style, t, 0.7);
     // Gliding in (#874): wings set, side on, then it banks round to its
@@ -936,9 +917,9 @@ export class BirdStage {
     wings.gliding = lerp(1, wings.gliding, k);
     this.root.rotation.set(-pitch, yaw + Math.sin(t * 0.21) * 0.2 * k, bank, "YXZ");
     this.root.position.y = Math.sin(t * 0.9) * this.radius * 0.03 * (1 - spread);
-    p.head.rotation.set(song.on ? -0.15 - song.beak * 0.1 : 0, -bank * 0.4, 0);
-    p.beakLower.rotation.x = song.beak * BEAK_MAX_RAD;
-    p.beakUpper.rotation.x = -song.beak * BEAK_MAX_RAD * 0.3;
+    p.head.rotation.set(-singing * (0.15 + accent * 0.1), -bank * 0.4, 0);
+    p.beakLower.rotation.x = (beak ?? 0) * BEAK_MAX_RAD;
+    p.beakUpper.rotation.x = -(beak ?? 0) * BEAK_MAX_RAD * 0.3;
     p.tail.scale.set(1 + clamp01(Math.abs(bank) * 1.6 + 0.5 * wings.gliding) * 0.45, 1, 1);
     p.wingL1.rotation.z = wings.arm;
     p.wingL2.rotation.z = wings.hand;
