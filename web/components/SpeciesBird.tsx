@@ -5,11 +5,15 @@
 // with whatever recording the page is playing, and can be turned round by
 // hand. three.js and the model arrive only once the panel is on screen,
 // and the drawing stops whenever it is scrolled away or the tab is hidden.
+// The bird comes in from off stage when the panel is first really seen
+// (#874), with a soft flutter where the browser allows one; a viewer who
+// asked for reduced motion finds it already there.
 
 import { useEffect, useRef, useState } from "react";
 import { canSpreadWings, plumageChoices } from "@/lib/feederSpecies";
 import type { BirdStage } from "./birdStage";
-import { dragTurn, wheelZoom } from "@/lib/speciesBird";
+import { dragTurn, wheelZoom, type EntranceSide } from "@/lib/speciesBird";
+import { playFlutter } from "@/lib/wingFlutter";
 
 type Props = {
   sci: string;
@@ -40,7 +44,19 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     let dead = false;
     let seen = false;
     let shown = false;
+    // Really on screen, not just near it; and whether it has come in yet.
+    let inView = false;
+    let arrived = false;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const debug = new URLSearchParams(window.location.search).get("debug") === "1";
+    const arrive = () => {
+      const s = stage.current;
+      if (arrived || !inView || !s?.ready || document.hidden) return;
+      arrived = true;
+      if (still.matches) return s.land();
+      const wings = s.arrive();
+      if (wings > 0) playFlutter(wings);
+    };
     const run = () => {
       const s = stage.current;
       if (!s?.ready) return;
@@ -61,10 +77,19 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
           return;
         }
         fit();
+        if (!still.matches) s.hideForEntrance();
+        if (debug) {
+          // For filming: `__speciesBird.arrive("top")` plays it again.
+          (window as unknown as Record<string, unknown>).__speciesBird = {
+            stage: s,
+            arrive: (side?: EntranceSide) => s.arrive(side),
+          };
+        }
         setPlumage(choices?.[0]);
         setSpread(false);
         setState("ready");
         run();
+        arrive();
       } catch {
         if (!dead) setState("failed");
       }
@@ -81,12 +106,30 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       { rootMargin: "200px 0px" },
     );
     watch.observe(el);
+    const seeing = new IntersectionObserver(
+      ([e]) => {
+        inView = e?.isIntersecting ?? false;
+        arrive();
+      },
+      { threshold: 0.4 },
+    );
+    seeing.observe(el);
+    const onShow = () => {
+      run();
+      arrive();
+    };
+    // Reduced motion asked for while it was waiting or on its way: down.
+    const onStill = () => {
+      if (still.matches) stage.current?.land();
+      run();
+    };
     // The wheel zooms (a mouse on a wide screen). The listener is not
     // passive, so the page does not scroll while the pointer is on the bird.
     const onWheel = (e: WheelEvent) => {
       const s = stage.current;
       if (!s?.ready) return;
       e.preventDefault();
+      if (s.entering) return;
       // A trackpad pinch arrives as a wheel with ctrl held: larger steps.
       const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
       s.zoomTo(wheelZoom(s.zoom, e.ctrlKey ? dy * 4 : dy));
@@ -94,15 +137,16 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     cv.addEventListener("wheel", onWheel, { passive: false });
     const sized = new ResizeObserver(fit);
     sized.observe(cv);
-    document.addEventListener("visibilitychange", run);
-    still.addEventListener("change", run);
+    document.addEventListener("visibilitychange", onShow);
+    still.addEventListener("change", onStill);
     return () => {
       dead = true;
       watch.disconnect();
+      seeing.disconnect();
       sized.disconnect();
       cv.removeEventListener("wheel", onWheel);
-      document.removeEventListener("visibilitychange", run);
-      still.removeEventListener("change", run);
+      document.removeEventListener("visibilitychange", onShow);
+      still.removeEventListener("change", onStill);
       stage.current?.dispose();
       stage.current = null;
     };
@@ -147,7 +191,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const s = stage.current;
-    if (!s?.ready || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!s?.ready || s.entering || (e.pointerType === "mouse" && e.button !== 0)) return;
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
     s.hold(true);
@@ -171,7 +215,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
   const onDouble = () => stage.current?.zoomTo(1);
   const onKey = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const s = stage.current;
-    if (!s?.ready) return;
+    if (!s?.ready || s.entering) return;
     const w = e.currentTarget.clientWidth;
     const step = w * KEY_TURN_PX;
     const by: Record<string, [number, number]> = {
@@ -210,7 +254,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
         onPointerCancel={onUp}
         onKeyDown={onKey}
         onDoubleClick={onDouble}
-        className={`block h-full w-full cursor-grab touch-pan-y outline-none transition-opacity duration-700 focus-visible:ring-1 focus-visible:ring-linebright active:cursor-grabbing ${
+        className={`block h-full w-full cursor-grab touch-pan-y outline-none transition-opacity duration-300 focus-visible:ring-1 focus-visible:ring-linebright active:cursor-grabbing ${
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}
       />

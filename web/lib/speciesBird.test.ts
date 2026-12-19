@@ -8,8 +8,13 @@ import {
   TILT_MAX,
   TILT_MIN,
   TURN_PER_WIDTH,
+  ENTRANCE_S,
   dragTurn,
+  entranceAt,
+  entrancePlan,
+  entranceSide,
   fitBox,
+  flutterBeats,
   preenPose,
   settleTurn,
   wheelZoom,
@@ -130,5 +135,135 @@ describe("wheelZoom", () => {
   it("holds the zoom between its limits", () => {
     expect(wheelZoom(1, -100_000)).toBe(ZOOM_MIN);
     expect(wheelZoom(1, 100_000)).toBe(ZOOM_MAX);
+  });
+});
+
+describe("the entrance (#874)", () => {
+  const view = { halfW: 2, top: 1.5, reach: 0.5 };
+
+  it("takes about a second, whatever the bird", () => {
+    for (const s of Object.values(ENTRANCE_S)) {
+      expect(s).toBeGreaterThanOrEqual(0.8);
+      expect(s).toBeLessThanOrEqual(1.3);
+    }
+  });
+
+  it("picks the left, the right or the top in equal shares", () => {
+    const seen = { left: 0, right: 0, top: 0 };
+    for (let i = 0; i < 300; i++) seen[entranceSide("perch", (i + 0.5) / 300)]++;
+    expect(seen).toEqual({ left: 100, right: 100, top: 100 });
+    expect(entranceSide("flier", 0.9)).toBe("top");
+  });
+
+  it("never brings a bird on foot in from the top", () => {
+    for (let i = 0; i < 100; i++) expect(entranceSide("ground", i / 100)).not.toBe("top");
+    expect(entranceSide("ground", 0.2)).toBe("left");
+    expect(entranceSide("ground", 0.8)).toBe("right");
+  });
+
+  it("starts out of the picture on the side it comes from", () => {
+    for (const kind of ["perch", "ground", "flier"] as const) {
+      const left = entrancePlan(kind, "left", view, 0.3);
+      expect(left.from.x).toBeLessThanOrEqual(-(view.halfW + view.reach));
+      expect(left.dir).toBe(1);
+      const right = entrancePlan(kind, "right", view, 0.3);
+      expect(right.from.x).toBeGreaterThanOrEqual(view.halfW + view.reach);
+      expect(right.dir).toBe(-1);
+    }
+    for (const kind of ["perch", "flier"] as const) {
+      const top = entrancePlan(kind, "top", view, 0.3);
+      expect(top.from.y).toBeGreaterThanOrEqual(view.top + view.reach);
+      expect(Math.abs(top.from.x)).toBeLessThan(view.halfW);
+    }
+  });
+
+  it("comes down either half of the picture from the top, heading for the middle", () => {
+    const a = entrancePlan("perch", "top", view, 0.1);
+    const b = entrancePlan("perch", "top", view, 0.9);
+    expect(a.from.x).toBeLessThan(0);
+    expect(a.dir).toBe(1);
+    expect(b.from.x).toBeGreaterThan(0);
+    expect(b.dir).toBe(-1);
+  });
+
+  it("keeps a walker on the ground the whole way", () => {
+    const plan = entrancePlan("ground", "left", view, 0.5);
+    for (let t = 0; t <= ENTRANCE_S.ground; t += 0.05) expect(entranceAt(plan, t).y).toBe(0);
+  });
+
+  it("begins at the start, ends at rest, and is done exactly on time", () => {
+    for (const kind of ["perch", "ground", "flier"] as const) {
+      for (const side of ["left", "right", "top"] as const) {
+        if (kind === "ground" && side === "top") continue;
+        const plan = entrancePlan(kind, side, view, 0.7);
+        const first = entranceAt(plan, 0);
+        expect(first.x).toBeCloseTo(plan.from.x);
+        expect(first.y).toBeCloseTo(plan.from.y);
+        expect(first.done).toBe(false);
+        expect(entranceAt(plan, ENTRANCE_S[kind] - 0.01).done).toBe(false);
+        const last = entranceAt(plan, ENTRANCE_S[kind]);
+        expect(last.x).toBeCloseTo(0);
+        expect(last.y).toBeCloseTo(0);
+        expect(last.flare).toBeCloseTo(1);
+        expect(last.done).toBe(true);
+        // Long after, it is still simply there.
+        expect(entranceAt(plan, 60).x).toBeCloseTo(0);
+      }
+    }
+  });
+
+  it("only ever closes on its place, braking as it gets there", () => {
+    const plan = entrancePlan("perch", "left", view, 0.5);
+    let before = entranceAt(plan, 0);
+    const steps: number[] = [];
+    for (let t = 0.1; t <= ENTRANCE_S.perch + 1e-9; t += 0.1) {
+      const now = entranceAt(plan, t);
+      expect(now.x).toBeGreaterThan(before.x);
+      expect(now.dir).toBe(1);
+      steps.push(now.x - before.x);
+      before = now;
+    }
+    expect(steps[steps.length - 1]).toBeLessThan(steps[0] / 4);
+  });
+
+  it("heads the way it is going from either side", () => {
+    expect(entranceAt(entrancePlan("flier", "right", view, 0.5), 0.3).dir).toBe(-1);
+    expect(entranceAt(entrancePlan("ground", "right", view, 0.5), 0.3).dir).toBe(-1);
+    // Coming down from the top it is falling, then levels off.
+    const top = entrancePlan("perch", "top", view, 0.2);
+    expect(entranceAt(top, 0.05).climb).toBeLessThan(-0.5);
+  });
+
+  it("glides only in mid-approach, and only a songbird", () => {
+    const plan = entrancePlan("perch", "left", view, 0.5);
+    expect(entranceAt(plan, 0).glide).toBe(0);
+    expect(entranceAt(plan, 0.4).glide).toBeGreaterThan(0.9);
+    expect(entranceAt(plan, 0.9).glide).toBe(0);
+    expect(entranceAt(entrancePlan("flier", "left", view, 0.5), 0.5).glide).toBe(0);
+  });
+});
+
+describe("flutterBeats (#874)", () => {
+  it("is a handful of soft beats that end before the bird is down", () => {
+    const beats = flutterBeats(ENTRANCE_S.perch);
+    expect(beats.length).toBeGreaterThanOrEqual(6);
+    expect(beats.length).toBeLessThanOrEqual(10);
+    for (const b of beats) {
+      expect(b.at).toBeGreaterThan(0);
+      expect(b.at).toBeLessThan(ENTRANCE_S.perch - 0.08);
+      expect(b.gain).toBeGreaterThan(0);
+      expect(b.gain).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("starts quietly and is fullest toward the landing", () => {
+    const beats = flutterBeats(1);
+    const loudest = beats.reduce((a, b) => (b.gain > a.gain ? b : a));
+    expect(beats[0].gain).toBeLessThan(0.4);
+    expect(loudest.at).toBeGreaterThan(0.5);
+  });
+
+  it("has nothing to play for no flight", () => {
+    expect(flutterBeats(0)).toEqual([]);
   });
 });
