@@ -170,7 +170,7 @@ export class BirdStage {
           : MODEL_URL;
     const [gltf, plumage] = await Promise.all([
       new GLTFLoader().loadAsync(url),
-      this.look.pattern ? loadPlumage() : undefined,
+      this.look.paint ? loadPlumage(this.look.paint) : undefined,
     ]);
     if (this.disposed) {
       plumage?.dispose();

@@ -14,6 +14,7 @@
 // plate from a field guide.
 
 import table from "../data/feeder-looks.json";
+import paintTable from "../data/feeder-paint.json";
 
 /** The model's material names: the contract with bird.py's MATERIALS. */
 export const REGIONS = [
@@ -72,7 +73,10 @@ export type SpeciesLook = {
   colors: Partial<Record<Region, string>>;
   /** The marks this species shows, each with its colour; none is usual. */
   marks?: Partial<Record<Mark, string>>;
-  pattern?: "blue-jay";
+  /** Its painted texture (#867): a file in public/models/, from
+   * data/feeder-paint.json. Drawn over the feather regions in place of
+   * the colours and marks, which stay as the fallback. */
+  paint?: string;
   crest?: boolean;
   /** Size against the plain bird (a sparrow-sized 1). Kept gentle: a true
    * crow beside a true chickadee would not fit one feeder. */
@@ -105,6 +109,21 @@ export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** A paint file's name: a PNG directly in public/models/, nothing else. */
+const PAINT_FILE = /^[a-z0-9-]+\.png$/;
+
+/** The painted songbirds (#867): scientific name to texture file, from
+ * data/feeder-paint.json. A new painted species is its PNG and one line
+ * there. A name that is not a plain PNG file name is dropped. */
+export const PAINTS: ReadonlyMap<string, string> = new Map(
+  Object.entries(paintTable as Record<string, unknown>).filter(
+    (row): row is [string, string] => typeof row[1] === "string" && PAINT_FILE.test(row[1]),
+  ),
+);
+
+/** Each paint file once, for the stage to fetch. */
+export const PAINT_FILES: readonly string[] = [...new Set(PAINTS.values())];
+
 /** An entry as the stage wants it. The table is checked where it is
  * written and again in CI; this still drops anything the model has no
  * region for, so a bad row can cost a bird a colour but never the scene. */
@@ -120,7 +139,8 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
     if (typeof color === "string" && HEX.test(color)) marks[mark] = color;
   }
   const look: SpeciesLook = { colors, marks, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
-  if (entry.species_sci === "Cyanocitta cristata") look.pattern = "blue-jay";
+  const paint = PAINTS.get(entry.species_sci);
+  if (paint) look.paint = paint;
   return look;
 }
 

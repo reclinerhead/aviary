@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MODEL_URL, dressBird, loadPlumage, poseAtRest, type Rim } from "@/components/feederStage";
+import { MODEL_URL, dressBird, loadPlumages, plumageFor, poseAtRest, type Rim } from "@/components/feederStage";
 import { LOOK_ENTRIES, PLAIN_LOOK, REGIONS, lookFrom, type LookEntry, type SpeciesLook } from "@/lib/feederSpecies";
 
 const SHOT_W = 300;
@@ -25,7 +25,7 @@ function drawLooks(
   let dead = false;
   const canvas = document.createElement("canvas");
   let renderer: THREE.WebGLRenderer | null = null;
-  let plumage: THREE.Texture | undefined;
+  let plumages = new Map<string, THREE.Texture>();
   void (async () => {
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -43,12 +43,12 @@ function drawLooks(
       camera.lookAt(0.1, 0.4, 0);
       const rim: Rim = { color: { value: new THREE.Color("#fff1d6") }, strength: { value: 0.3 } };
       const gltf = await new GLTFLoader().loadAsync(MODEL_URL);
-      plumage = await loadPlumage();
+      plumages = await loadPlumages();
       const model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
       for (const { key, look } of looks) {
         if (dead) break;
         const bird = model.clone(true);
-        const materials = dressBird(bird, look.colors, rim, look.marks, look.pattern && plumage);
+        const materials = dressBird(bird, look.colors, rim, look.marks, plumageFor(look, plumages));
         poseAtRest(bird, Boolean(look.crest));
         const root = new THREE.Group();
         root.add(bird);
@@ -66,7 +66,7 @@ function drawLooks(
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      plumage?.dispose();
+      for (const texture of plumages.values()) texture.dispose();
       renderer?.dispose();
     }
   })();
