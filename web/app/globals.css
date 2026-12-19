@@ -273,6 +273,40 @@ body::before {
   animation: lamp-pulse 1.6s ease-in-out infinite;
 }
 
+/* A new tab in the bar, lit so it is found (the feeder, while it is new):
+   warm --notice ink with a fixed soft glow on the letters, and a halo behind
+   the link that breathes. The halo is a radial wash on its own layer that
+   changes opacity alone, the lamp's rule (#740), so it never repaints or
+   moves layout. `isolation` keeps the halo behind the link's text but above
+   whatever the bar is drawn on. The flag is `glow` in MASTHEAD_TABS. */
+@keyframes tab-glow {
+  0%,
+  100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.tab-glow {
+  position: relative;
+  isolation: isolate;
+  text-shadow: 0 0 10px rgba(217, 164, 65, 0.65);
+}
+.tab-glow::before {
+  content: "";
+  position: absolute;
+  inset: -0.5rem -1rem 0;
+  z-index: -1;
+  border-radius: 9999px;
+  background: radial-gradient(
+    closest-side,
+    rgba(217, 164, 65, 0.32),
+    rgba(217, 164, 65, 0)
+  );
+  pointer-events: none;
+  animation: tab-glow 2.8s ease-in-out infinite;
+}
+.phone-tabs .tab-glow::before {
+  inset: 0.125rem 0.25rem;
+}
+
 /* Sleeping daemon: slow breathing, like something curled up in a burrow. */
 @keyframes breathe {
   0%, 100% { opacity: 0.55; }
@@ -463,6 +497,11 @@ html[data-season="winter"] .winter-scene-small {
 @media (prefers-reduced-motion: reduce) {
   .event-new {
     animation: none;
+  }
+  /* The new tab's halo holds still, lit. */
+  .tab-glow::before {
+    animation: none;
+    opacity: 0.8;
   }
   @keyframes notice-out {
     to {
