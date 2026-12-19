@@ -72,6 +72,7 @@ export type SpeciesLook = {
   colors: Partial<Record<Region, string>>;
   /** The marks this species shows, each with its colour; none is usual. */
   marks?: Partial<Record<Mark, string>>;
+  pattern?: "blue-jay";
   crest?: boolean;
   /** Size against the plain bird (a sparrow-sized 1). Kept gentle: a true
    * crow beside a true chickadee would not fit one feeder. */
@@ -118,7 +119,9 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
     const color = entry.marks?.[mark];
     if (typeof color === "string" && HEX.test(color)) marks[mark] = color;
   }
-  return { colors, marks, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
+  const look: SpeciesLook = { colors, marks, crest: entry.crest === true, size: Number.isFinite(entry.size) ? entry.size : 1 };
+  if (entry.species_sci === "Cyanocitta cristata") look.pattern = "blue-jay";
+  return look;
 }
 
 const LOOKS: ReadonlyMap<string, SpeciesLook> = new Map(LOOK_ENTRIES.map((e) => [e.species_sci, lookFrom(e)]));

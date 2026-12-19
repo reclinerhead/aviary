@@ -20,9 +20,8 @@ import { birdShow, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/fe
 import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
-  FOLD_CHORD,
-  FOLD_ROLL,
-  FOLD_SCALE,
+  poseWing,
+  loadPlumage,
   FOLD_YAW,
   GROUND_BIRDS,
   GROUND_MODEL_URLS,
@@ -96,6 +95,7 @@ export class BirdStage {
   private root = new THREE.Group();
   private parts: Parts | null = null;
   private bodyRestY = 0;
+  private plumage?: THREE.Texture;
   private materials: THREE.Material[] = [];
   private target = new THREE.Vector3();
   private distance = 4;
@@ -170,11 +170,18 @@ export class BirdStage {
         : this.show.kind === "flier"
           ? FLIER_MODEL_URLS[this.show.fly.shape]
           : MODEL_URL;
-    const gltf = await new GLTFLoader().loadAsync(url);
-    if (this.disposed) return;
+    const [gltf, plumage] = await Promise.all([
+      new GLTFLoader().loadAsync(url),
+      this.look.pattern ? loadPlumage() : undefined,
+    ]);
+    if (this.disposed) {
+      plumage?.dispose();
+      return;
+    }
+    this.plumage = plumage;
     const source = gltf.scene.getObjectByName("bird") ?? gltf.scene;
     const model = source.clone(true);
-    this.materials = dressBird(model, this.look.colors, this.rim, this.look.marks);
+    this.materials = dressBird(model, this.look.colors, this.rim, this.look.marks, this.plumage);
     if (this.show.kind === "flier") {
       // The long neck is painted from the region the species names, as
       // over the feeder (#803).
@@ -391,6 +398,7 @@ export class BirdStage {
   }
 
   dispose(): void {
+    this.plumage?.dispose();
     this.disposed = true;
     this.stop();
     for (const m of this.materials) m.dispose();
@@ -542,12 +550,9 @@ export class BirdStage {
     ] as const) {
       // Folded, as on the feeder; the one being preened held a little out.
       const out = sign === this.preenSide ? wingLift : 0;
-      w1.rotation.y = sign * FOLD_YAW * (1 - out * 0.18);
-      w1.rotation.x = FOLD_ROLL;
+      poseWing(w1, w2, sign, 1, 0, 0, 0);
+      w1.rotation.y -= sign * FOLD_YAW * out * 0.18;
       w1.rotation.z = sign * out * 0.35;
-      w2.rotation.z = 0;
-      w2.rotation.y = sign * 0.12;
-      w1.scale.set(FOLD_SCALE, 1, FOLD_CHORD);
     }
   }
 
