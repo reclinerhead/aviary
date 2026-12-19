@@ -537,3 +537,27 @@ def test_the_year_mask_adds_only_species_with_no_look_yet(tmp_path):
     table = {"version": 1, "species": [entry("A a")]}
     union = fl.species_union([("A a", "Aa")], [masked], [])
     assert fl.todo(union, table) == [("M m", "Mm"), ("N n", None)]
+
+
+def test_shared_songbird_has_plumage_uvs_and_articulated_wings():
+    with open(os.path.join(HERE, "web", "public", "models", "songbird.glb"), "rb") as f:
+        assert f.read(4) == b"glTF"
+        f.seek(12)
+        length = int.from_bytes(f.read(4), "little")
+        assert f.read(4) == b"JSON"
+        model = json.loads(f.read(length))
+
+    nodes = {node["name"]: node for node in model["nodes"]}
+    for side in ("L", "R"):
+        arm = nodes[f"wing_{side}_1"]
+        assert nodes[f"wing_{side}_2"] in [model["nodes"][i] for i in arm["children"]]
+    primitives = [p for mesh in model["meshes"] for p in mesh["primitives"]]
+    # Optional #801 mark meshes are hidden on the painted Blue Jay.
+    primitives = [p for p in primitives if not model["materials"][p["material"]]["name"].startswith("mark_")]
+    for primitive in primitives:
+        material = model["materials"][primitive["material"]]["name"]
+        if material not in ("beak", "eye", "glint", "leg", "crest"):
+            assert "TEXCOORD_0" in primitive["attributes"], material
+    # Keep the mobile feeder within the original number of draw groups.
+    assert len(primitives) <= 25
+    assert sum(model["accessors"][p["indices"]]["count"] for p in primitives) <= 4000 * 3

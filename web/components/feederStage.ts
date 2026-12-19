@@ -256,10 +256,10 @@ const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
 // tail, stood on edge against the flank, and shortened and narrowed, since
 // rigid plates cannot tuck the way feathers do.
-export const FOLD_YAW = 1.76;
-export const FOLD_ROLL = -1.9;
-export const FOLD_SCALE = 0.62;
-export const FOLD_CHORD = 0.62;
+export const FOLD_YAW = 1.70;
+export const FOLD_ROLL = -1.77;
+export const FOLD_SCALE = 0.69;
+export const FOLD_CHORD = 0.73;
 // What falls (#737). Flakes and drops live in a box that rides with the
 // camera, each at a fixed place in it, wrapping round as it falls: nothing
 // is ever spawned or thrown away.
@@ -576,6 +576,7 @@ export class FeederStage {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private feeder = new THREE.Group();
+  private plumage?: THREE.Texture;
   private model: THREE.Object3D | null = null;
   private groundModels = new Map<GroundKind, THREE.Object3D>();
   private flierModels = new Map<FlyShape, THREE.Object3D>();
@@ -777,7 +778,12 @@ export class FeederStage {
 
   /** Fetch the model. Birds asked for before this resolves are not drawn. */
   async load(url: string = MODEL_URL): Promise<void> {
-    const gltf = await new GLTFLoader().loadAsync(url);
+    const [gltf, plumage] = await Promise.all([new GLTFLoader().loadAsync(url), loadPlumage()]);
+    this.plumage = plumage;
+    if (this.disposed) {
+      this.plumage?.dispose();
+      return;
+    }
     this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
   }
 
@@ -952,7 +958,7 @@ export class FeederStage {
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = source.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks);
+    const materials = dressBird(model, look.colors, this.rim, look.marks, look.pattern && this.plumage);
     for (const m of materials) markAsBird(m);
     model.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.renderOrder = BIRD_ORDER;
@@ -1216,7 +1222,7 @@ export class FeederStage {
     if (!this.model || this.peeker || this.focus !== null) return false;
     const look = speciesLook(species_sci);
     const model = this.model.clone(true);
-    const materials = dressBird(model, look.colors, this.rim, look.marks);
+    const materials = dressBird(model, look.colors, this.rim, look.marks, look.pattern && this.plumage);
     model.traverse((o) => {
       // It is beside the camera, nowhere near the feeder: its shadow is not
       // the feeder's to wear.
@@ -1953,6 +1959,7 @@ export class FeederStage {
   }
 
   dispose(): void {
+    this.plumage?.dispose();
     this.disposed = true;
     this.stop();
     for (const sci of [...this.actors.keys()]) this.remove(sci);
@@ -2314,33 +2321,22 @@ export class FeederStage {
 
     const k = smooth(a.fold);
     const open = 1 - k;
-    const beat = Math.sin(a.flap);
-    const lag = Math.sin(a.flap - 1.0);
+    const effort = open * (1 - glide);
     // Yaw first, then the roll as the viewer sees it (a bird on the suet).
     a.root.rotation.set(0, a.yaw, a.roll + a.sway, "ZYX");
     p.body.rotation.x = bodyPitch;
-    p.body.position.y = a.bodyRestY + lift;
+    p.body.position.y = a.bodyRestY + lift - 0.019 * effort * Math.sin(a.flap);
     p.body.scale.setScalar(1 + a.beak * 0.035);
     p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");
-    p.tail.rotation.x = tailPitch;
+    p.tail.rotation.x = tailPitch + 0.06 * effort * Math.sin(a.flap - 0.7);
+    p.tail.scale.x = 1 + open * (a.phase === "arriving" ? 0.68 : 0.24);
     p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
     p.crest.rotation.x = -a.beak * 0.25 - (a.phase === "arriving" ? 0.3 : 0);
     p.legL.rotation.x = legSwing;
     p.legR.rotation.x = legSwing;
-    const scale = lerp(1, FOLD_SCALE, k);
-    const chord = lerp(1, FOLD_CHORD, k);
-    for (const [w1, w2, sign] of [
-      [p.wingL1, p.wingL2, 1],
-      [p.wingR1, p.wingR2, -1],
-    ] as const) {
-      w1.rotation.y = sign * FOLD_YAW * k;
-      w1.rotation.x = FOLD_ROLL * k;
-      w1.rotation.z = sign * lerp(beat * flapAmp + 0.12, 0.22 + beat * 0.04, glide) * open;
-      w2.rotation.z = sign * lerp(lag * flapAmp * 0.75, 0.1, glide) * open;
-      w2.rotation.y = sign * 0.12 * k;
-      w1.scale.set(scale, 1, chord);
-    }
+    poseWing(p.wingL1, p.wingL2, 1, k, a.flap, flapAmp, glide);
+    poseWing(p.wingR1, p.wingR2, -1, k, a.flap, flapAmp, glide);
   }
 
   // --- One bird on the ground, one frame (#794) ------------------------------
@@ -3675,6 +3671,22 @@ function flakeTexture(): THREE.Texture {
  * already scaled by its strength; none is no light. */
 export type Rim = { color: { value: THREE.Color }; strength: { value: number }; front?: { value: THREE.Color } };
 
+/** One sRGB atlas per scene. The region colours remain a fallback for
+ * older models without UVs and offline clients missing the artwork. */
+export async function loadPlumage(): Promise<THREE.Texture | undefined> {
+  try {
+    const texture = await new THREE.TextureLoader().loadAsync("/models/blue-jay.png");
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = false;
+    return texture;
+  } catch {
+    return undefined;
+  }
+}
+
+const painted = new Set(["back", "breast", "belly", "crown", "cheek", "throat",
+  "wing", "wingtip", "wingedge", "tail", "tailtip"]);
+
 /** Give a copy of the model one species' colours: a flat material per
  * region, the model's own colour where the species names none.
  *
@@ -3689,7 +3701,17 @@ export function dressBird(
   colors: Partial<Record<Region, string>>,
   rim: Rim,
   marks: Partial<Record<Mark, string>> = {},
+  plumage?: THREE.Texture,
 ): THREE.Material[] {
+  // Keep the original marks when the browser has cached a pre-UV model.
+  if (plumage) {
+    let hasUV = false;
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.geometry.hasAttribute("uv")) hasUV = true;
+    });
+    if (!hasUV) plumage = undefined;
+  }
   const made = new Map<string, THREE.Material>();
   model.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -3697,7 +3719,7 @@ export function dressBird(
     const from = mesh.material as THREE.MeshStandardMaterial;
     const name = from.name;
     const mark = name.startsWith(MARK_PREFIX) ? marks[name.slice(MARK_PREFIX.length) as Mark] : undefined;
-    if (name.startsWith(MARK_PREFIX) && !mark) {
+    if (name.startsWith(MARK_PREFIX) && (plumage || !mark)) {
       // Not this species' mark. It keeps the model's own material, which
       // every copy shares and nobody here may dispose of.
       mesh.visible = false;
@@ -3708,8 +3730,10 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
+      const map = painted.has(name) ? plumage : null;
       const lambert = new THREE.MeshLambertMaterial({
-        color: color ? new THREE.Color(color) : from.color.clone(),
+        map: map ?? null,
+        color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),
         flatShading: true,
       });
       lambert.name = name;
@@ -3797,6 +3821,32 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim): void {
   m.customProgramCacheKey = () => "feeder-rim";
 }
 
+/** A broad power stroke and a tighter recovery. The wrist trails the
+ * shoulder, sweeps back on the way up, and straightens for the glide. */
+export function poseWing(
+  arm: THREE.Object3D, wrist: THREE.Object3D, sign: number,
+  fold: number, phase: number, amplitude: number, glide: number,
+): void {
+  const open = 1 - fold;
+  const recovery = Math.max(0, Math.cos(phase)) * (1 - glide) * amplitude;
+  const beat = Math.sin(phase) * amplitude;
+  const bend = 0.28 * Math.sin(phase - 0.95) * amplitude - 0.44 * recovery;
+  // Anchor the flight stroke inside the shoulder and wrap the folded wing around the flank.
+  arm.position.x = sign * lerp(0.155, 0.25, fold);
+  arm.rotation.set(
+    FOLD_ROLL * fold + open * recovery * 0.19,
+    sign * (FOLD_YAW * fold + open * recovery * 0.12),
+    sign * open * lerp(beat + 0.12, 0.22, glide), "YXZ",
+  );
+  arm.scale.set(lerp(1, FOLD_SCALE, fold), 1, lerp(1, FOLD_CHORD, fold));
+  wrist.scale.z = lerp(1, 0.71, fold);
+  wrist.rotation.set(
+    0.24 * recovery * open,
+    sign * (-0.05 * fold + 0.58 * recovery * open),
+    sign * (0.17 * fold + open * lerp(bend, -0.09, glide)),
+  );
+}
+
 /** Fold a copy of the model's wings the way a perched bird holds them, and
  * show or hide its crest: the still pose, for a picture of a look with no
  * stage around it (the looks sheet, #727). The stage animates its own. */
@@ -3808,10 +3858,7 @@ export function poseAtRest(model: THREE.Object3D, crest: boolean): void {
     const w1 = part(`wing_${side}_1`);
     const w2 = part(`wing_${side}_2`);
     if (!w1 || !w2) continue;
-    w1.rotation.order = "YXZ";
-    w1.rotation.set(FOLD_ROLL, sign * FOLD_YAW, 0);
-    w1.scale.set(FOLD_SCALE, 1, FOLD_CHORD);
-    w2.rotation.set(0, sign * 0.12, 0);
+    poseWing(w1, w2, sign, 1, 0, 0, 0);
   }
 }
 

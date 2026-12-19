@@ -10,7 +10,7 @@ the same way every time and a change to the bird is a change to this file.
 The bird is RIGID PARTS, not a skinned mesh: no armature, no weights, no
 keyframes. Each part is its own node with its origin at its joint, parented
 so a rotation carries what hangs off it, and the browser animates the nodes
-in code (web/components/FeederScene.tsx):
+in code (web/components/feederStage.ts):
 
     bird                    the perch point, under the feet
       body                  pitches about its middle
@@ -232,6 +232,22 @@ class Mesh:
         ):
             self._add([c[i] for i in quad], material)
 
+    def spindle(self, start, end, radius, tip, material, sides=6):
+        """Tapered shaft between joints, also used for the toes."""
+        from mathutils import Vector
+        axis = (Vector(end) - Vector(start)).normalized()
+        u = axis.orthogonal().normalized()
+        v = axis.cross(u)
+        rings = []
+        for centre, r in [(start, radius), (end, tip)]:
+            rings.append([tuple(Vector(centre) + r * (u * math.cos(a) + v * math.sin(a)))
+                          for a in (math.tau * i / sides for i in range(sides))])
+        a, b = rings
+        self.face(a[::-1], material)
+        self.face(b, material)
+        for i in range(sides):
+            self.face([a[i-1], a[i], b[i], b[i-1]], material)
+
     def gem(self, centre, radii, material):
         """An octahedron: the eye."""
         cx, cy, cz = centre
@@ -451,6 +467,23 @@ def make_object(name, mesh, location, parent, materials):
         for poly, mat in zip(data.polygons, mesh.mats):
             poly.material_index = used.index(mat)
             poly.use_smooth = False
+        # Shared 512px plumage layout (see blue_jay.py). Both sides use
+        # the same paint. Blender's UV origin is the lower left.
+        uv = data.uv_layers.new(name="Plumage")
+        for loop in data.loops:
+            x, y, z = mesh.verts[loop.vertex_index]
+            if name == "head":
+                u, v = 180 + 540*y, 180 - 600*z
+            elif name == "body":
+                u, v = 374 + 255*y, 128 - 420*z
+            elif name.startswith("wing_"):
+                span = abs(x) + (0.4 if name.endswith("_2") else 0)
+                u, v = 14 + 235*span, 337 + 430*y
+            elif name == "tail":
+                u, v = 384 + 690*x, 276 + 373*y
+            else:
+                continue
+            uv.data[loop.index].uv = (u / 512, 1 - v / 512)
         data.update()
     obj = bpy.data.objects.new(name, data)
     obj.location = location
@@ -572,7 +605,7 @@ FACE_FRONT = 0.215
 
 
 # The eye, from the skull's middle: out to the side, forward, and up.
-EYE = (0.142, -0.095, 0.035)
+EYE = (0.14, -0.095, 0.029)
 # The frontlet mark, a rounded patch from the face back: how far back of
 # the skull's middle it reaches (the face is at -FACE_FRONT) and how far
 # to each side.
@@ -691,43 +724,66 @@ def head_mesh():
     )
     head_marks(m)
     for side in (1, -1):
-        m.gem((side * EYE[0], cy + EYE[1], cz + EYE[2]), (0.026, 0.034, 0.034), "eye")
-        m.gem((side * (EYE[0] + 0.021), cy + EYE[1] - 0.011, cz + EYE[2] + 0.013), (0.008, 0.010, 0.010), "glint")
+        # Domed eyes with a small catchlight facing forward.
+        centre = (side * EYE[0], cy + EYE[1], cz + EYE[2])
+        rings = []
+        for t in (-0.9, -0.5, 0, 0.5, 0.9):
+            r = 0.033 * math.sqrt(1 - t*t)
+            rings.append([(centre[0] + r*math.cos(a), centre[1] + r*math.sin(a),
+                           centre[2] + 0.033*t) for a in (i*math.tau/10 for i in range(10))])
+        m.face(rings[0][::-1], "eye")
+        m.face(rings[-1], "eye")
+        for a, b in zip(rings, rings[1:]):
+            for i in range(10):
+                m.face([a[i-1], a[i], b[i], b[i-1]], "eye")
+        m.gem((side * 0.165, cy - 0.114, cz + 0.041), (0.009, 0.009, 0.009), "glint")
     return m
 
 
 def beak_mesh(length, depth):
-    """Half a beak, local to the gape hinge: a wedge running forward (-Y)."""
-    w, back = 0.048, 0.05
-    tip = (0.0, -length, 0.0)
-    left, right = (w, back, 0.0), (-w, back, 0.0)
-    ridge = (0.0, back, depth)
+    """Curved ridge and flat gape, hinged at the face."""
     m = Mesh()
-    if depth > 0:
-        m.face([tip, right, ridge], "beak")
-        m.face([tip, ridge, left], "beak")
-        m.face([tip, left, right], "beak")
-        m.face([left, ridge, right], "beak")
-    else:
-        m.face([tip, ridge, right], "beak")
-        m.face([tip, left, ridge], "beak")
-        m.face([tip, right, left], "beak")
-        m.face([right, ridge, left], "beak")
+    rings = []
+    for y, w, h in [(0.064, 0.063, 1), (-length*0.42, 0.036, 0.71),
+                    (-length, 0.003, 0.04)]:
+        rings.append([(w*math.cos(a), y, depth*h*math.sin(a))
+                      for a in (i*math.pi/4 for i in range(5))])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(5):
+            pts = [a[i-1], a[i], b[i], b[i-1]]
+            m.face(pts if depth > 0 else pts[::-1], "beak")
+    m.face(rings[0][::-1] if depth > 0 else rings[0], "beak")
+    m.face(rings[-1] if depth > 0 else rings[-1][::-1], "beak")
     return m
 
 
 def crest_mesh():
-    # Local to its base on the back of the crown; it sweeps up and back.
-    w = 0.055
-    tip = (0.0, 0.20, 0.17)
-    front, left, right, rear = (0, -0.13, 0.0), (w, 0.0, -0.02), (-w, 0.0, -0.02), (0, 0.07, -0.05)
     m = Mesh()
-    m.face([front, right, tip], "crest")
-    m.face([front, tip, left], "crest")
-    m.face([left, tip, rear], "crest")
-    m.face([rear, tip, right], "crest")
-    m.face([front, left, rear, right], "crest")
+    for i in range(-2, 3):
+        x = i * 0.038
+        tip = (x*1.2, 0.146 - abs(i)*0.026, 0.095 - abs(i)*0.022)
+        base = [(x, -0.156, -0.032), (x+0.053, -0.045, -0.049),
+                (x, 0.065, -0.079), (x-0.053, -0.045, -0.049)]
+        for j in range(4):
+            m.face([base[j-1], base[j], tip], "crest")
+        m.face(base[::-1], "crest")
     return m
+
+
+def feather(mesh, root, tip, width, height, material):
+    """Overlapping vanes with a rounded end and a slight ridge."""
+    x, y = root
+    dx, dy = tip[0]-x, tip[1]-y
+    k = width / math.hypot(dx, dy)
+    outline = [(x + t*dx - w*dy*k, y + t*dy + w*dx*k)
+               for t, w in [(0,-0.5), (0.65,-1), (0.95,-0.68), (1,0),
+                            (0.95,0.68), (0.65,1), (0,0.5)]]
+    edge = [(a,b,height) for a,b in outline]
+    for i in range(len(edge)):
+        for side in (1, -1):
+            centre = (x+dx*0.58, y+dy*0.58, height + side*0.014)
+            pts = [edge[i-1], edge[i], centre]
+            mesh.face(pts if side > 0 else pts[::-1], material)
 
 
 def strip(mesh, x0, x1, y_in, y_out, width, thickness, material):
@@ -744,53 +800,33 @@ def strip(mesh, x0, x1, y_in, y_out, width, thickness, material):
 
 # Where the flight feathers' pale edges run, as distances back from the
 # shoulder line, and where the covert row ends in its pale bar.
-FEATHER_LINES = (0.095, 0.15, 0.205)
 COVERT_EDGE = 0.02
 
 
 def wing_meshes():
-    """The left wing, spread: an inner and an outer plate, each local to its
-    own joint (shoulder, wrist), spanning +X with the leading edge at -Y.
-
-    Each plate is layered the way a wing is. Along the leading edge lies a
-    row of coverts, a step thicker, ending in a pale bar; behind it the
-    flight feathers, their pale edges running out along the span and
-    drawing together at the tip. Folded, those rows run the length of the
-    wing, which is how a perched bird's wing reads."""
-    inner = Mesh()
-    # The trailing edges are notched: a run of feather tips, not a board.
-    inner.plate(
-        [
-            (0.06, -0.11), (0.0, -0.05), (0.0, 0.19), (0.05, 0.25), (0.10, 0.265), (0.13, 0.24), (0.23, 0.255),
-            (0.26, 0.23), (0.36, 0.245), (0.40, 0.22), (0.40, -0.09),
-        ],
-        0.022,
-        "wing",
-    )
-    inner.plate(
-        [(0.06, -0.11), (0.0, -0.05), (0.0, COVERT_EDGE), (0.40, COVERT_EDGE), (0.40, -0.09)],
-        0.036,
-        "wing",
-    )
-    strip(inner, 0.0, 0.40, COVERT_EDGE + 0.012, COVERT_EDGE + 0.012, 0.024, 0.04, "wingedge")
-    for y in FEATHER_LINES:
-        strip(inner, 0.03, 0.40, y, y, 0.016, 0.03, "wingedge")
-    outer = Mesh()
-    outer.plate(
-        [
-            (0.0, -0.09), (0.0, 0.22), (0.08, 0.245), (0.11, 0.215), (0.20, 0.24),
-            (0.23, 0.21), (0.32, 0.225), (0.35, 0.19), (0.43, 0.20), (0.45, 0.155),
-            (0.52, 0.14), (0.53, 0.07), (0.30, -0.05),
-        ],
-        0.018,
-        "wingtip",
-    )
-    outer.plate([(0.0, -0.09), (0.0, COVERT_EDGE), (0.20, COVERT_EDGE - 0.01), (0.20, -0.064)], 0.032, "wing")
-    strip(outer, 0.0, 0.20, COVERT_EDGE + 0.012, COVERT_EDGE + 0.002, 0.024, 0.036, "wingedge")
-    for y in FEATHER_LINES:
-        # Toward the tip the edges close up, as the primaries do.
-        strip(outer, 0.0, 0.47, y, 0.075 + (y - 0.02) * 0.33, 0.016, 0.026, "wingedge")
+    inner, outer = Mesh(), Mesh()
+    # The broad secondaries trail the arm. The primaries radiate from
+    # the wrist, so the entire fan follows its bend on recovery.
+    for i in range(7):
+        feather(inner, (0.012+i*0.052, -0.045),
+                (0.055+i*0.064, 0.309-0.006*(i-3)**2), 0.057, i*0.003, "wing")
+    for i, tip in enumerate([(0.105,0.29), (0.205,0.3), (0.303,0.29),
+                             (0.389,0.263), (0.46,0.221), (0.52,0.156),
+                             (0.55,0.084), (0.526,0.014), (0.45,-0.045)]):
+        feather(outer, (0,0.114-i*0.025), tip, 0.061, (8-i)*0.0025, "wingtip")
+    for mesh, end in [(inner, 0.405), (outer, 0.225)]:
+        count = 6 if mesh is inner else 3
+        for i in range(count):
+            x = end*i/count
+            feather(mesh, (x,-0.09), (x+0.085,0.107), 0.066, 0.034+i*0.002, "wing")
+            feather(mesh, (x,-0.085), (x+0.082,0.113), 0.059, 0.03+i*0.002, "wingedge")
+    # Centre the mark plates on the raised vanes. Both sides show in flight.
+    starts = [len(mesh.verts) for mesh in (inner, outer)]
     wing_marks(inner, outer)
+    for mesh, start in zip((inner, outer), starts):
+        for i in range(start, len(mesh.verts)):
+            x, y, z = mesh.verts[i]
+            mesh.verts[i] = (x, y, z + 0.04 if z > 0 else z - 0.005)
     return inner, outer
 
 
@@ -845,31 +881,32 @@ def wing_marks(inner, outer):
 
 def tail_mesh():
     m = Mesh()
-    m.plate([(-0.07, -0.02), (-0.11, 0.40), (0.11, 0.40), (0.07, -0.02)], 0.02, "tail")
-    m.plate(
-        [
-            (-0.11, 0.40), (-0.115, 0.52), (-0.06, 0.50), (-0.04, 0.535), (0.0, 0.51),
-            (0.04, 0.535), (0.06, 0.50), (0.115, 0.52), (0.11, 0.40),
-        ],
-        0.02,
-        "tailtip",
-    )
+    for i in range(-3, 4):
+        y = 0.57 - abs(i)*0.019
+        z = -abs(i)*0.005
+        feather(m, (i*0.015,-0.023), (i*0.034,y), 0.032, z, "tailtip")
+        feather(m, (i*0.015,-0.023), (i*0.032,y-0.056), 0.033, z+0.005, "tail")
     # The outer feathers, one each side, a step thicker than the tail.
     for side in (1, -1):
         m.plate(
             [(side * 0.036, 0.0), (side * 0.07, -0.02), (side * 0.11, 0.40), (side * 0.115, 0.52),
              (side * 0.07, 0.505)],
-            0.027,
+            0.062,
             MARK_PREFIX + "tailsides",
         )
     return m
 
 
 def leg_mesh():
-    # Local to the hip; the foot's sole is the perch point's height.
     m = Mesh()
-    m.box((-0.016, -0.016, -0.17), (0.016, 0.016, 0.0), "leg")
-    m.box((-0.035, -0.10, -0.17), (0.035, 0.04, -0.145), "leg")
+    ankle = (0, 0.053, -0.044)
+    ball = (0, -0.014, -0.147)
+    m.spindle((0,0,0.08), ankle, 0.021, 0.016, "leg")
+    m.spindle(ankle, ball, 0.016, 0.012, "leg")
+    for x, y in [(-0.045,-0.096), (0,-0.12), (0.05,-0.09), (0,0.06)]:
+        joint = (x*0.8, y*0.8, -0.143)
+        m.spindle(ball, joint, 0.012, 0.009, "leg", 5)
+        m.spindle(joint, (x,y,-0.17), 0.009, 0.002, "leg", 5)
     return m
 
 
@@ -882,16 +919,16 @@ def build():
     body = make_object("body", body_mesh(), (0, 0, 0.38), bird, mats)
 
     head = make_object("head", head_mesh(), (0, -0.25, 0.12), body, mats)
-    # A short, stout beak, set where the face ends.
+    # Both halves turn about the same gape.
     gape = (0, HEAD_Y - FACE_FRONT + 0.03, HEAD_Z - 0.02)
-    make_object("beak_upper", beak_mesh(0.12, 0.042), gape, head, mats)
-    make_object("beak_lower", beak_mesh(0.105, -0.03), gape, head, mats)
+    make_object("beak_upper", beak_mesh(0.153, 0.054), gape, head, mats)
+    make_object("beak_lower", beak_mesh(0.143, -0.037), gape, head, mats)
     make_object("crest", crest_mesh(), (0, 0.0, HEAD_Z + 0.15), head, mats)
 
     make_object("tail", tail_mesh(), (0, 0.40, 0.09), body, mats)
 
     inner, outer = wing_meshes()
-    shoulder = (0.25, -0.13, 0.14)
+    shoulder = (0.155, -0.13, 0.112)
     wing_l = make_object("wing_L_1", inner, shoulder, body, mats)
     make_object("wing_L_2", outer, (0.40, 0, 0), wing_l, mats)
     wing_r = make_object(
@@ -904,7 +941,7 @@ def build():
     make_object("leg_R", leg.mirrored(), (-0.085, 0.06, 0.17), bird, mats)
 
 
-def export(path, normals=True):
+def export(path, normals=True, texcoords=False):
     """Write the scene as a .glb. `normals=False` leaves the normals out:
     the scene shades every face flat from the face itself and never reads
     them, and without them the points a mark's small faces share are
@@ -916,7 +953,7 @@ def export(path, normals=True):
         export_yup=True,
         export_apply=True,
         export_normals=normals,
-        export_texcoords=False,
+        export_texcoords=texcoords,
         export_materials="EXPORT",
         export_animations=False,
         export_cameras=False,
@@ -930,7 +967,7 @@ def main():
     parser.add_argument("--out", required=True, help="where to write the .glb")
     args = parser.parse_args(argv)
     build()
-    export(args.out, normals=False)
+    export(args.out, normals=False, texcoords=True)
     print(f"wrote {args.out}")
 
 

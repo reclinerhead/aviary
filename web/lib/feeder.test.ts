@@ -524,7 +524,8 @@ describe("demoSong", () => {
 
 describe("speciesLook", () => {
   it("dresses a known species and leaves a stranger plain", () => {
-    expect(speciesLook("Cyanocitta cristata").crest).toBe(true);
+    expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, pattern: "blue-jay" });
+    expect(DRESSED_SPECIES.filter((id) => speciesLook(id).pattern)).toEqual(["Cyanocitta cristata"]);
     expect(speciesLook("Nobody nowhere")).toBe(PLAIN_LOOK);
     expect(DRESSED_SPECIES).toContain("Cyanocitta cristata");
   });
