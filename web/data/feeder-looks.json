@@ -1267,7 +1267,7 @@
     {
       "species_sci": "Cardinalis cardinalis",
       "species_common": "Northern Cardinal",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
@@ -1282,7 +1282,7 @@
         "cheek": "#dc3c2c",
         "throat": "#1c1b1e",
         "eye": "#1c1b1e",
-        "beak": "#f2553e",
+        "beak": "#ff6132",
         "crest": "#e0402c",
         "wing": "#a8433b",
         "wingtip": "#8e4a44",

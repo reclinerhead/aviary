@@ -1,6 +1,6 @@
-import { Group } from "three";
+import { Group, Mesh } from "three";
 import { describe, expect, it } from "vitest";
-import { cloneBird, looksOut } from "./songbird";
+import { cloneBird, crestPitch, looksOut } from "./songbird";
 
 const nuthatch = "Sitta carolinensis";
 
@@ -31,5 +31,24 @@ describe("White-breasted Nuthatch", () => {
     expect(looksOut(nuthatch, "head-down", 1.5, 0.4)).toBe(false);
     expect(looksOut(nuthatch, "upright", 1.5, 4)).toBe(false);
     expect(looksOut("Sitta canadensis", "head-down", 1.5, 4)).toBe(false);
+  });
+});
+
+describe("Northern Cardinal", () => {
+  it("shares the feather mesh between independent crests and leaves the original alone", () => {
+    const source = new Group();
+    const crest = new Mesh();
+    crest.name = "crest";
+    source.add(crest);
+    const sci = "Cardinalis cardinalis";
+    const first = cloneBird(source, sci).getObjectByName("crest") as Mesh;
+    const second = cloneBird(source, sci).getObjectByName("crest") as Mesh;
+    expect(first.geometry).toBe(second.geometry);
+    expect(first.geometry).not.toBe(crest.geometry);
+    expect(first.geometry.hasAttribute("uv")).toBe(true);
+    first.rotation.x = crestPitch(sci, 1.4);
+    expect(first.rotation.x).toBeGreaterThan(crestPitch(sci, 0));
+    expect(second.rotation.x).toBeCloseTo(0);
+    expect(crestPitch("Cyanocitta cristata", 1.4)).toBe(0);
   });
 });

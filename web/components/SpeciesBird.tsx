@@ -7,6 +7,7 @@
 // and the drawing stops whenever it is scrolled away or the tab is hidden.
 
 import { useEffect, useRef, useState } from "react";
+import { hasPair, type Plumage } from "@/lib/feederSpecies";
 import type { BirdStage } from "./birdStage";
 import { dragTurn, wheelZoom } from "@/lib/speciesBird";
 
@@ -22,6 +23,7 @@ type Props = {
 const KEY_TURN_PX = 0.08;
 
 export function SpeciesBird({ sci, common, playing, audio }: Props) {
+  const [plumage, setPlumage] = useState<Plumage>("male");
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<BirdStage | null>(null);
@@ -57,6 +59,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
           return;
         }
         fit();
+        setPlumage("male");
         setState("ready");
         run();
       } catch {
@@ -190,13 +193,13 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
     // stands out from the dark panel.
     <div
       ref={box}
-      className="relative h-full w-full rounded-sm"
+      className={`relative h-full w-full rounded-sm ${hasPair(sci) ? "pb-12" : ""}`}
       style={{ background: "radial-gradient(ellipse 60% 55% at 50% 48%, rgba(185,211,230,0.13), transparent 72%)" }}
     >
       <canvas
         ref={canvas}
         role="img"
-        aria-label={`${common}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round; the wheel or plus and minus zoom.`}
+        aria-label={`${common}${hasPair(sci) ? ", " + plumage : ""}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round; the wheel or plus and minus zoom.`}
         tabIndex={0}
         onPointerDown={onDown}
         onPointerMove={onMove}
@@ -208,6 +211,24 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}
       />
+      {state === "ready" && hasPair(sci) && (
+        <div role="group" aria-label="Plumage" className="absolute bottom-1 left-1/2 flex -translate-x-1/2 rounded border border-linebright bg-[#101b16]/95 p-0.5">
+          {(["male", "female"] as const).map((choice) => (
+            <button
+              type="button"
+              key={choice}
+              aria-pressed={plumage === choice}
+              className="stamp min-h-10 rounded-sm px-4 text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
+              onClick={() => {
+                stage.current?.setPlumage(choice);
+                setPlumage(choice);
+              }}
+            >
+              {choice}
+            </button>
+          ))}
+        </div>
+      )}
       {state !== "ready" && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="stamp text-xs text-inkfaint">

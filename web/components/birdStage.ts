@@ -13,17 +13,18 @@
 // turn it round by hand to see it from any side.
 
 import * as THREE from "three";
-import { cloneBird } from "@/lib/songbird";
+import { cloneBird, crestPitch } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
-import { birdShow, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { birdShow, hasPair, speciesLook, type Plumage, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
   poseWing,
-  loadPlumage,
+  loadPlumages,
+  plumageFor,
   FOLD_YAW,
   GROUND_BIRDS,
   GROUND_MODEL_URLS,
@@ -94,8 +95,15 @@ export class BirdStage {
   private root = new THREE.Group();
   private parts: Parts | null = null;
   private bodyRestY = 0;
-  private plumage?: THREE.Texture;
+  private plumages = new Map<string, THREE.Texture>();
+  private changePlumage?: (choice: Plumage) => void;
+
+  setPlumage(choice: Plumage): void {
+    this.changePlumage?.(choice);
+    this.draw();
+  }
   private materials: THREE.Material[] = [];
+  private settingMaterials: THREE.Material[] = [];
   private target = new THREE.Vector3();
   private distance = 4;
   private radius = 1;
@@ -169,18 +177,38 @@ export class BirdStage {
         : this.show.kind === "flier"
           ? FLIER_MODEL_URLS[this.show.fly.shape]
           : MODEL_URL;
-    const [gltf, plumage] = await Promise.all([
+    const files = this.look.paint ? [this.look.paint] : [];
+    const alternate = hasPair(this.species_sci) && speciesLook(this.species_sci, "female");
+    if (alternate && alternate.paint) files.push(alternate.paint);
+    const [gltf, plumages] = await Promise.all([
       new GLTFLoader().loadAsync(url),
-      this.look.paint ? loadPlumage(this.look.paint) : undefined,
+      loadPlumages(files),
     ]);
     if (this.disposed) {
-      plumage?.dispose();
+      for (const texture of plumages.values()) texture.dispose();
       return;
     }
-    this.plumage = plumage;
+    this.plumages = plumages;
     const source = gltf.scene.getObjectByName("bird") ?? gltf.scene;
     const model = cloneBird(source, this.species_sci);
-    this.materials = dressBird(model, this.look.colors, this.rim, this.look.marks, this.plumage);
+    const dress = (look: SpeciesLook) => dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, plumages));
+    if (alternate) {
+      // Keep the rig, pose, zoom and audio clock. Restore the original materials
+      // before dressing so a previous paint never becomes a baked-in map.
+      const original = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+      model.traverse((o) => {
+        if (o instanceof THREE.Mesh) original.set(o, o.material);
+      });
+      this.changePlumage = (choice) => {
+        for (const m of this.materials) m.dispose();
+        for (const [mesh, material] of original) {
+          mesh.material = material;
+          mesh.visible = true;
+        }
+        this.materials = dress(speciesLook(this.species_sci, choice));
+      };
+    }
+    this.materials = dress(this.look);
     if (this.show.kind === "flier") {
       // The long neck is painted from the region the species names, as
       // over the feeder (#803).
@@ -261,6 +289,7 @@ export class BirdStage {
     this.target.x = 0;
     const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
     this.half = { w, h: size.y / 2, d: size.z / 2 };
+    if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -271,7 +300,7 @@ export class BirdStage {
     if (this.show.kind === "perch") {
       const r = tall * BRANCH_R;
       const bark = new THREE.MeshLambertMaterial({ color: BARK, flatShading: true });
-      this.materials.push(bark);
+      this.settingMaterials.push(bark);
       const branch = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r * 1.2, tall * BRANCH_LEN, 10, 1), bark);
       branch.rotation.z = Math.PI / 2 + 0.07;
       branch.position.y = -r * 0.95;
@@ -286,7 +315,7 @@ export class BirdStage {
     } else if (this.show.kind === "ground") {
       const earth = new THREE.MeshLambertMaterial({ color: GROUND, flatShading: true });
       const grass = new THREE.MeshLambertMaterial({ color: GRASS, flatShading: true });
-      this.materials.push(earth, grass);
+      this.settingMaterials.push(earth, grass);
       const patch = new THREE.Mesh(new THREE.CircleGeometry(tall * 0.62, 11), earth);
       patch.rotation.x = -Math.PI / 2;
       patch.position.y = -0.002;
@@ -404,10 +433,11 @@ export class BirdStage {
   }
 
   dispose(): void {
-    this.plumage?.dispose();
+    for (const texture of this.plumages.values()) texture.dispose();
     this.disposed = true;
     this.stop();
     for (const m of this.materials) m.dispose();
+    for (const m of this.settingMaterials) m.dispose();
     this.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     this.renderer.dispose();
   }
@@ -549,7 +579,7 @@ export class BirdStage {
     p.tail.rotation.x = tailPitch + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
-    if (p.crest) p.crest.rotation.x = -beak * 0.25;
+    if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - beak * 0.25;
     for (const [w1, w2, sign] of [
       [p.wingL1, p.wingL2, 1],
       [p.wingR1, p.wingR2, -1],
