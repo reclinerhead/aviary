@@ -124,6 +124,9 @@ const PAINT_FILE = /^[a-z0-9-]+\.png$/;
  * together. Labels come straight from the paint list. */
 type PaintForm = {
   paint: string;
+  /** How often this form visits, against the species' others (#878).
+   * None is 1, so forms with no weights are equally likely. */
+  weight?: number;
   colors?: SpeciesLook["colors"];
   marks?: Partial<Record<Mark, string | null>>;
 };
@@ -131,7 +134,12 @@ type PaintEntry = string | { forms: Record<string, PaintForm>; companions?: bool
 const paintings: Record<string, PaintEntry> = paintTable;
 const defaults = new Map<string, string>();
 const choices = new Map<string, readonly string[]>();
+const weights = new Map<string, readonly number[]>();
 const files = new Set<string>();
+
+/** A species has at most this many painted forms (#878). */
+export const MAX_FORMS = 4;
+
 for (const [sci, row] of Object.entries(paintings)) {
   if (typeof row === "string") {
     if (PAINT_FILE.test(row)) {
@@ -140,15 +148,31 @@ for (const [sci, row] of Object.entries(paintings)) {
     }
     continue;
   }
-  const labels = Object.keys(row.forms).filter((label) => PAINT_FILE.test(row.forms[label].paint));
+  const labels = Object.keys(row.forms)
+    .filter((label) => PAINT_FILE.test(row.forms[label].paint))
+    .slice(0, MAX_FORMS);
   if (!labels.length) continue;
   defaults.set(sci, row.forms[labels[0]].paint);
-  if (labels.length > 1) choices.set(sci, labels);
+  if (labels.length > 1) {
+    choices.set(sci, labels);
+    weights.set(
+      sci,
+      labels.map((label) => {
+        const w = row.forms[label].weight;
+        return typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 1;
+      }),
+    );
+  }
   for (const label of labels) files.add(row.forms[label].paint);
 }
 
 export function plumageChoices(sci: string): readonly string[] | undefined {
   return choices.get(sci);
+}
+
+/** Each choice's weight (#878), in the order of plumageChoices(). */
+export function plumageWeights(sci: string): readonly number[] | undefined {
+  return weights.get(sci);
 }
 
 export function allowsCompanion(sci: string): boolean {

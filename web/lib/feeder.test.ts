@@ -99,6 +99,8 @@ import {
   MARKS,
   speciesLook,
   plumageChoices,
+  plumageWeights,
+  MAX_FORMS,
   singleVisitor,
   lookFrom,
   PLAIN_LOOK,
@@ -547,7 +549,11 @@ describe("the paint list (#867)", () => {
     for (const [sci, row] of Object.entries(paintTable)) {
       if (typeof row === "string") continue;
       expect(plumageChoices(sci)).toEqual(Object.keys(row.forms));
+      // At most four forms (#878), and a weight, where given, is a positive number.
+      expect(Object.keys(row.forms).length, sci).toBeLessThanOrEqual(MAX_FORMS);
       for (const [label, form] of Object.entries(row.forms)) {
+        const weight = (form as { weight?: unknown }).weight;
+        if (weight !== undefined) expect(typeof weight === "number" && weight > 0, `${sci} ${label}`).toBe(true);
         expect(speciesLook(sci, label).paint).toBe(form.paint);
         expect(PAINT_FILES).toContain(form.paint);
       }
@@ -556,6 +562,25 @@ describe("the paint list (#867)", () => {
       const png = readFileSync(join(__dirname, "../public/models", file));
       expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
       expect([png.readUInt32BE(16), png.readUInt32BE(20)], file).toEqual([512, 512]);
+    }
+  });
+});
+
+describe("weighted plumage (#878)", () => {
+  it("shows a junco's forms in proportion to their weights, and leaves unweighted species alone", () => {
+    expect(plumageWeights("Junco hyemalis")).toEqual([5, 1]);
+    expect(plumageWeights("Cardinalis cardinalis")).toEqual([1, 1]);
+    expect(plumageWeights("Cyanocitta cristata")).toBeUndefined();
+    const visits = Array.from({ length: 6000 }, (_, i) => visitPlumage("Junco hyemalis", 1700000000 + i * 37)!);
+    const red = visits.filter((v) => v.primary === "red-backed").length;
+    // One in six, give or take.
+    expect(red).toBeGreaterThan(850);
+    expect(red).toBeLessThan(1150);
+    // Equal weights keep the draw they had before weights existed.
+    for (const t of [1700000000, 1700000001, 1765432100, 1766170000]) {
+      let n = Math.imul(t ^ (t >>> 16), 0x45d9f3b);
+      n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+      expect(visitPlumage("Colaptes auratus", t)!.primary).toBe(plumageChoices("Colaptes auratus")![(n >>> 0) % 2]);
     }
   });
 });
