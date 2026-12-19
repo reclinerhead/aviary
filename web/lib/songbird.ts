@@ -1,5 +1,5 @@
 import { FLICKER, JUNCO } from "./feederSpecies";
-import { shapeFlicker } from "./flicker";
+import { shapeFlicker, wrapBreast } from "./flicker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
 
 // Three staggered rows of narrow vanes sharing a single material and
@@ -38,9 +38,10 @@ function cardinalCrest() {
   return geometry;
 }
 
+const HOUSE_FINCH = "Haemorhous mexicanus";
 let tuft: BufferGeometry | undefined;
 
-// Both birds reserve a strip above the crown for the two halves of the
+// Painted bills reserve a strip above the crown for the two halves of the
 // bill. Cache separately so a Junco never inherits the Flicker's curve.
 const straight = new WeakMap<BufferGeometry, BufferGeometry>();
 const curved = new WeakMap<BufferGeometry, BufferGeometry>();
@@ -66,6 +67,34 @@ function paintBill(mesh: Mesh, curve: boolean) {
   mesh.geometry = g;
 }
 
+const finchBodies = new WeakMap<BufferGeometry, BufferGeometry>();
+const finchTails = new WeakMap<BufferGeometry, BufferGeometry>();
+
+// Extend the outer vanes just past the middle pair for the finch's
+// shallow tail notch. Each painted layer keeps its UVs and triangle count.
+function shapeFinchTail(model: Object3D) {
+  const tail = model.getObjectByName("tail");
+  if (!tail) return;
+  tail.scale.z = 0.92;
+  for (const mesh of tail.children) {
+    if (!(mesh instanceof Mesh) || !["tail", "tailtip"].includes(mesh.material.name)) continue;
+    const source: BufferGeometry = mesh.geometry;
+    let g = finchTails.get(source);
+    if (!g) {
+      g = source.clone();
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const along = Math.max(0, -p.getZ(i) - 0.22);
+        p.setZ(i, p.getZ(i) - along * (3 * Math.abs(p.getX(i)) - 0.08));
+      }
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+      finchTails.set(source, g);
+    }
+    mesh.geometry = g;
+  }
+}
+
 /** A quick lift and flash of the white outer tail feathers at rest. */
 export function juncoFlick(species: string, time: number): number {
   if (species !== JUNCO) return 0;
@@ -73,25 +102,38 @@ export function juncoFlick(species: string, time: number): number {
   return t < 0.6 ? Math.sin(t * Math.PI / 0.6) ** 2 : 0;
 }
 
-/** Adjust the copy without changing the shared songbird. Both plumages
+/** Adjust the copy without changing the shared songbird. All plumages
  * use the same geometry and keep their own animated joints. */
 export function cloneBird(source: Object3D, species: string): Object3D {
   const model = source.clone(true);
   if (species === FLICKER) shapeFlicker(model);
-  if (species === JUNCO || species === FLICKER) {
+  if (species === HOUSE_FINCH) shapeFinchTail(model);
+  if (species === JUNCO || species === FLICKER || species === HOUSE_FINCH) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);
       if (species === JUNCO) bill?.scale.set(1.22, 1.2, 0.77);
+      if (species === HOUSE_FINCH) bill?.scale.set(1.46, 1.60, 0.84);
       if (bill instanceof Mesh) paintBill(bill, species === FLICKER);
     }
   }
-  if (species === JUNCO) {
+  if (species === JUNCO || species === HOUSE_FINCH) {
     for (const part of model.getObjectByName("body")?.children ?? []) {
-      if (part instanceof Mesh) part.scale.y = 1.10;
-      if (part.name === "wing_L_1" || part.name === "wing_R_1") part.userData.junco = true;
+      if (part.name === "wing_L_1" || part.name === "wing_R_1") part.userData.slimFold = true;
+      if (!(part instanceof Mesh)) continue;
+      part.scale.y = 1.10;
+      if (species === HOUSE_FINCH && part.geometry.hasAttribute("uv") && ["back", "breast", "belly"].includes(part.material.name)) {
+        const geometry: BufferGeometry = part.geometry;
+        const mapped = finchBodies.get(geometry) ?? wrapBreast(geometry, false);
+        finchBodies.set(geometry, mapped);
+        part.geometry = mapped;
+      }
     }
     const head = model.getObjectByName("head");
-    if (head) {
+    if (head && species === HOUSE_FINCH) {
+      head.position.y -= 0.032;
+      head.position.z -= 0.012;
+      head.scale.set(1.08, 1.12, 1.02);
+    } else if (head) {
       head.position.y -= 0.045;
       head.position.z -= 0.009;
       head.scale.set(1.06, 1.16, 1.01);

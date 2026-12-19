@@ -43,6 +43,46 @@
     }
   },
   "Cyanocitta cristata": "blue-jay.png",
+  "Haemorhous mexicanus": {
+    "forms": {
+      "Male Red": {
+        "paint": "house-finch-red.png",
+        "weight": 5
+      },
+      "Male Yellow": {
+        "paint": "house-finch-yellow.png",
+        "weight": 1,
+        "colors": {
+          "breast": "#e6b758",
+          "crown": "#d69e38",
+          "cheek": "#a4865f",
+          "throat": "#edb641",
+          "crest": "#d69e38"
+        },
+        "marks": {
+          "forehead": "#edb641",
+          "rump": "#edb641"
+        }
+      },
+      "Female": {
+        "paint": "house-finch-female.png",
+        "weight": 6,
+        "colors": {
+          "back": "#918170",
+          "breast": "#d3c4ae",
+          "crown": "#998775",
+          "cheek": "#b19d86",
+          "throat": "#cbbda9",
+          "crest": "#998775"
+        },
+        "marks": {
+          "eyering": "#c6b69f",
+          "forehead": null,
+          "rump": null
+        }
+      }
+    }
+  },
   "Junco hyemalis": {
     "forms": {
       "slate-colored": {

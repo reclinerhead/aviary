@@ -567,6 +567,15 @@ describe("the paint list (#867)", () => {
 });
 
 describe("weighted plumage (#878)", () => {
+  it("shows a female on half of House Finch visits and yellow on one in six male visits", () => {
+    const bird = "Haemorhous mexicanus";
+    expect(plumageWeights(bird)).toEqual([5, 1, 6]);
+    const visits = Array.from({ length: 6000 }, (_, i) => visitPlumage(bird, 1700000000 + i * 37)!.primary);
+    const males = visits.filter((form) => form !== "Female");
+    expect(males.length / visits.length).toBeCloseTo(0.5, 1);
+    expect(males.filter((form) => form === "Male Yellow").length / males.length).toBeCloseTo(1 / 6, 1);
+  });
+
   it("shows a junco's forms in proportion to their weights, and leaves unweighted species alone", () => {
     expect(plumageWeights("Junco hyemalis")).toEqual([5, 1]);
     expect(plumageWeights("Cardinalis cardinalis")).toEqual([1, 1]);
@@ -614,6 +623,7 @@ describe("alternate plumage", () => {
 
   it.each([
     { bird: "Colaptes auratus", forms: ["yellow-shafted", "red-shafted"], perch: SUET_PERCH },
+    { bird: "Haemorhous mexicanus", forms: ["Male Red", "Male Yellow", "Female"], perch: 0 },
     { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
   ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
     expect(plumageChoices(bird)).toEqual(forms);
@@ -630,6 +640,26 @@ describe("alternate plumage", () => {
     expect(again.birds[0]).toMatchObject({ perch, arrived_ts: start, last_heard_ts: next });
     expect(again.changes.map((c) => c.kind)).toEqual(["heard"]);
     expect(visitPlumage(bird, again.birds[0].arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("keeps all three House Finch fallbacks streaked and free of raised wing bars", () => {
+    const bird = "Haemorhous mexicanus";
+    const red = speciesLook(bird);
+    const yellow = speciesLook(bird, "Male Yellow");
+    const female = speciesLook(bird, "Female");
+    expect(red).toEqual(speciesLook(bird, "Male Red"));
+    expect(red.paint).toBe("house-finch-red.png");
+    expect(yellow.paint).toBe("house-finch-yellow.png");
+    expect(female.paint).toBe("house-finch-female.png");
+    for (const look of [red, yellow, female]) {
+      expect(look.marks?.streaks).toBe("#725846");
+      expect(look.marks?.wingbars).toBeUndefined();
+    }
+    expect(red.marks).toMatchObject({ forehead: "#dc3b40", rump: "#dc3b40" });
+    expect(yellow.marks).toMatchObject({ forehead: "#edb641", rump: "#edb641" });
+    expect(female.marks?.forehead).toBeUndefined();
+    expect(female.marks?.rump).toBeUndefined();
+    expect(female.colors).toMatchObject({ cheek: "#b19d86", throat: "#cbbda9", breast: "#d3c4ae" });
   });
 
   it("keeps a Junco's dark eye feathers and white tail edges in both fallback looks", () => {
