@@ -1,3 +1,5 @@
+import { FLICKER } from "./feederSpecies";
+import { shapeFlicker } from "./flicker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
 
 // Three staggered rows of narrow vanes sharing a single material and
@@ -42,6 +44,7 @@ let tuft: BufferGeometry | undefined;
  * use the same geometry and keep their own animated joints. */
 export function cloneBird(source: Object3D, species: string): Object3D {
   const model = source.clone(true);
+  if (species === FLICKER) shapeFlicker(model);
   if (species === "Cardinalis cardinalis") {
     for (const name of ["beak_upper", "beak_lower"]) {
       model.getObjectByName(name)?.scale.set(1.5, 1.75, 0.87);

@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { flickerFold, wingExtension } from "./flicker";
 import { Group, Mesh } from "three";
 import { describe, expect, it } from "vitest";
 import { cloneBird, crestPitch, looksOut } from "./songbird";
@@ -50,5 +54,47 @@ describe("Northern Cardinal", () => {
     expect(first.rotation.x).toBeGreaterThan(crestPitch(sci, 0));
     expect(second.rotation.x).toBeCloseTo(0);
     expect(crestPitch("Cyanocitta cristata", 1.4)).toBe(0);
+  });
+});
+
+describe("Northern Flicker", () => {
+  it("maps shafts to both wings on the actual songbird and keeps other copies folded", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, "Colaptes auratus");
+    const second = cloneBird(scene, "Colaptes auratus");
+    for (const side of ["L", "R"]) {
+      const arm = first.getObjectByName(`wing_${side}_1`)!;
+      const wrist = first.getObjectByName(`wing_${side}_2`)!;
+      const tip = wrist.children.find((m) => m instanceof Mesh && m.material.name === "wingtip") as Mesh;
+      const other = second.getObjectByName(tip.name) as Mesh;
+      const shared = scene.getObjectByName(tip.name) as Mesh;
+      const mapped = tip.geometry;
+      expect(mapped).not.toBe(shared.geometry);
+      expect(mapped).toBe(other.geometry);
+      // bird.py emits seven triangles per face per feather, in pairs.
+      expect(mapped.index?.count).toBe(9 * 7 * 6);
+      expect(mapped.attributes.position.count).toBe(mapped.index?.count);
+      flickerFold(arm, wrist, 0);
+      expect(wingExtension(first)?.value).toBe(1);
+      expect(wingExtension(second)?.value).toBe(0);
+      expect(wingExtension(scene)).toBeUndefined();
+      expect(other.geometry).toBe(mapped);
+      const { index, attributes } = tip.geometry;
+      const p = attributes.position;
+      const uv = attributes.uv;
+      for (let j = 0; j < index!.count; j += 6) {
+        // The raised ridge is on the dorsal surface. Its lower twin has
+        // the same shaft coordinate in the coloured half of the atlas.
+        const ridge = index!.getX(j + (side === "L" ? 2 : 0));
+        const lower = index!.getX(j + (side === "L" ? 3 : 5));
+        expect(p.getY(ridge)).toBeGreaterThan(p.getY(lower));
+        expect(uv.getX(ridge)).toBeCloseTo(160 / 512);
+        expect(uv.getX(lower)).toBeCloseTo(416 / 512);
+      }
+      flickerFold(arm, wrist, 1);
+      expect(wingExtension(first)?.value).toBe(0);
+      expect(tip.geometry).toBe(mapped);
+    }
   });
 });

@@ -1,20 +1,44 @@
 {
   "Cardinalis cardinalis": {
-    "male": "northern-cardinal-male.png",
-    "female": {
-      "paint": "northern-cardinal-female.png",
-      "colors": {
-        "back": "#958676",
-        "breast": "#dba96d",
-        "belly": "#e7cea2",
-        "crown": "#b09676",
-        "cheek": "#d0a577",
-        "throat": "#493c39",
-        "crest": "#d65a34",
-        "wing": "#95554a",
-        "wingtip": "#b64632",
-        "tail": "#c74f39",
-        "tailtip": "#813935"
+    "companions": true,
+    "forms": {
+      "male": {
+        "paint": "northern-cardinal-male.png"
+      },
+      "female": {
+        "paint": "northern-cardinal-female.png",
+        "colors": {
+          "back": "#958676",
+          "breast": "#dba96d",
+          "belly": "#e7cea2",
+          "crown": "#b09676",
+          "cheek": "#d0a577",
+          "throat": "#493c39",
+          "crest": "#d65a34",
+          "wing": "#95554a",
+          "wingtip": "#b64632",
+          "tail": "#c74f39",
+          "tailtip": "#813935"
+        }
+      }
+    }
+  },
+  "Colaptes auratus": {
+    "forms": {
+      "yellow-shafted": {
+        "paint": "northern-flicker-yellow.png"
+      },
+      "red-shafted": {
+        "paint": "northern-flicker-red.png",
+        "colors": {
+          "crown": "#887568",
+          "cheek": "#a69890",
+          "throat": "#b6afa7"
+        },
+        "marks": {
+          "moustache": "#e43422",
+          "nape": null
+        }
       }
     }
   },

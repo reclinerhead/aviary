@@ -586,7 +586,7 @@ export function FeederScene({
             if (o) flyOver(o, specialPasses * 7919);
           }
         },
-        onGone: (sci, overhead) => {
+        onGone: (sci, overhead, plumage) => {
           // Gone over the viewer's head (#848): once in a long while it
           // stops beside the lens and looks in (#850).
           if (
@@ -607,7 +607,7 @@ export function FeederScene({
               () => {
                 peekTimer = undefined;
                 if (dead || covered()) return;
-                if (stage.peek(sci, Math.floor(Math.random() * 2 ** 31), peekEdge ?? undefined)) peekedAt = Date.now();
+                if (stage.peek(sci, Math.floor(Math.random() * 2 ** 31), peekEdge ?? undefined, plumage)) peekedAt = Date.now();
               },
               (PEEK_AFTER_EXIT_S.min + Math.random() * PEEK_AFTER_EXIT_S.more) * 1000,
             );
