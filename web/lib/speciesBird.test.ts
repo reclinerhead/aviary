@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   PREEN_S,
+  QUIET,
   SETTLE_AFTER_S,
   TILT_MAX,
   TILT_MIN,
@@ -22,6 +23,7 @@ import {
   preenPose,
   settleTurn,
   songPauseMs,
+  songPose,
   wheelZoom,
   wrapAngle,
   ZOOM_MAX,
@@ -62,6 +64,50 @@ describe("Sing to Me", () => {
     expect(songPauseMs(0)).toBe(1500);
     expect(songPauseMs(0.5)).toBe(3250);
     expect(songPauseMs(1)).toBe(5000);
+  });
+});
+
+describe("singing posture", () => {
+  it("opens the bill on the note but eases up from the interrupted pose", () => {
+    const first = songPose(QUIET, 1, 1 / 30);
+    expect(first.beak).toBe(1);
+    expect(first.lift).toBeGreaterThan(0);
+    expect(first.lift).toBeLessThan(0.03);
+    expect(first.accent).toBeLessThan(1);
+    const up = songPose(first, 1, 0.5);
+    expect(up.lift).toBe(1);
+    // A breath within the recording keeps the posture.
+    expect(songPose(up, 0, 0.1)).toMatchObject({ lift: 1, beak: 0 });
+  });
+
+  it("settles after playback even if the last note was loud", () => {
+    const up = songPose(QUIET, 1, 1);
+    const release = songPose(up, null, 1 / 30);
+    expect(release.beak).toBeNull();
+    expect(release.lift).toBeGreaterThan(0.98);
+    expect(release.accent * release.lift).toBeGreaterThan(0.98);
+    expect(songPose(release, null, 0.6)).toEqual(QUIET);
+  });
+
+  it("reverses from the current position on early stop and quick restart", () => {
+    const rising = songPose(QUIET, 0.6, 0.2);
+    const falling = songPose(rising, null, 0.01);
+    expect(falling.lift).toBeLessThan(rising.lift);
+    expect(falling.lift).toBeGreaterThan(rising.lift - 0.04);
+    const again = songPose(falling, 1, 0.01);
+    expect(again.lift).toBeGreaterThan(falling.lift);
+    expect(again.lift).toBeLessThan(falling.lift + 0.04);
+    expect(again.beak).toBe(1);
+  });
+
+  it("moves at the same speed across frame rates", () => {
+    const run = (fps: number) => {
+      let pose = QUIET;
+      for (let i = 0; i < fps / 5; i++) pose = songPose(pose, 0.7, 1 / fps);
+      return pose;
+    };
+    expect(run(30).lift).toBeCloseTo(run(120).lift, 6);
+    expect(run(30).accent).toBeCloseTo(run(120).accent, 6);
   });
 });
 

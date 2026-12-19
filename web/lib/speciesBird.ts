@@ -4,6 +4,38 @@
 // that needs no WebGL, so it can be tested. It imports nothing, so the
 // species page carries none of the feeder until the bird is on screen.
 
+const ease = (x: number) => {
+  const c = Math.min(1, Math.max(0, x));
+  return c * c * (3 - 2 * c);
+};
+
+// --- Singing -------------------------------------------------------------------
+
+/** The bill follows the audio clock directly. The larger movements of
+ * the head, chest and tail take time to rise, follow a note and settle.
+ * A closed bill between syllables (0) is still part of a call. */
+export type SongPose = {
+  phase: number;
+  lift: number;
+  accent: number;
+  beak: number | null;
+};
+
+export const QUIET: SongPose = { phase: 0, lift: 0, accent: 0, beak: null };
+
+export function songPose(previous: SongPose, beak: number | null, dt: number): SongPose {
+  // Reverse from the current position if the listener stops or restarts
+  // partway through a transition. Settle a little more slowly than we rise.
+  const phase = Math.max(0, Math.min(1, previous.phase + (beak === null ? -dt / 0.56 : dt / 0.44)));
+  if (phase === 0 && beak === null) return QUIET;
+  // On stop let the whole pose relax together. Dropping the last note
+  // separately would give the tail and crest an extra kick on a loud cut.
+  const accent = beak === null
+    ? previous.accent
+    : previous.accent + (beak - previous.accent) * (1 - Math.exp(-12 * dt));
+  return { phase, lift: ease(phase), accent, beak };
+}
+
 /** One round visits every playable recording once. At the boundary
  * avoid the previous call too, unless this bird has only one recording.
  * The current call comes first, with the rest of the round behind it. */
@@ -117,11 +149,6 @@ export type PreenPose = {
   /** How puffed up the body is, 0 to 1. */
   fluff: number;
   done: boolean;
-};
-
-const ease = (x: number) => {
-  const c = Math.min(1, Math.max(0, x));
-  return c * c * (3 - 2 * c);
 };
 
 /** The pose `t` seconds into a preen of the wing on `side` (1 the bird's
