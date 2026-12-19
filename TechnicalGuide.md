@@ -4,6 +4,8 @@ The living record of how the Aviary is built and why. It describes the current s
 
 **How to read it (coding agents included):** read this hub, then open only the spokes for the components you are touching. A PR that changes a component updates that component's spoke in the same commit set; a PR that changes a project-wide convention updates this hub.
 
+For Codex work, [AGENTS.md](AGENTS.md) describes how the coordinator assigns the Bird Artist, Web Developer and QA Engineer, keeps parallel edits in separate worktrees and reviews the combined result. [CLAUDE.md](CLAUDE.md) holds the shared repository rules.
+
 ## What the Aviary is
 
 An always-on bird listener and the field guide it keeps for itself. Microphones in a yard feed **Earl**, who runs BirdNET on every three-second window, decides what is a real local bird, and records it. From that record the Aviary keeps a life list, the best recordings of each species, a portrait and profile for every bird, and dated field notes. **Willard** runs a weather post beside it, so the record can be read against the weather. A web app shows all of it.
