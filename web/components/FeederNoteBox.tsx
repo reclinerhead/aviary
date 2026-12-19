@@ -64,9 +64,9 @@ const THEMES = {
     big: "stamp min-h-12 cursor-pointer rounded-sm px-3 text-xs transition-colors",
     plain: "border border-line text-inkdim hover:border-linebright hover:text-ink",
     dashed: "border border-dashed border-line text-inkdim hover:border-linebright hover:text-ink",
-    thanks: "rounded-sm border border-line px-3 py-2 text-sm leading-snug text-ink",
+    thanks: "rounded-sm border border-line px-3 py-2 text-center text-sm leading-snug text-ink",
     warn: "text-sm text-notice",
-    summary: "stamp min-h-12 cursor-pointer content-center text-[10px] text-inkdim hover:text-ink",
+    summary: "stamp min-h-10 cursor-pointer content-center text-center text-balance text-[10px] text-inkdim hover:text-ink",
     item: "rounded-sm border border-line px-2 py-1 text-sm leading-snug text-ink",
     heading: "font-display text-lg leading-tight text-ink",
     field:
@@ -228,7 +228,7 @@ export function FeederNoteBox({ species_sci, species_common, band, ink, onWritin
               setPhotoNote(null);
               setPhase("writing");
             }}
-            className={`${big} ${t.plain} text-left`}
+            className={`${big} ${t.plain} ${card ? "text-left" : "mx-auto w-full max-w-75 text-center max-sm:text-[10px]"}`}
           >
             {phase === "saved" ? "Add another note" : "Something not quite right?"}
           </button>

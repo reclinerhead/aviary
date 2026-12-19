@@ -147,6 +147,7 @@ import {
 } from "@/lib/quiz";
 import { FeederNoteBox } from "@/components/FeederNoteBox";
 import { SpeciesBird } from "@/components/SpeciesBird";
+import cards from "@/data/species-cards.json";
 import { plumageChoices } from "@/lib/feederSpecies";
 import { VisitsChart } from "@/components/VisitsChart";
 import { WinterScene } from "@/components/Winter";
@@ -759,9 +760,9 @@ function GainControl({ player }: { player: ClipPlayer }) {
  * outgrow the 340px rail, so there the gain steps take a second right-
  * aligned line -- decided by the viewport at layout, never re-decided while
  * you watch (house rule #1 governs shifts, not breakpoints). */
-function AudioControls({ player }: { player: ClipPlayer }) {
+function AudioControls({ player, centered = false }: { player: ClipPlayer; centered?: boolean }) {
   return (
-    <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+    <span className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${centered ? "justify-center" : "justify-end"}`}>
       <EnhanceToggle player={player} />
       <GainControl player={player} />
     </span>
@@ -3533,6 +3534,8 @@ const STAGE_FLOOR = {
   forms: "lg:min-h-[max(368px,min(568px,calc(100dvh-12rem)))]",
 };
 
+const cardFiles = new Map(Object.entries(cards));
+
 export function SpeciesProfile({
   sci,
   stationName,
@@ -3593,6 +3596,7 @@ export function SpeciesProfile({
   const [noting, setNoting] = useState(false);
   // A species with a plumage toggle gets the toggle's height on top (#881).
   const forms = !!plumageChoices(sci);
+  const card = cardFiles.get(sci);
 
   // Escape cancels the confirm -- the overlays' idiom -- but never an
   // in-flight delete, which has no honest way to be called back.
@@ -4201,7 +4205,8 @@ export function SpeciesProfile({
               title="At the Feeder"
               right={
                 <span className="stamp text-right text-[9px] text-inkfaint">
-                  drag to turn<span className="hidden lg:inline"> · scroll to zoom</span>
+                  drag to turn<span className="hidden lg:pointer-fine:inline"> · scroll to zoom</span>
+                  <span className="hidden pointer-coarse:block">pinch to zoom</span>
                 </span>
               }
             />
@@ -4235,14 +4240,26 @@ export function SpeciesProfile({
                 recordings in the hero; and the full record, this species
                 pre-filtered (#276): the archive opens with this bird's
                 filter pill already lit. */}
-            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-2">
-              <AudioControls player={player} />
-              <Link
-                href={`/aviary/events?species=${encodeURIComponent(sci)}`}
-                className="stamp text-[10px] text-inkdim transition-colors hover:text-squirrel"
-              >
-                browse the full record →
-              </Link>
+            <div className="flex flex-col items-center gap-3 px-2 pb-2 pt-3">
+              <AudioControls player={player} centered />
+              <div className="stamp flex flex-col items-center gap-1 text-center text-[10px] text-inkdim">
+                <Link
+                  href={`/aviary/events?species=${encodeURIComponent(sci)}`}
+                  className="transition-colors hover:text-squirrel"
+                >
+                  browse the full record →
+                </Link>
+                {card && (
+                  <a
+                    href={`/species-cards/${card}`}
+                    download={card}
+                    aria-label={`Download card for ${entry?.species_common ?? sci} (JPEG)`}
+                    className="inline-flex min-h-8 items-center transition-colors hover:text-squirrel"
+                  >
+                    Download card ↓
+                  </a>
+                )}
+              </div>
             </div>
           </section>
           </div>

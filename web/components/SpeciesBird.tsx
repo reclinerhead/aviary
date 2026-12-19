@@ -10,9 +10,9 @@
 // asked for reduced motion finds it already there.
 
 import { useEffect, useRef, useState } from "react";
-import { canSpreadWings, plumageChoices } from "@/lib/feederSpecies";
+import { birdShow, plumageChoices } from "@/lib/feederSpecies";
 import type { BirdStage } from "./birdStage";
-import { dragTurn, wheelZoom, type EntranceSide } from "@/lib/speciesBird";
+import { dragTurn, pinchZoom, wheelZoom, type EntranceSide } from "@/lib/speciesBird";
 import { playFlutter } from "@/lib/wingFlutter";
 
 type Props = {
@@ -188,28 +188,35 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
   }, [playing, audio, state]);
 
   // Turning it round by hand.
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const s = stage.current;
     if (!s?.ready || s.entering || (e.pointerType === "mouse" && e.button !== 0)) return;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (pointers.current.size >= 2) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
     s.hold(true);
   };
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const d = drag.current;
+    const d = pointers.current.get(e.pointerId);
     const s = stage.current;
-    if (!d || !s || d.id !== e.pointerId) return;
-    // A finger only turns it: up and down is the page's scroll.
-    const dy = e.pointerType === "touch" ? 0 : e.clientY - d.y;
-    s.turnTo(dragTurn(s.turn, e.clientX - d.x, dy, e.currentTarget.clientWidth));
+    if (!d || !s) return;
+    if (pointers.current.size === 2) {
+      const [a, b] = pointers.current.values();
+      const other = d === a ? b : a;
+      const before = Math.hypot(d.x - other.x, d.y - other.y);
+      const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+      s.zoomTo(pinchZoom(s.zoom, before, after));
+    } else {
+      // A single finger turns sideways and leaves vertical scrolling to the page.
+      const dy = e.pointerType === "touch" ? 0 : e.clientY - d.y;
+      s.turnTo(dragTurn(s.turn, e.clientX - d.x, dy, e.currentTarget.clientWidth));
+    }
     d.x = e.clientX;
     d.y = e.clientY;
   };
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (drag.current?.id !== e.pointerId) return;
-    drag.current = null;
-    stage.current?.hold(false);
+    if (pointers.current.delete(e.pointerId) && !pointers.current.size) stage.current?.hold(false);
   };
   // A double click puts the zoom back.
   const onDouble = () => stage.current?.zoomTo(1);
@@ -246,19 +253,20 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
       <canvas
         ref={canvas}
         role="img"
-        aria-label={`${common}${choices ? ", " + plumage : ""}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round; the wheel or plus and minus zoom.`}
+        aria-label={`${common}${choices ? ", " + plumage : ""}, as drawn at the feeder. Drag, or use the arrow keys, to turn it round; pinch, scroll, or use plus and minus to zoom.`}
         tabIndex={0}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onLostPointerCapture={onUp}
         onKeyDown={onKey}
         onDoubleClick={onDouble}
         className={`block h-full w-full cursor-grab touch-pan-y outline-none transition-opacity duration-300 focus-visible:ring-1 focus-visible:ring-linebright active:cursor-grabbing ${
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}
       />
-      {state === "ready" && canSpreadWings(sci) && (
+      {state === "ready" && (
         <button
           type="button"
           className="stamp absolute top-0 right-1 min-h-10 rounded border border-linebright bg-[#101b16]/90 px-2 text-[10px] text-ink hover:bg-panel-2"
@@ -267,17 +275,17 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
             setSpread(!spread);
           }}
         >
-          {spread ? "Fold wings" : "Spread wings"}
+          {!spread ? "Spread wings" : birdShow(sci).kind === "flier" ? "Resume flight" : "Fold wings"}
         </button>
       )}
       {state === "ready" && choices && (
-        <div role="group" aria-label="Plumage" className="absolute bottom-1 left-1/2 flex -translate-x-1/2 rounded border border-linebright bg-[#101b16]/95 p-0.5">
+        <div role="group" aria-label="Plumage" className="absolute inset-x-2 bottom-1 mx-auto flex max-w-75 rounded border border-linebright bg-[#101b16]/95 p-0.5">
           {choices.map((choice) => (
             <button
               type="button"
               key={choice}
               aria-pressed={plumage === choice}
-              className="stamp min-h-10 whitespace-nowrap rounded-sm px-2 text-[10px] sm:px-4 sm:text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
+              className="stamp min-h-10 grow whitespace-nowrap rounded-sm px-2 text-[10px] sm:text-xs text-inkfaint hover:text-ink aria-pressed:bg-[#30493a] aria-pressed:text-ink"
               onClick={() => {
                 stage.current?.setPlumage(choice);
                 setPlumage(choice);

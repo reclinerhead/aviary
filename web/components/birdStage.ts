@@ -23,7 +23,7 @@ import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
-import { FLICKER, canSpreadWings, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { FLICKER, JUNCO, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import {
   ENTRANCE_S,
   entranceAt,
@@ -132,16 +132,14 @@ export class BirdStage {
   /** Hold the bird in a wing stretch so either side can be inspected.
    * A stopped viewer (reduced motion) goes straight to the chosen pose. */
   setWings(out: boolean): void {
-    if (!canSpreadWings(this.species_sci)) return;
     this.wingsOut = out;
     if (out) {
-      this.peckT = this.preenT = -1;
+      this.peckT = this.preenT = this.stepT = -1;
       this.hop = 1;
       this.idle = 0;
     }
     if (!this.running) {
       this.extension = out ? 1 : 0;
-      this.place();
       this.step(0);
     }
   }
@@ -346,7 +344,8 @@ export class BirdStage {
     const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
     this.half = { w, h: size.y / 2, d: size.z / 2 };
     if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
-    if (canSpreadWings(this.species_sci)) this.half.w *= 1.15;
+    // Keep the extra room for these two birds in their folded poses.
+    if (this.species_sci === FLICKER || this.species_sci === JUNCO) this.half.w *= 1.15;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -403,19 +402,16 @@ export class BirdStage {
 
   /** The camera, on its sphere round the bird: tipped by the hand's tilt. */
   private place(): void {
-    const rest = fitBox(this.half, FOV, this.aspect);
-    const t = this.extension;
-    // Pull back before the wrists pass their widest point.
-    const fit = t ? Math.max(rest, fitBox({ w: 1.88, h: 1.39, d: 0.94 }, FOV, this.aspect)) : rest;
-    this.distance = (rest + (fit - rest) * Math.sin(t * Math.PI / 2)) * FRAME[this.show.kind] * this.zoom;
-    // A bird in the air is seen from a little above, wings spread.
+    // Base the distance on the resting bird even while its wings are out.
+    // A zoom chosen in either pose carries through the next change of pose.
+    this.distance = fitBox(this.half, FOV, this.aspect) * FRAME[this.show.kind] * this.zoom;
     const tilt = (this.show.kind === "flier" ? 0.45 : 0.12) + this.turn.tilt;
     this.camera.position.set(
       this.target.x,
-      this.target.y + 0.1 * t + Math.sin(tilt) * this.distance,
+      this.target.y + Math.sin(tilt) * this.distance,
       this.target.z + Math.cos(tilt) * this.distance,
     );
-    this.camera.lookAt(this.target.x, this.target.y + 0.1 * t, this.target.z);
+    this.camera.lookAt(this.target);
   }
 
   // --- Asked of it by the page ------------------------------------------------
@@ -469,13 +465,15 @@ export class BirdStage {
 
   /** Down at once, wherever it was: the viewer asked for no motion. */
   land(): void {
-    if (!this.entrance && !this.waiting) return;
+    if (!this.parts) return;
+    this.extension = this.wingsOut ? 1 : 0;
     this.entrance = null;
     this.waiting = false;
     this.root.visible = true;
     this.root.position.set(0, 0, 0);
     this.fold = 1;
     this.landed = 0;
+    this.hop = 1;
     this.step(0);
   }
 
@@ -531,9 +529,9 @@ export class BirdStage {
   step(dt: number): void {
     if (!this.parts) return;
     this.clock += dt;
-    if (this.extension !== (this.wingsOut ? 1 : 0)) {
+    // A click during the entrance takes effect once the bird settles.
+    if (!this.entering && this.fold === 1 && this.extension !== (this.wingsOut ? 1 : 0)) {
       this.extension = THREE.MathUtils.clamp(this.extension + (this.wingsOut ? 1 : -1) * dt / 0.7, 0, 1);
-      this.place();
     }
     if (!this.held && !this.wingsOut) {
       this.idle += dt;
@@ -797,8 +795,9 @@ export class BirdStage {
     let headPitch = 0;
     let tailPitch = shape.tail;
     let beak = 0;
+    const spread = smooth(this.extension);
     const stepping = this.stepT >= 0;
-    const free = !song.on && !stepping && this.strutT < 0 && this.strut === 0 && !coming;
+    const free = !spread && !song.on && !stepping && this.strutT < 0 && this.strut === 0 && !coming;
 
     if (coming) this.headYawTo = this.headTiltTo = 0;
     else this.lookAbout(dt, 1.5);
@@ -835,7 +834,7 @@ export class BirdStage {
     tailPitch -= this.dip * peck.body * 0.75;
 
     // Now and then it turns round where it stands, in a few steps.
-    this.hopIn -= dt;
+    if (!spread) this.hopIn -= dt;
     if (this.hopIn <= 0 && free && this.peckT < 0) {
       this.stepT = 0;
       this.yawTo = -this.yawTo;
@@ -858,7 +857,7 @@ export class BirdStage {
     this.yaw = approach(this.yaw, this.yawTo, 2.4, dt);
 
     // The tom struts: tail up and spread, wings dropped, chest out.
-    if (p.fan) {
+    if (p.fan && !spread) {
       if (this.strutT < 0) {
         this.strutIn -= dt;
         if (this.strutIn <= 0 && free && this.peckT < 0 && this.stepT < 0) this.strutT = 0;
@@ -870,8 +869,8 @@ export class BirdStage {
           this.strutIn = strutRest(this.rnd());
         }
       }
+      this.strut = clamp01(this.strut + ((this.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
     }
-    this.strut = clamp01(this.strut + ((this.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
     const strut = smooth(this.strut);
 
     if (song.on) {
@@ -896,7 +895,7 @@ export class BirdStage {
     neckPitch += walk.nod * 0.14 * moving;
     headPitch -= walk.nod * 0.14 * moving;
 
-    this.root.rotation.set(0, this.yaw, 0);
+    this.root.rotation.set(0, this.yaw * (1 - spread), 0);
     p.body.rotation.set(bodyPitch, 0, Math.cos(this.gait) * shape.waddle * moving);
     p.body.scale.setScalar(1 + beak * 0.02);
     if (p.neck) p.neck.rotation.x = neckPitch;
@@ -905,6 +904,15 @@ export class BirdStage {
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     p.tail.rotation.x = tailPitch;
     if (p.fan && p.neck) poseTurkey(p, p.neck, p.fan, strut);
+    // Ground models have one folded wing per shoulder, pointing back.
+    // Roll its broad face up as it sweeps out. Blend from a tom's
+    // dropped wings if the user caught him in the middle of a strut.
+    for (const [wing, side] of [[p.wingL1, 1], [p.wingR1, -1]] as const) {
+      const r = wing.rotation;
+      if (!p.fan) r.set(0, 0, 0);
+      r.set(lerp(r.x, 0.5, spread), lerp(r.y, -side * 1.42, spread), lerp(r.z, -side * 0.4, spread));
+      wing.scale.set(1, 1 + 0.55 * spread, 1 + (kind === "turkey" ? 0.96 : 1.35) * spread);
+    }
   }
 
   /** In the air: the way it flies over the feeder, held in one place,
@@ -916,16 +924,18 @@ export class BirdStage {
     const wings = wingsAt(show.fly.style, t, 0.7);
     // Gliding in (#874): wings set, side on, then it banks round to its
     // own heading as it reaches the middle and takes up its beat.
-    const k = coming ? coming.flare : 1;
+    // Ease the wingbeats and bank into a level glide for inspection.
+    const spread = smooth(this.extension);
+    const k = coming ? coming.flare : 1 - spread;
     const turning = coming ? Math.sin(coming.raw * Math.PI) : 0;
     const bank = Math.sin(t * 0.35) * 0.22 * k - (coming?.dir ?? 0) * 0.3 * turning;
     const pitch = Math.sin(t * 0.5) * 0.05 * k + (coming ? coming.climb * 0.35 * (1 - k) : 0);
-    const yaw = coming ? lerp(coming.dir * Math.PI / 2, this.yaw, k) : this.yaw;
+    const yaw = coming ? lerp(coming.dir * Math.PI / 2, this.yaw, k) : this.yaw * k;
     wings.arm = lerp(0.12, wings.arm, k);
     wings.hand = lerp(0.04, wings.hand, k);
     wings.gliding = lerp(1, wings.gliding, k);
     this.root.rotation.set(-pitch, yaw + Math.sin(t * 0.21) * 0.2 * k, bank, "YXZ");
-    this.root.position.y = Math.sin(t * 0.9) * this.radius * 0.03;
+    this.root.position.y = Math.sin(t * 0.9) * this.radius * 0.03 * (1 - spread);
     p.head.rotation.set(song.on ? -0.15 - song.beak * 0.1 : 0, -bank * 0.4, 0);
     p.beakLower.rotation.x = song.beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -song.beak * BEAK_MAX_RAD * 0.3;
