@@ -81,6 +81,7 @@ import {
   type CritterPlan,
   type PostGeometry,
 } from "@/lib/feederCritter";
+import { fleePeek, peekPlace, peekPose, planPeek, type PeekEdge, type PeekPlan } from "@/lib/feederPeek";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
   FAIR,
@@ -142,7 +143,9 @@ export type Song = {
 export type StageEvents = {
   /** A bird has landed, or finished a song: it is free to sing. */
   onPerched?: (species_sci: string) => void;
-  onGone?: (species_sci: string) => void;
+  /** A bird has left. `overhead`: it went out over the viewer's head
+   * (#848), so it may yet look in at the camera (#850). */
+  onGone?: (species_sci: string, overhead?: boolean) => void;
   /** A pass over the yard (#803) has gone out of sight. */
   onFlownOver?: (species_sci: string) => void;
   /** Something on stage made a small sound (#782): the cage was pushed
@@ -152,7 +155,9 @@ export type StageEvents = {
 
 export type StageSound =
   | { kind: "clink"; push: number }
-  | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number };
+  | { kind: "tick"; what: "seed" | "peck" | "suet"; perch: number }
+  /** A beak on the camera's glass (#850), this far left (-1) or right (1). */
+  | { kind: "lens"; pan: number };
 
 const FOV = 26;
 /** The buttons never take more than this share of the frame (#860): on a
@@ -474,6 +479,51 @@ type Actor = {
   walker: Walker | null;
 };
 
+/** A bird looking in at the camera (#850): hung off the camera, not part
+ * of the cast. */
+type Peeker = {
+  species_sci: string;
+  /** At the middle of its head, so the body swings round the head. */
+  root: THREE.Group;
+  parts: Parts;
+  bodyRestY: number;
+  plan: PeekPlan;
+  t: number;
+  /** Which way the body is turned: 1 facing right (in from the left). */
+  facing: 1 | -1;
+  headYaw: number;
+  headTilt: number;
+  tapped: boolean;
+  seed: number;
+  materials: THREE.Material[];
+  /** Its eyes, made for the close-up, and what they are made of. */
+  eyes: THREE.Object3D[];
+  eyeParts: (THREE.BufferGeometry | THREE.Material)[];
+};
+
+/** The model's eye is a speck that does for a bird across the yard. This
+ * close it wants a real one: where it sits on the head (the model's
+ * units, either side), and how big. */
+const PEEK_EYE = { x: 0.152, y: 0.136, z: 0.186, r: 0.037 };
+
+/** The peeking bird's head from the camera, and how much nearer it leans. */
+const PEEK_DEPTH = 1.7;
+const PEEK_LEAN = 0.26;
+/** Its size: the model's scale as a share of the picture's half-height (or
+ * of a narrow picture's half-width, which counts for this much). */
+const PEEK_SIZE = 1.65;
+const PEEK_NARROW = 0.95;
+/** The middle of the model's head, in the model's own units, bird at rest. */
+const PEEK_HEAD = { y: 0.56, z: 0.33 };
+/** How far in from the edge the middle of the head comes, and how far it
+ * slides to get there, in the model's units. */
+const PEEK_INSET = 0.24;
+const PEEK_SLIDE = 1.0;
+/** The body is turned this far from side on toward the camera, and the head
+ * the rest of the way but for a little: one eye on the lens. */
+const PEEK_BODY_YAW = 1.42;
+const PEEK_HEAD_YAW = 0.7;
+
 /** How far a bird passing over (#803) is tipped toward the viewer, radians. */
 const SHOW_TILT = 0.4;
 
@@ -570,6 +620,8 @@ export class FeederStage {
   /** Birds flying over (#803) are far out past the feeder: the edge glow,
    * but not the soft light from behind the viewer. */
   private farRim: Rim = { color: this.rim.color, strength: this.rim.strength };
+  /** The bird looking in at the camera (#850), if one is. */
+  private peeker: Peeker | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private tmpColor = new THREE.Color();
@@ -644,6 +696,9 @@ export class FeederStage {
 
     this.scene.add(this.backdrop());
     this.scene.add(this.feeder);
+    // In the scene so that what hangs off it is drawn: the bird that looks
+    // in at the lens (#850) goes wherever the camera does.
+    this.scene.add(this.camera);
 
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     this.snow = makeFall("snow", small ? SNOW_MAX / 2 : SNOW_MAX);
@@ -1150,6 +1205,195 @@ export class FeederStage {
     return Math.sign(b.root.position.x - a.root.position.x) || 1;
   }
 
+  // --- Looking in at the camera (#850) ---------------------------------------
+
+  /** A bird of this species pokes its head into the edge of the picture
+   * from a perch beside the lens, looks the camera over, and is gone
+   * (lib/feederPeek.ts). It hangs off the camera, so it keeps its place in
+   * the picture whatever the camera does. False when one cannot come: the
+   * model is not here yet, one is already looking in, or a card is open. */
+  peek(species_sci: string, seed: number, edge?: PeekEdge): boolean {
+    if (!this.model || this.peeker || this.focus !== null) return false;
+    const look = speciesLook(species_sci);
+    const model = this.model.clone(true);
+    const materials = dressBird(model, look.colors, this.rim, look.marks);
+    model.traverse((o) => {
+      // It is beside the camera, nowhere near the feeder: its shadow is not
+      // the feeder's to wear.
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+    poseAtRest(model, Boolean(look.crest));
+    const part = (name: string) => {
+      const o = model.getObjectByName(name);
+      if (!o) throw new Error(`the songbird model has no part "${name}"`);
+      return o;
+    };
+    // A close-up eye in place of the model's speck: a dark, wet ball with
+    // the sky's glint in it, in a lid a shade off black so that it reads
+    // on a black cap too.
+    const head = part("head");
+    head.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (m && (m.name === "eye" || m.name === "glint")) o.visible = false;
+    });
+    const ball = new THREE.SphereGeometry(PEEK_EYE.r, 20, 14);
+    const lidShape = new THREE.TorusGeometry(PEEK_EYE.r * 1.0, PEEK_EYE.r * 0.11, 8, 24);
+    const dotShape = new THREE.SphereGeometry(PEEK_EYE.r * 0.24, 10, 8);
+    const dark = new THREE.MeshBasicMaterial({ color: "#120d0a" });
+    const lid = new THREE.MeshLambertMaterial({ color: "#7a716a" });
+    const shine = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    const eyes: THREE.Object3D[] = [];
+    for (const side of [1, -1]) {
+      const eye = new THREE.Group();
+      eye.position.set(side * PEEK_EYE.x, PEEK_EYE.y, PEEK_EYE.z);
+      // Looking out sideways, a touch forward, as a songbird's eyes do.
+      eye.rotation.y = side * 1.25;
+      const globe = new THREE.Mesh(ball, dark);
+      globe.scale.set(1, 1, 0.32);
+      globe.name = "globe";
+      const rim = new THREE.Mesh(lidShape, lid);
+      const dot = new THREE.Mesh(dotShape, shine);
+      dot.position.set(-side * PEEK_EYE.r * 0.3, PEEK_EYE.r * 0.38, PEEK_EYE.r * 0.28);
+      dot.name = "dot";
+      eye.add(rim, globe, dot);
+      head.add(eye);
+      eyes.push(eye);
+    }
+    const parts: Parts = {
+      body: part("body"),
+      head: part("head"),
+      beakUpper: part("beak_upper"),
+      beakLower: part("beak_lower"),
+      crest: part("crest"),
+      tail: part("tail"),
+      wingL1: part("wing_L_1"),
+      wingL2: part("wing_L_2"),
+      wingR1: part("wing_R_1"),
+      wingR2: part("wing_R_2"),
+      legL: part("leg_L"),
+      legR: part("leg_R"),
+    };
+    const plan = planPeek(seed, edge);
+    // The body faces into the picture, and a quarter round to the camera.
+    const facing = plan.edge === "right" ? -1 : 1;
+    const turned = new THREE.Group();
+    turned.rotation.y = facing * PEEK_BODY_YAW;
+    model.position.set(0, -PEEK_HEAD.y, -PEEK_HEAD.z);
+    turned.add(model);
+    const root = new THREE.Group();
+    root.add(turned);
+    root.visible = false;
+    this.camera.add(root);
+    this.peeker = {
+      species_sci,
+      root,
+      parts,
+      bodyRestY: parts.body.position.y,
+      plan,
+      t: 0,
+      facing,
+      headYaw: 0,
+      headTilt: 0,
+      tapped: false,
+      seed,
+      materials,
+      eyes,
+      eyeParts: [ball, lidShape, dotShape, dark, lid, shine],
+    };
+    return true;
+  }
+
+  get peeking(): boolean {
+    return this.peeker !== null;
+  }
+
+  /** The bird looking in ducks out at once: a card is opening, or the
+   * visitor tapped it. */
+  unpeek(): void {
+    const k = this.peeker;
+    if (k) k.plan = fleePeek(k.plan, k.t);
+  }
+
+  /** A tap at this point of the canvas, CSS pixels: on the head of the bird
+   * looking in, it ducks out, and the tap is spent. */
+  shooPeek(x: number, y: number): boolean {
+    const k = this.peeker;
+    if (!k || k.t >= k.plan.outAt) return false;
+    const scale = k.root.scale.x;
+    k.root.getWorldPosition(this.tmp).project(this.camera);
+    const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
+    const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
+    // A head's width, as the picture is at its depth.
+    const halfH = -k.root.position.z * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const r = ((0.34 * scale) / halfH) * (this.height / 2);
+    if (Math.hypot(cx - x, cy - y) > r) return false;
+    this.unpeek();
+    return true;
+  }
+
+  private clearPeek(): void {
+    const k = this.peeker;
+    if (!k) return;
+    this.camera.remove(k.root);
+    for (const m of k.materials) m.dispose();
+    for (const e of k.eyeParts) e.dispose();
+    this.peeker = null;
+  }
+
+  private movePeeker(dt: number): void {
+    const k = this.peeker;
+    if (!k) return;
+    k.t += dt;
+    const pose = peekPose(k.plan, k.t);
+    if (pose.done) {
+      this.clearPeek();
+      return;
+    }
+    // Where the picture's edges are at the bird's depth: it is the
+    // camera's child, so this is all in the camera's own space.
+    const depth = PEEK_DEPTH * (1 - PEEK_LEAN * pose.close) - 0.05 * pose.tap;
+    const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const halfH = depth * tan;
+    const halfW = halfH * this.aspect;
+    // Sized by the picture as it is at rest, so leaning in makes it bigger.
+    const restH = PEEK_DEPTH * tan;
+    const scale = PEEK_SIZE * Math.min(restH, restH * this.aspect * PEEK_NARROW);
+    const place = peekPlace(k.plan.edge);
+    const out = (1 - pose.show) * PEEK_SLIDE - PEEK_INSET;
+    k.root.position.set(place.x * (halfW + out * scale), place.y * halfH, -depth);
+    k.root.scale.setScalar(scale);
+    // Leaning into the picture; a breath of sway so it is alive.
+    k.root.rotation.z = place.turn + Math.sin(this.clock * 1.9 + k.seed) * 0.015;
+    k.root.visible = true;
+
+    k.headYaw = approach(k.headYaw, pose.yaw, 18, dt);
+    k.headTilt = approach(k.headTilt, pose.tilt, 18, dt);
+    const p = k.parts;
+    // Stretched forward off its perch toward the lens, further as it leans
+    // in, and a jab of the whole head for the tap on the glass.
+    p.body.rotation.x = -0.28 + 0.2 * pose.close + 0.1 * pose.tap + Math.sin(this.clock * 1.7 + k.seed) * 0.02;
+    p.body.position.y = k.bodyRestY;
+    p.head.rotation.set(
+      0.14 - 0.06 * pose.close + 0.16 * pose.tap,
+      -k.facing * PEEK_HEAD_YAW + k.headYaw,
+      k.headTilt,
+      "YXZ",
+    );
+    // A blink: the lid comes down over the eye and is gone again.
+    for (const eye of k.eyes) {
+      eye.getObjectByName("globe")!.scale.y = 1 - 0.94 * pose.blink;
+      eye.getObjectByName("dot")!.visible = pose.blink < 0.5;
+    }
+    p.tail.rotation.x = 0.1;
+    p.beakLower.rotation.x = 0;
+    p.beakUpper.rotation.x = 0;
+    if (pose.tap > 0.9 && !k.tapped) {
+      this.events.onSound?.({ kind: "lens", pan: place.x * 0.6 });
+    }
+    k.tapped = pose.tap > 0.9;
+  }
+
   // --- Over the yard (#803) --------------------------------------------------
 
   /** A bird heard passing over: it crosses the sky above the feeder, alone
@@ -1568,6 +1812,8 @@ export class FeederStage {
       this.zoomMax = 1;
       this.pan = { x: 0, y: 0 };
     }
+    // A card is opening: nothing looks in over it (#850).
+    if (species_sci !== null) this.unpeek();
     this.focus = species_sci;
   }
 
@@ -1697,6 +1943,7 @@ export class FeederStage {
     this.driftSnow(dt);
     this.settleThermometer(dt);
     this.aim(dt);
+    this.movePeeker(dt);
     this.spotlight(dt);
     this.fallAndBlow(dt);
     this.placeThermometer(dt);
@@ -1711,6 +1958,7 @@ export class FeederStage {
     for (const sci of [...this.actors.keys()]) this.remove(sci);
     this.clearFlyovers();
     this.clearCritter();
+    this.clearPeek();
     (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -1848,8 +2096,9 @@ export class FeederStage {
         glide = smooth(clamp01((raw - 0.6) / 0.15)) * (1 - smooth(clamp01((raw - 0.85) / 0.1))) * 0.8;
         if (raw >= 1) {
           const sci = a.bird.species_sci;
+          const overhead = f.toFromEye !== undefined;
           this.remove(sci);
-          this.events.onGone?.(sci);
+          this.events.onGone?.(sci, overhead);
           return;
         }
       }

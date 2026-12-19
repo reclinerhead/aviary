@@ -5,7 +5,7 @@
 // makes the sound. Everything is quiet by design: under the birds.
 import { countIn, dripsPerS, patterPerS } from "@/lib/feederAmbient";
 
-export type TickKind = "seed" | "peck" | "suet";
+export type TickKind = "seed" | "peck" | "suet" | "lens";
 
 const noises = new WeakMap<BaseAudioContext, AudioBuffer>();
 
@@ -54,7 +54,9 @@ function burst(
   source.start(at, Math.random() * 2.5, lastS + 0.02);
 }
 
-/** A beak on a seed, a beak in the suet, or a seed knocked off the shelf. */
+/** A beak on a seed, a beak in the suet, a seed knocked off the shelf, or
+ * a beak on the camera's glass (#850): right at the ear, so a little
+ * louder and with a knock under the tick. */
 export function playTick(
   ctx: BaseAudioContext,
   out: AudioNode,
@@ -65,6 +67,10 @@ export function playTick(
   const vary = 0.85 + Math.random() * 0.3;
   if (kind === "suet") burst(ctx, out, at, 850 * vary, 3, 0.5, 0.05, pan);
   else if (kind === "peck") burst(ctx, out, at, 2300 * vary, 5, 0.4, 0.028, pan);
+  else if (kind === "lens") {
+    burst(ctx, out, at, 2700 * vary, 6, 0.7, 0.03, pan);
+    burst(ctx, out, at, 520 * vary, 2.5, 0.55, 0.06, pan);
+  }
   else {
     // A seed skitters: two ticks, the second fainter.
     burst(ctx, out, at, 3300 * vary, 4, 0.45, 0.03, pan);

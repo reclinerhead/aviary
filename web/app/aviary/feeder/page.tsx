@@ -42,6 +42,10 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //   ?critter=<kind>            which animal comes when one is due (#851):
 //                              squirrel, chipmunk or both. Otherwise either,
 //                              and now and then the two together
+//   ?peek=<seconds>            a bird looks in at the camera this often (#850),
+//                              rather than once in a long while after one
+//                              leaves over the viewer's head. ?peekedge=left
+//                              or right says which side it comes in from
 //   ?tour=1                    show the guided tour (#843) now; ?tour=0 never.
 //                              Otherwise it opens once per browser, and not
 //                              by itself in the demo
@@ -64,6 +68,10 @@ function numberIn(raw: string | undefined, fallback: number, min: number, max: n
 
 function critterKindIn(raw: string | undefined): "squirrel" | "chipmunk" | "both" | null {
   return raw === "squirrel" || raw === "chipmunk" || raw === "both" ? raw : null;
+}
+
+function peekEdgeIn(raw: string | undefined): "left" | "right" | null {
+  return raw === "left" || raw === "right" ? raw : null;
 }
 
 function hourIn(raw: string | undefined): number | null {
@@ -119,6 +127,8 @@ export default async function FeederPage({
       flyoverDemo={one("flyover") === "1"}
       critterS={one("squirrel") === undefined ? null : numberIn(one("squirrel"), CRITTER_IDLE_S, 1, 3600)}
       critterKind={critterKindIn(one("critter"))}
+      peekS={one("peek") === undefined ? null : numberIn(one("peek"), 20, 1, 3600)}
+      peekEdge={peekEdgeIn(one("peekedge"))}
       tourParam={one("tour") ?? null}
       debug={one("debug") === "1"}
     />

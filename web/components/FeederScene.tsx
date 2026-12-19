@@ -93,6 +93,7 @@ import {
   critterDue,
   type CritterKind,
 } from "@/lib/feederCritter";
+import { PEEK_AFTER_EXIT_S, peekDue, type PeekEdge } from "@/lib/feederPeek";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
 import { FeederTour } from "./FeederTour";
@@ -137,6 +138,11 @@ export type FeederSceneProps = {
   /** Which animal comes (?critter=, #851): one kind, both, or null for
    * either and now and then both. */
   critterKind?: CritterKind | "both" | null;
+  /** A bird looks in at the camera this often, seconds, whoever has or has
+   * not just left (?peek=, #850); null: only by the rules, rarely. */
+  peekS?: number | null;
+  /** The edge it looks in over (?peekedge=); null: as the screen suits. */
+  peekEdge?: PeekEdge | null;
   /** The guided tour (#843): "1" shows it on load, "0" never; null, once
    * per browser (the demo waits to be asked). */
   tourParam?: string | null;
@@ -365,6 +371,8 @@ export function FeederScene({
   flyoverDemo = false,
   critterS = null,
   critterKind = null,
+  peekS = null,
+  peekEdge = null,
   tourParam = null,
   debug,
 }: FeederSceneProps) {
@@ -392,6 +400,10 @@ export function FeederScene({
     touching: (x: number, y: number) => boolean;
     poke: (x: number, y: number) => void;
     shoo: (x: number, y: number) => boolean;
+    /** The bird looking in at the camera (#850): a tap on it sends it
+     * off; and off it goes whatever, when something opens over the scene. */
+    shooPeek: (x: number, y: number) => boolean;
+    unpeek: () => void;
     /** The tour's bird (#843): it flies in to a free shelf perch, outside
      * the live and replayed casts, so it is never counted, timed out or
      * replayed. Returns the bird whose card to show: the species itself if
@@ -413,6 +425,9 @@ export function FeederScene({
   const [tour, setTour] = useState<number | null>(null);
   const [cardHere, setCardHere] = useState(true);
   const cardRef = useRef<string | null>(null);
+  /** The tour or the list of earlier visits is open: with a card, what a
+   * bird looking in at the camera (#850) must not come over. */
+  const busyRef = useRef(false);
   /** How many times "Best song" has been pressed on this card. */
   const bestPressRef = useRef<{ sci: string; n: number }>({ sci: "", n: 0 });
   /** The temperature outside, for the Live badge (#773), or null. */
@@ -435,6 +450,13 @@ export function FeederScene({
   const [featured, setFeatured] = useState<SpecialVisit | null>(null);
   const [visitsToday, setVisitsToday] = useState(0);
   const [picking, setPicking] = useState(false);
+  // Nothing looks in at the camera over the tour or the list of earlier
+  // visits (#850); one that is, ducks out. (A card does the same through
+  // the stage's focus.)
+  useEffect(() => {
+    busyRef.current = picking || tour !== null;
+    if (busyRef.current) controlsRef.current?.unpeek();
+  }, [picking, tour]);
   /** The last bird heard passing over (#803): its chip, for five minutes. */
   const [flown, setFlown] = useState<Overhead | null>(null);
   /** A bird that arrived for real while a replay was on screen. */
@@ -474,6 +496,11 @@ export function FeederScene({
     /** When the last squirrel ran off (#826), ms, and whether one is here. */
     let critterGoneAt = 0;
     let critterWas = false;
+    /** When a bird last looked in at the camera (#850), ms, and the wait
+     * between a bird going over and its head coming in. */
+    let peekedAt = 0;
+    let peekTimer: ReturnType<typeof setTimeout> | undefined;
+    const covered = () => cardRef.current !== null || busyRef.current;
     let dark = false;
     /** The last day's detections, by key: what the tiles are cut from. */
     const record = new Map<string, BirdEvent>();
@@ -539,6 +566,11 @@ export function FeederScene({
             if (debug) console.info("[feeder] sound", made.what);
             return;
           }
+          if (made.kind === "lens") {
+            playTick(sound.ctx, sound.master, "lens", made.pan);
+            if (debug) console.info("[feeder] sound lens");
+            return;
+          }
           const level = clinkLevel(made.push);
           if (level <= 0 || performance.now() - clinkAt < CLINK_GAP_MS) return;
           clinkAt = performance.now();
@@ -554,7 +586,32 @@ export function FeederScene({
             if (o) flyOver(o, specialPasses * 7919);
           }
         },
-        onGone: (sci) => {
+        onGone: (sci, overhead) => {
+          // Gone over the viewer's head (#848): once in a long while it
+          // stops beside the lens and looks in (#850).
+          if (
+            overhead &&
+            peekS === null &&
+            peekDue({
+              nowMs: Date.now(),
+              lastMs: peekedAt,
+              species_sci: sci,
+              birds: onStage().filter((b) => b.species_sci !== sci).length,
+              dark,
+              covered: covered(),
+              peeking: stage.peeking || peekTimer !== undefined,
+              roll: Math.random(),
+            })
+          ) {
+            peekTimer = setTimeout(
+              () => {
+                peekTimer = undefined;
+                if (dead || covered()) return;
+                if (stage.peek(sci, Math.floor(Math.random() * 2 ** 31), peekEdge ?? undefined)) peekedAt = Date.now();
+              },
+              (PEEK_AFTER_EXIT_S.min + Math.random() * PEEK_AFTER_EXIT_S.more) * 1000,
+            );
+          }
           if (!onStage().some((b) => b.species_sci === sci)) {
             due.delete(sci);
             unsung.delete(sci);
@@ -826,6 +883,8 @@ export function FeederScene({
       touching: (x, y) => stage.touching(x, y) !== null,
       poke: (x, y) => void stage.poke(x, y),
       shoo: (x, y) => stage.shoo(x, y),
+      shooPeek: (x, y) => stage.shooPeek(x, y),
+      unpeek: () => stage.unpeek(),
       guest: (sci, common) => {
         const here = onStage();
         if (here.some((b) => b.species_sci === sci)) return { sci, common, visiting: false };
@@ -1446,6 +1505,13 @@ export function FeederScene({
       }
       const gone = expireBirds(live, nowS, presentS);
       if (gone.changes.length) applyLive(gone);
+      // For review (?peek=): a bird looks in on the clock, one of those
+      // here or, with nobody here, a chickadee.
+      if (peekS !== null && !stage.peeking && !covered() && Date.now() - peekedAt >= peekS * 1000) {
+        const here = onStage();
+        const who = here.length ? here[Math.floor(Math.random() * here.length)].species_sci : "Poecile atricapillus";
+        if (stage.peek(who, Math.floor(Math.random() * 2 ** 31), peekEdge ?? undefined)) peekedAt = Date.now();
+      }
       // The squirrel came or went since the last tick (#826). Noted before
       // anything asks whether another is due, so the gap counts from now.
       const noted = () => {
@@ -1702,6 +1768,7 @@ export function FeederScene({
     return () => {
       dead = true;
       controlsRef.current = null;
+      clearTimeout(peekTimer);
       clearInterval(ticker);
       clearInterval(lighting);
       clearInterval(tiles);
@@ -1715,7 +1782,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, critterKind, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, critterKind, peekS, peekEdge, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -1792,6 +1859,9 @@ export function FeederScene({
     const box = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - box.left;
     const y = e.clientY - box.top;
+    // The bird looking in at the camera (#850) is in front of everything:
+    // a tap on it sends it off, and goes no further.
+    if (controlsRef.current?.shooPeek(x, y)) return;
     const bird = controlsRef.current?.pick(x, y);
     if (bird) openCard(bird);
     // The squirrel skitters off from a tap (#839), card or no card.
