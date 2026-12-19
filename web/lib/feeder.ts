@@ -823,6 +823,16 @@ export function lookZoomMax(want: Frame, whole: Frame): number {
   return Math.max(1, (whole.halfH * LOOK_ZOOM_REACH) / want.halfH);
 }
 
+/** The frame that shows `frame` in the part of the screen over its bottom
+ * `share`, where the buttons are (#860): the top stays where it was and the
+ * view grows down, so all that was in the frame sits above the buttons. */
+export function overFloor(frame: Frame, share: number, aspect: number): Frame {
+  if (share <= 0) return frame;
+  const halfH = frame.halfH / (1 - share);
+  const cy = frame.cy + frame.halfH - halfH;
+  return { cx: frame.cx, cy, halfH, halfW: halfH * aspect };
+}
+
 /** A wheel step: rolling toward you (deltaY > 0) steps back, away steps
  * in, in even steps whatever the zoom, held within its limits. */
 export function lookWheel(zoom: number, deltaY: number, max: number): number {
