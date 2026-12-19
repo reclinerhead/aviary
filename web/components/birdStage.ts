@@ -13,6 +13,7 @@
 // turn it round by hand to see it from any side.
 
 import * as THREE from "three";
+import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
@@ -31,8 +32,6 @@ import {
   PECK_HEAD,
   PECK_TAIL,
   STAND_YAW,
-  STRUT_EASE_S,
-  STRUT_S,
   dressBird,
   type Rim,
   type Song,
@@ -53,7 +52,6 @@ const BARK = "#5c432c";
 const GROUND = "#6b5a3e";
 const GRASS = "#56703f";
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const approach = (a: number, b: number, rate: number, dt: number) => a + (b - a) * (1 - Math.exp(-rate * dt));
@@ -247,7 +245,14 @@ export class BirdStage {
    * hand it may pass the edges; the wheel steps back. */
   private frameBird(): void {
     this.root.updateWorldMatrix(true, true);
-    const box = new THREE.Box3().setFromObject(this.root);
+    // Morph bounds combine the fan deltas and leave the bird tiny. Fit the
+    // folded mesh plus room for a fully raised and spread fan.
+    const turkey = this.parts?.fan && this.parts.neck;
+    const box = new THREE.Box3().setFromObject(this.root, !!turkey);
+    if (turkey) {
+      box.expandByPoint(new THREE.Vector3(0.96, 1.65, 0));
+      box.expandByPoint(new THREE.Vector3(-0.96, 0, 0));
+    }
     const size = box.getSize(new THREE.Vector3());
     box.getCenter(this.target);
     // It hops round to face the other way, which mirrors the box: hold
@@ -568,7 +573,7 @@ export class BirdStage {
     let tailPitch = shape.tail;
     let beak = 0;
     const stepping = this.stepT >= 0;
-    const free = !song.on && !stepping && this.strutT < 0;
+    const free = !song.on && !stepping && this.strutT < 0 && this.strut === 0;
 
     this.lookAbout(dt, 1.5);
 
@@ -621,23 +626,20 @@ export class BirdStage {
 
     // The tom struts: tail up and spread, wings dropped, chest out.
     if (p.fan) {
-      if (this.strutT < 0 && free && this.peckT < 0) {
+      if (this.strutT < 0) {
         this.strutIn -= dt;
-        if (this.strutIn <= 0) this.strutT = 0;
+        if (this.strutIn <= 0 && free && this.peckT < 0 && this.stepT < 0) this.strutT = 0;
       }
       if (this.strutT >= 0) {
         this.strutT += dt;
         if (this.strutT >= STRUT_S && !song.on) {
           this.strutT = -1;
-          this.strutIn = 20 + this.rnd() * 20;
+          this.strutIn = strutRest(this.rnd());
         }
       }
     }
     this.strut = clamp01(this.strut + ((this.strutT >= 0 ? 1 : -1) * dt) / STRUT_EASE_S);
     const strut = smooth(this.strut);
-    bodyPitch -= strut * 0.1;
-    neckPitch -= strut * 0.42;
-    headPitch += strut * 0.5;
 
     if (song.on) {
       beak = song.beak;
@@ -663,24 +665,13 @@ export class BirdStage {
 
     this.root.rotation.set(0, this.yaw, 0);
     p.body.rotation.set(bodyPitch, 0, Math.cos(this.gait) * shape.waddle * moving);
-    p.body.scale.setScalar(1 + beak * 0.02 + strut * 0.05);
+    p.body.scale.setScalar(1 + beak * 0.02);
     if (p.neck) p.neck.rotation.x = neckPitch;
     p.head.rotation.set(headPitch, this.headYaw, this.headTilt, "YXZ");
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     p.tail.rotation.x = tailPitch;
-    if (p.fan) {
-      p.fan.visible = strut > 0.02;
-      p.tail.visible = strut < 0.5;
-      p.fan.rotation.x = lerp(-1.35, -0.22, strut);
-      p.fan.scale.set(lerp(0.2, 1, strut), lerp(0.55, 1, strut), 1);
-      for (const [wing, sign] of [
-        [p.wingL1, 1],
-        [p.wingR1, -1],
-      ] as const) {
-        wing.rotation.set(-0.28 * strut, 0, sign * 0.3 * strut);
-      }
-    }
+    if (p.fan && p.neck) poseTurkey(p, p.neck, p.fan, strut);
   }
 
   /** In the air: the way it flies over the feeder, held in one place,
