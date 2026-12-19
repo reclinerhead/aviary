@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { canSpreadWings, FLICKER, JUNCO } from "./feederSpecies";
 import { flickerFold, wingExtension } from "./flicker";
 import { Group, Mesh } from "three";
 import { describe, expect, it } from "vitest";
-import { cloneBird, crestPitch, looksOut } from "./songbird";
+import { cloneBird, crestPitch, juncoFlick, looksOut } from "./songbird";
 
 const nuthatch = "Sitta carolinensis";
 
@@ -54,6 +55,41 @@ describe("Northern Cardinal", () => {
     expect(first.rotation.x).toBeGreaterThan(crestPitch(sci, 0));
     expect(second.rotation.x).toBeCloseTo(0);
     expect(crestPitch("Cyanocitta cristata", 1.4)).toBe(0);
+  });
+});
+
+describe("Dark-eyed Junco", () => {
+  it("shares its short painted bill across plumages and keeps the Flicker's curve separate", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, JUNCO);
+    const flicker = cloneBird(scene, FLICKER);
+    const second = cloneBird(scene, JUNCO);
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = first.getObjectByName(name) as Mesh;
+      const original = (scene.getObjectByName(name) as Mesh).geometry;
+      const curved = (flicker.getObjectByName(name) as Mesh).geometry;
+      expect(bill.scale.z).toBeLessThan(1);
+      expect(bill.geometry).toBe((second.getObjectByName(name) as Mesh).geometry);
+      expect(bill.geometry).not.toBe(original);
+      expect(bill.geometry.attributes.position.array).toEqual(original.attributes.position.array);
+      expect(bill.geometry.attributes.position.array).not.toEqual(curved.attributes.position.array);
+      expect(bill.geometry.attributes.uv.array).toEqual(curved.attributes.uv.array);
+      const uv = bill.geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) expect(uv.getY(i) * 512).toBeLessThan(23);
+    }
+    expect(first.getObjectByName("wing_L_1")!.userData.junco).toBe(true);
+    expect(scene.getObjectByName("wing_L_1")!.userData.junco).toBeUndefined();
+  });
+
+  it("can spread its wings and briefly flashes the outer tail at rest", () => {
+    expect(canSpreadWings(JUNCO)).toBe(true);
+    expect(canSpreadWings(FLICKER)).toBe(true);
+    expect(canSpreadWings(nuthatch)).toBe(false);
+    expect(juncoFlick(JUNCO, 0)).toBe(0);
+    expect(juncoFlick(JUNCO, 0.3)).toBeCloseTo(1);
+    expect(juncoFlick(JUNCO, 0.7)).toBe(0);
+    expect(juncoFlick(FLICKER, 0.3)).toBe(0);
   });
 });
 

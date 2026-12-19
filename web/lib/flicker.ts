@@ -36,20 +36,6 @@ function mantle(source: BufferGeometry): BufferGeometry {
   return g;
 }
 
-// The gape remains a hinge. Lift the midline a little before the
-// downward taper at the tip, with horn colour under the lower mandible.
-function bill(source: BufferGeometry): BufferGeometry {
-  const g = source.clone();
-  const { position: p, uv } = g.attributes;
-  for (let i = 0; i < p.count; i++) {
-    const t = Math.max(0, p.getZ(i) / 0.153);
-    uv.setXY(i, (30 + t * 190) / 512, (12 - p.getY(i) * 160) / 512);
-    p.setY(i, p.getY(i) + 0.038 * t * (0.72 - t));
-  }
-  g.name = "flickerBill";
-  return g;
-}
-
 // bird.py's feather(): seven perimeter points in order, joined to
 // the ridge at (0, .58). Expressed as half-widths and fractions of length.
 const outline = [[0, -0.5], [0.65, -1], [0.95, -0.68], [1, 0], [0.95, 0.68], [0.65, 1], [0, 0.5]];
@@ -133,11 +119,10 @@ export function shapeFlicker(model: Object3D): void {
     const name = mesh.material.name;
     const body = ["back", "breast", "belly"].includes(name);
     const wing = ["wing", "wingtip", "wingedge"].includes(name);
-    if (!body && !wing && name !== "beak" && name !== "tail" && name !== "tailtip") return;
+    if (!body && !wing && name !== "tail" && name !== "tailtip") return;
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
       if (body) geometry = mantle(mesh.geometry);
-      else if (name === "beak") geometry = bill(mesh.geometry);
       else geometry = feathers(mesh, name);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();

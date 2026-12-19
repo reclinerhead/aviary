@@ -1,4 +1,4 @@
-import { FLICKER } from "./feederSpecies";
+import { FLICKER, JUNCO } from "./feederSpecies";
 import { shapeFlicker } from "./flicker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
 
@@ -40,11 +40,63 @@ function cardinalCrest() {
 
 let tuft: BufferGeometry | undefined;
 
+// Both birds reserve a strip above the crown for the two halves of the
+// bill. Cache separately so a Junco never inherits the Flicker's curve.
+const straight = new WeakMap<BufferGeometry, BufferGeometry>();
+const curved = new WeakMap<BufferGeometry, BufferGeometry>();
+
+function paintBill(mesh: Mesh, curve: boolean) {
+  const cache = curve ? curved : straight;
+  const source = mesh.geometry;
+  if (!source.hasAttribute("uv")) return;
+  let g = cache.get(source);
+  if (!g) {
+    g = source.clone();
+    const { position: p, uv } = g.attributes;
+    for (let i = 0; i < p.count; i++) {
+      const t = Math.max(0, p.getZ(i) / 0.153);
+      uv.setXY(i, (30 + t * 190) / 512, (12 - p.getY(i) * 160) / 512);
+      if (curve) p.setY(i, p.getY(i) + 0.038 * t * (0.72 - t));
+    }
+    g.name = "paintedBill";
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    cache.set(source, g);
+  }
+  mesh.geometry = g;
+}
+
+/** A quick lift and flash of the white outer tail feathers at rest. */
+export function juncoFlick(species: string, time: number): number {
+  if (species !== JUNCO) return 0;
+  const t = time % 5.8;
+  return t < 0.6 ? Math.sin(t * Math.PI / 0.6) ** 2 : 0;
+}
+
 /** Adjust the copy without changing the shared songbird. Both plumages
  * use the same geometry and keep their own animated joints. */
 export function cloneBird(source: Object3D, species: string): Object3D {
   const model = source.clone(true);
   if (species === FLICKER) shapeFlicker(model);
+  if (species === JUNCO || species === FLICKER) {
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = model.getObjectByName(name);
+      if (species === JUNCO) bill?.scale.set(1.22, 1.2, 0.77);
+      if (bill instanceof Mesh) paintBill(bill, species === FLICKER);
+    }
+  }
+  if (species === JUNCO) {
+    for (const part of model.getObjectByName("body")?.children ?? []) {
+      if (part instanceof Mesh) part.scale.y = 1.10;
+      if (part.name === "wing_L_1" || part.name === "wing_R_1") part.userData.junco = true;
+    }
+    const head = model.getObjectByName("head");
+    if (head) {
+      head.position.y -= 0.045;
+      head.position.z -= 0.009;
+      head.scale.set(1.06, 1.16, 1.01);
+    }
+  }
   if (species === "Cardinalis cardinalis") {
     for (const name of ["beak_upper", "beak_lower"]) {
       model.getObjectByName(name)?.scale.set(1.5, 1.75, 0.87);
