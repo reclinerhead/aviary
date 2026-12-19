@@ -27,16 +27,21 @@ import { FLICKER, JUNCO, MARK_PREFIX, birdShow, plumageChoices, speciesLook, typ
 import {
   ENTRANCE_S,
   QUIET,
+  SETTLE_AFTER_S,
   entranceAt,
   entrancePlan,
   entranceSide,
   fitBox,
   preenPose,
+  restingWings,
   settleTurn,
   songPose,
+  wingExtension,
+  wingStretch,
   type EntrancePlan,
   type EntrancePose,
   type EntranceSide,
+  type WingStretch,
 } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
@@ -122,7 +127,9 @@ export class BirdStage {
   private parts: Parts | null = null;
   private bodyRestY = 0;
   private plumages = new Map<string, THREE.Texture>();
-  private wingsOut = false;
+  private wings: WingStretch = restingWings(0, Math.random());
+  /** Includes clip loading and the gaps between calls in Sing to Me. */
+  playback = false;
   private extension = 0;
   private changePlumage?: (choice: string) => void;
 
@@ -134,7 +141,7 @@ export class BirdStage {
   /** Hold the bird in a wing stretch so either side can be inspected.
    * A stopped viewer (reduced motion) goes straight to the chosen pose. */
   setWings(out: boolean): void {
-    this.wingsOut = out;
+    this.wings = { out, until: null };
     if (out) {
       this.peckT = this.preenT = this.stepT = -1;
       this.hop = 1;
@@ -464,7 +471,8 @@ export class BirdStage {
   /** Down at once, wherever it was: the viewer asked for no motion. */
   land(): void {
     if (!this.parts) return;
-    this.extension = this.wingsOut ? 1 : 0;
+    if (this.wings.until !== null) this.wings = restingWings(this.clock, Math.random());
+    this.extension = this.wings.out ? 1 : 0;
     this.entrance = null;
     this.waiting = false;
     this.root.visible = true;
@@ -496,6 +504,7 @@ export class BirdStage {
 
   /** The wheel has zoomed it to this (kept until the page is left). */
   zoomTo(zoom: number): void {
+    if (!this.wings.out) this.idle = 0;
     this.zoom = zoom;
     this.place();
     this.draw();
@@ -526,12 +535,9 @@ export class BirdStage {
   /** One frame: `dt` seconds on. */
   step(dt: number): void {
     if (!this.parts) return;
-    this.clock += dt;
-    // A click during the entrance takes effect once the bird settles.
-    if (!this.entering && this.fold === 1 && this.extension !== (this.wingsOut ? 1 : 0)) {
-      this.extension = THREE.MathUtils.clamp(this.extension + (this.wingsOut ? 1 : -1) * dt / 0.7, 0, 1);
-    }
-    if (!this.held && !this.wingsOut) {
+    if (!this.waiting) this.clock += dt;
+    if (dt && !this.entering && this.fold === 1) this.moveWings(dt);
+    if (!this.held && !this.wings.out) {
       this.idle += dt;
       const before = this.turn;
       this.turn = settleTurn(this.turn, this.idle, dt);
@@ -553,6 +559,17 @@ export class BirdStage {
       }
     }
     this.draw();
+  }
+
+  private moveWings(dt: number): void {
+    // Keep an automatic pose still in the hand. A button press always wins.
+    if (this.wings.until !== null && this.held) return;
+    const free = this.idle >= SETTLE_AFTER_S && !this.playback && !this.song && !this.voice.lift &&
+      this.peckT < 0 && this.preenT < 0 && this.hop === 1 && this.stepT < 0 && this.strutT < 0 && !this.strut;
+    this.wings = wingStretch(this.wings, this.clock, free, Math.random);
+    if (this.extension !== (this.wings.out ? 1 : 0)) {
+      this.extension = wingExtension(this.extension, this.wings.out, dt);
+    }
   }
 
   private draw(): void {
