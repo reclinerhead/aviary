@@ -43,5 +43,25 @@
     }
   },
   "Cyanocitta cristata": "blue-jay.png",
+  "Junco hyemalis": {
+    "forms": {
+      "slate-colored": {
+        "paint": "dark-eyed-junco-slate.png"
+      },
+      "red-backed": {
+        "paint": "dark-eyed-junco-red.png",
+        "colors": {
+          "back": "#a95f3b",
+          "breast": "#b3b2b5",
+          "belly": "#e2dfdd",
+          "crown": "#888897",
+          "cheek": "#a5a5b1",
+          "throat": "#d5d2ce",
+          "beak": "#625d67",
+          "wing": "#747585"
+        }
+      }
+    }
+  },
   "Sitta carolinensis": "white-breasted-nuthatch.png"
 }

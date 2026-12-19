@@ -7,7 +7,7 @@
 // and the drawing stops whenever it is scrolled away or the tab is hidden.
 
 import { useEffect, useRef, useState } from "react";
-import { FLICKER, plumageChoices } from "@/lib/feederSpecies";
+import { canSpreadWings, plumageChoices } from "@/lib/feederSpecies";
 import type { BirdStage } from "./birdStage";
 import { dragTurn, wheelZoom } from "@/lib/speciesBird";
 
@@ -214,7 +214,7 @@ export function SpeciesBird({ sci, common, playing, audio }: Props) {
           state === "ready" ? "opacity-100" : "opacity-0"
         }`}
       />
-      {state === "ready" && sci === FLICKER && (
+      {state === "ready" && canSpreadWings(sci) && (
         <button
           type="button"
           className="stamp absolute top-0 right-1 min-h-10 rounded border border-linebright bg-[#101b16]/90 px-2 text-[10px] text-ink hover:bg-panel-2"

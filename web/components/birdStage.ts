@@ -13,12 +13,12 @@
 // turn it round by hand to see it from any side.
 
 import * as THREE from "three";
-import { cloneBird, crestPitch } from "@/lib/songbird";
+import { cloneBird, crestPitch, juncoFlick } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
-import { FLICKER, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { FLICKER, canSpreadWings, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import { fitBox, preenPose, settleTurn } from "@/lib/speciesBird";
 import {
   FLIER_MODEL_URLS,
@@ -105,10 +105,10 @@ export class BirdStage {
     this.draw();
   }
 
-  /** Hold the Flicker in a wing stretch so either side can be inspected.
+  /** Hold the bird in a wing stretch so either side can be inspected.
    * A stopped viewer (reduced motion) goes straight to the chosen pose. */
   setWings(out: boolean): void {
-    if (this.species_sci !== FLICKER) return;
+    if (!canSpreadWings(this.species_sci)) return;
     this.wingsOut = out;
     if (out) {
       this.peckT = this.preenT = -1;
@@ -313,7 +313,7 @@ export class BirdStage {
     const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
     this.half = { w, h: size.y / 2, d: size.z / 2 };
     if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
-    if (this.species_sci === FLICKER) this.half.w *= 1.15;
+    if (canSpreadWings(this.species_sci)) this.half.w *= 1.15;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -617,8 +617,9 @@ export class BirdStage {
     p.body.position.y = this.bodyRestY + lift;
     p.body.scale.set(1 + beak * 0.035 + fluff * 0.06, 1 + beak * 0.035 + fluff * 0.04, 1 + beak * 0.035 + fluff * 0.06);
     p.head.rotation.set(headPitch, this.headYaw + spread * 0.4, this.headTilt, "YXZ");
-    if (this.species_sci === FLICKER) p.tail.scale.x = 1 + 1.45 * spread;
-    p.tail.rotation.x = tailPitch + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
+    const flick = juncoFlick(this.species_sci, this.clock) * (1 - spread);
+    p.tail.scale.x = 1 + 1.45 * spread + 0.75 * flick;
+    p.tail.rotation.x = tailPitch + 0.21 * flick + Math.max(0, Math.sin(this.clock * 0.9)) ** 12 * 0.25;
     p.beakLower.rotation.x = beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     if (p.crest) p.crest.rotation.x = crestPitch(this.species_sci, this.clock) - beak * 0.25;

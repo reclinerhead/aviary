@@ -587,23 +587,35 @@ describe("alternate plumage", () => {
     expect(visitPlumage(sci, again.arrived_ts)).toEqual(visits[0]);
   });
 
-  it("keeps one Flicker on the cage through repeat hearings, even with spare perches", () => {
-    const flicker = "Colaptes auratus";
-    const forms = ["yellow-shafted", "red-shafted"];
-    expect(plumageChoices(flicker)).toEqual(forms);
-    expect(singleVisitor(flicker)).toBe(true);
+  it.each([
+    { bird: "Colaptes auratus", forms: ["yellow-shafted", "red-shafted"], perch: SUET_PERCH },
+    { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
+  ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
+    expect(plumageChoices(bird)).toEqual(forms);
+    expect(singleVisitor(bird)).toBe(true);
     expect(singleVisitor(sci)).toBe(false);
-    const visits = Array.from({ length: 512 }, (_, i) => visitPlumage(flicker, 1700000000 + i)!);
+    const visits = Array.from({ length: 512 }, (_, i) => visitPlumage(bird, 1700000000 + i)!);
     expect(new Set(visits.map((v) => v.primary))).toEqual(new Set(forms));
     expect(visits.every((v) => v.companion === undefined)).toBe(true);
     const start = 1700000000;
     const next = start + visits.findIndex((v) => v.primary !== visits[0].primary);
-    const first = hearBird([], heard(flicker, start));
-    const again = hearBird(first.birds, heard(flicker, next));
+    const first = hearBird([], heard(bird, start));
+    const again = hearBird(first.birds, heard(bird, next));
     expect(again.birds).toHaveLength(1);
-    expect(again.birds[0]).toMatchObject({ perch: SUET_PERCH, arrived_ts: start, last_heard_ts: next });
+    expect(again.birds[0]).toMatchObject({ perch, arrived_ts: start, last_heard_ts: next });
     expect(again.changes.map((c) => c.kind)).toEqual(["heard"]);
-    expect(visitPlumage(flicker, again.birds[0].arrived_ts)).toEqual(visits[0]);
+    expect(visitPlumage(bird, again.birds[0].arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("keeps a Junco's dark eye feathers and white tail edges in both fallback looks", () => {
+    const slate = speciesLook("Junco hyemalis");
+    const red = speciesLook("Junco hyemalis", "red-backed");
+    expect(slate.paint).toBe("dark-eyed-junco-slate.png");
+    expect(red.paint).toBe("dark-eyed-junco-red.png");
+    expect(red.colors.back).not.toBe(slate.colors.back);
+    expect(red.colors.beak).not.toBe(slate.colors.beak);
+    expect(slate.marks).toMatchObject({ eyestripe: "#24232c", tailsides: "#f3f1ea" });
+    expect(red.marks).toEqual(slate.marks);
   });
 
   it("gives each form its own face even without a texture", () => {

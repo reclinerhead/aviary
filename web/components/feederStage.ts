@@ -13,7 +13,7 @@
 import * as THREE from "three";
 import { flickerFold, wingExtension } from "@/lib/flicker";
 import { sparePerch, visitPlumage } from "@/lib/feederPair";
-import { cloneBird, crestPitch, looksOut } from "@/lib/songbird";
+import { cloneBird, crestPitch, juncoFlick, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -2388,8 +2388,9 @@ export class FeederStage {
     p.body.position.y = a.bodyRestY + lift - 0.019 * effort * Math.sin(a.flap);
     p.body.scale.setScalar(1 + a.beak * 0.035);
     p.head.rotation.set(headPitch, a.headYaw * (1 - a.glance), a.headTilt, "YXZ");
-    p.tail.rotation.x = tailPitch + 0.06 * effort * Math.sin(a.flap - 0.7);
-    p.tail.scale.x = 1 + open * (a.phase === "arriving" ? 0.68 : 0.24);
+    const flick = juncoFlick(a.bird.species_sci, this.clock + a.seed) * k;
+    p.tail.rotation.x = tailPitch + 0.21 * flick + 0.06 * effort * Math.sin(a.flap - 0.7);
+    p.tail.scale.x = 1 + 0.75 * flick + open * (a.phase === "arriving" ? 0.68 : 0.24);
     p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
     p.crest.rotation.x = crestPitch(a.bird.species_sci, this.clock + a.seed) - a.beak * 0.25 - (a.phase === "arriving" ? 0.3 : 0);
@@ -3794,7 +3795,7 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
-      const customUV = mesh.geometry.name === "cardinalCrest" || mesh.geometry.name === "flickerBill";
+      const customUV = mesh.geometry.name === "cardinalCrest" || mesh.geometry.name === "paintedBill";
       const map = from.map ?? (painted.has(name) || customUV ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
@@ -3929,13 +3930,15 @@ export function poseWing(
     sign * (FOLD_YAW * fold + open * recovery * 0.12),
     sign * open * lerp(beat + 0.12, 0.22, glide), "YXZ",
   );
-  arm.scale.set(lerp(1, FOLD_SCALE, fold), 1, lerp(1, FOLD_CHORD, fold));
-  wrist.scale.z = lerp(1, 0.71, fold);
+  // The Junco's folded primaries lie in a long, slim point along the tail.
+  const junco = arm.userData.junco;
+  arm.scale.set(lerp(1, junco ? 0.79 : FOLD_SCALE, fold), 1, lerp(1, junco ? 0.62 : FOLD_CHORD, fold));
+  wrist.scale.z = lerp(1, junco ? 0.51 : 0.71, fold);
   flickerFold(arm, wrist, fold);
   wrist.rotation.set(
     0.24 * recovery * open,
-    sign * (-0.05 * fold + 0.58 * recovery * open),
-    sign * (0.17 * fold + open * lerp(bend, -0.09, glide)),
+    sign * ((junco ? -0.19 : -0.05) * fold + 0.58 * recovery * open),
+    sign * ((junco ? 0.27 : 0.17) * fold + open * lerp(bend, -0.09, glide)),
   );
 }
 

@@ -108,6 +108,11 @@ export type LookEntry = {
 export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
 export const FLICKER = "Colaptes auratus";
+export const JUNCO = "Junco hyemalis";
+
+export function canSpreadWings(sci: string): boolean {
+  return sci === FLICKER || sci === JUNCO;
+}
 
 const HEX = /^#[0-9a-f]{6}$/i;
 

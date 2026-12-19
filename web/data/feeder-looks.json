@@ -3074,11 +3074,11 @@
     {
       "species_sci": "Junco hyemalis",
       "species_common": "Dark-eyed Junco",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, slate-colored, breeding",
+      "plumage": "adult, slate-colored",
       "crest": false,
       "size": 0.95,
       "colors": {
@@ -3088,16 +3088,17 @@
         "crown": "#55585f",
         "cheek": "#585b62",
         "throat": "#5a5d64",
-        "eye": "#1c1b1e",
-        "beak": "#f0b8b8",
+        "eye": "#090910",
+        "beak": "#f7c4b1",
         "crest": "#55585f",
         "wing": "#53565d",
         "wingtip": "#3e4046",
         "tail": "#3a3c42",
         "tailtip": "#33353a",
-        "leg": "#c8957f"
+        "leg": "#9a7972"
       },
       "marks": {
+        "eyestripe": "#24232c",
         "tailsides": "#f3f1ea"
       }
     },
