@@ -18,10 +18,10 @@ import { SOUND_KEY } from "./feederTour";
 import { flutterBeats } from "./speciesBird";
 
 /** The loudest puff, as a share of full scale before the filters. What
- * comes out peaks near -25 dB, where a recording peaks near 0: plainly
- * there in a quiet room, lost under anything else. The one number to
- * turn if it is too shy or too bold. */
-export const FLUTTER_PEAK = 0.15;
+ * comes out peaks near -33 dB, where a recording peaks near 0: barely
+ * audible, as Todd asked after hearing it at 0.15 ("about 50% less").
+ * The one number to turn if it is too shy or too bold. */
+export const FLUTTER_PEAK = 0.06;
 /** After this long with no gesture the context is put to sleep, so an
  * open tab does not hold the sound card awake. */
 const SLEEP_AFTER_MS = 20_000;
