@@ -112,17 +112,37 @@ const HEX = /^#[0-9a-f]{6}$/i;
 /** A paint file's name: a PNG directly in public/models/, nothing else. */
 const PAINT_FILE = /^[a-z0-9-]+\.png$/;
 
-/** The painted songbirds (#867): scientific name to texture file, from
- * data/feeder-paint.json. A new painted species is its PNG and one line
- * there. A name that is not a plain PNG file name is dropped. */
-export const PAINTS: ReadonlyMap<string, string> = new Map(
-  Object.entries(paintTable as Record<string, unknown>).filter(
-    (row): row is [string, string] => typeof row[1] === "string" && PAINT_FILE.test(row[1]),
-  ),
-);
+/** Single paintings keep their short filename form. A pair shares the
+ * species row, with optional region overrides for unpainted parts and
+ * the fallback when the phone cannot fetch a texture. */
+export type Plumage = "male" | "female";
+type PaintEntry = string | {
+  male: string;
+  female: { paint: string; colors?: SpeciesLook["colors"] };
+};
+const paintings: Record<string, PaintEntry> = paintTable;
+const pairs = new Map<string, { paint: string; colors: SpeciesLook["colors"] }>();
+const defaults = new Map<string, string>();
+for (const [sci, row] of Object.entries(paintings)) {
+  const file = typeof row === "string" ? row : row.male;
+  if (!PAINT_FILE.test(file)) continue;
+  defaults.set(sci, file);
+  if (typeof row !== "string" && PAINT_FILE.test(row.female.paint)) {
+    const colors: SpeciesLook["colors"] = {};
+    for (const region of REGIONS) {
+      const color = row.female.colors?.[region];
+      if (color && HEX.test(color)) colors[region] = color;
+    }
+    pairs.set(sci, { paint: row.female.paint, colors });
+  }
+}
 
-/** Each paint file once, for the stage to fetch. */
-export const PAINT_FILES: readonly string[] = [...new Set(PAINTS.values())];
+export function hasPair(sci: string): boolean {
+  return pairs.has(sci);
+}
+
+export const PAINTS: ReadonlyMap<string, string> = defaults;
+export const PAINT_FILES = [...new Set([...defaults.values(), ...Array.from(pairs.values(), (p) => p.paint)])];
 
 /** An entry as the stage wants it. The table is checked where it is
  * written and again in CI; this still drops anything the model has no
@@ -147,8 +167,10 @@ export function lookFrom(entry: LookEntry): SpeciesLook {
 const LOOKS: ReadonlyMap<string, SpeciesLook> = new Map(LOOK_ENTRIES.map((e) => [e.species_sci, lookFrom(e)]));
 
 /** The look for a species, by scientific name (the bird record's key). */
-export function speciesLook(species_sci: string): SpeciesLook {
-  return LOOKS.get(species_sci) ?? PLAIN_LOOK;
+export function speciesLook(species_sci: string, plumage: Plumage = "male"): SpeciesLook {
+  const base = LOOKS.get(species_sci) ?? PLAIN_LOOK;
+  const alt = plumage === "female" && pairs.get(species_sci);
+  return alt ? { ...base, paint: alt.paint, colors: { ...base.colors, ...alt.colors } } : base;
 }
 
 /** The species this box has heard that the table has no look for yet

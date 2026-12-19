@@ -645,6 +645,7 @@ export function FeederScene({
     /** Put a step's changes on screen. */
     function show(step: FeederStep, stagger = 0) {
       let n = 0;
+      stage.makeRoom(onStage());
       for (const change of step.changes) {
         if (change.kind === "arrive") {
           const sci = change.bird.species_sci;
@@ -666,6 +667,8 @@ export function FeederScene({
             stagger * n++,
             at === undefined ? "" : clockText(at),
             mode === "replay" && special !== null,
+            onStage(),
+            at,
           );
         } else if (change.kind === "move") {
           stage.move(change.bird);
@@ -897,6 +900,7 @@ export function FeederScene({
         }
         const nowS = Math.floor(Date.now() / 1000);
         guest = { species_sci: sci, species_common: common, perch, arrived_ts: nowS, last_heard_ts: nowS, clip: null };
+        stage.makeRoom(onStage());
         stage.arrive(guest);
         return { sci, common, visiting: true };
       },

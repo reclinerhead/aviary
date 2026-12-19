@@ -11,7 +11,8 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
-import { cloneBird, looksOut } from "@/lib/songbird";
+import { sparePerch, visitPlumage } from "@/lib/feederPair";
+import { cloneBird, crestPitch, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -118,6 +119,7 @@ import {
   type FlyShape,
   type GroundKind,
   type Mark,
+  type Plumage,
   type Region,
   type SpeciesLook,
 } from "@/lib/feederSpecies";
@@ -409,7 +411,11 @@ type Flight = {
   toFromEye?: THREE.Vector3;
 };
 
+// The extra bird has no record, song, or bus events of its own.
+const COMPANION = "@companion";
+
 type Actor = {
+  key: string;
   bird: FeederBird;
   root: THREE.Group;
   parts: Parts;
@@ -942,9 +948,35 @@ export class FeederStage {
    * load arrives as a flock, not as one frame of birds appearing). With
    * `swoop` it is a special visitor's entrance (#759): from high and wide,
    * down across the whole scene on set wings, and up onto its perch. */
-  arrive(bird: FeederBird, delayS = 0, caption = "", swoop = false): void {
+  arrive(
+    bird: FeederBird,
+    delayS = 0,
+    caption = "",
+    swoop = false,
+    cast?: readonly FeederBird[],
+    at = bird.arrived_ts,
+  ): void {
+    const visit = visitPlumage(bird.species_sci, at);
+    this.land(bird, delayS, caption, swoop, bird.species_sci, visit?.primary);
+    if (!cast || !visit?.companion || this.actors.has(COMPANION)) return;
+    const perch = sparePerch(cast, bird.perch, this.layout.cols);
+    if (perch === null) return;
+    this.land({ ...bird, perch, clip: null }, delayS + 0.65, "companion", false, COMPANION, visit.companion);
+  }
+
+  /** A real arrival or cage move can claim the shelf immediately. */
+  makeRoom(cast: readonly FeederBird[]): void {
+    const extra = this.actors.get(COMPANION);
+    if (!extra || extra.phase === "leaving") return;
+    const perch = extra.bird.perch;
+    if (cast.some((b) => b.perch === perch) || sparePerch(cast, perch, this.layout.cols) === null) {
+      this.leave(COMPANION);
+    }
+  }
+
+  private land(bird: FeederBird, delayS: number, caption: string, swoop: boolean, key: string, plumage?: Plumage): void {
     if (!this.model) return;
-    this.remove(bird.species_sci);
+    this.remove(key);
     // A bird given a spot on the ground (#794) has a model of its own and
     // comes in on foot.
     const kind = isGround(bird.perch) ? groundKind(bird.species_sci) : null;
@@ -953,8 +985,8 @@ export class FeederStage {
       this.waiting.push({ bird, caption });
       return;
     }
-    const look = speciesLook(bird.species_sci);
-    const seed = hash(`${bird.species_sci}|${bird.arrived_ts}`);
+    const look = speciesLook(bird.species_sci, plumage);
+    const seed = hash(`${key}|${bird.arrived_ts}`);
     const rnd = rand01(seed);
     const root = new THREE.Group();
     const model = cloneBird(source, bird.species_sci);
@@ -1027,7 +1059,8 @@ export class FeederStage {
     label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
 
-    this.actors.set(bird.species_sci, {
+    this.actors.set(key, {
+      key,
       bird,
       root,
       parts,
@@ -1110,13 +1143,14 @@ export class FeederStage {
   }
 
   leave(species_sci: string): void {
+    if (this.actors.get(COMPANION)?.bird.species_sci === species_sci) this.leave(COMPANION);
     this.waiting = this.waiting.filter((w) => w.bird.species_sci !== species_sci);
     const a = this.actors.get(species_sci);
     if (!a || a.phase === "leaving") return;
     if (a.t < 0 && a.phase === "arriving") {
       // Never took off: nothing to fly away.
       this.remove(species_sci);
-      this.events.onGone?.(species_sci);
+      if (species_sci !== COMPANION) this.events.onGone?.(species_sci);
       return;
     }
     const rnd = rand01(a.seed ^ 0x9e3779b9);
@@ -1868,7 +1902,7 @@ export class FeederStage {
    * left: a bird on its perch, or null. */
   pick(x: number, y: number): string | null {
     const targets: TapTarget[] = [];
-    for (const [sci, a] of this.actors) {
+    for (const a of this.actors.values()) {
       if (a.phase === "arriving" || a.phase === "leaving") continue;
       const p = a.root.position;
       // A bird on the cage may be on its back or head down: its middle is
@@ -1883,7 +1917,7 @@ export class FeederStage {
       const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
       this.tmp.set(p.x + ux, p.y + uy + (walks || 0.5 * a.size), p.z).project(this.camera);
       const top = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      targets.push({ id: sci, x: cx, y: cy, r: Math.abs(cy - top) });
+      targets.push({ id: a.bird.species_sci, x: cx, y: cy, r: Math.abs(cy - top) });
     }
     const sci = tappedBird(targets, x, y);
     // A bird on the suet shares its patch of screen with the cage. The tap
@@ -2092,7 +2126,7 @@ export class FeederStage {
           a.flight = null;
           a.hop = 0;
           a.label.style.opacity = "1";
-          this.events.onPerched?.(a.bird.species_sci);
+          if (a.key !== COMPANION) this.events.onPerched?.(a.bird.species_sci);
         }
       } else {
         const launch = smooth(clamp01(raw / 0.25));
@@ -2106,8 +2140,8 @@ export class FeederStage {
         if (raw >= 1) {
           const sci = a.bird.species_sci;
           const overhead = f.toFromEye !== undefined;
-          this.remove(sci);
-          this.events.onGone?.(sci, overhead);
+          this.remove(a.key);
+          if (a.key !== COMPANION) this.events.onGone?.(sci, overhead);
           return;
         }
       }
@@ -2208,6 +2242,9 @@ export class FeederStage {
       bodyPitch = lerp(-0.5, CLING_BODY, c) + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
       headPitch = lerp(0.42, CLING_HEAD, c);
       tailPitch = lerp(0.22, CLING_TAIL, c);
+      if (a.bird.species_sci === "Cardinalis cardinalis") {
+        tailPitch += 0.17 * Math.max(0, Math.sin(this.clock * 0.9 + a.seed)) ** 12;
+      }
       legSwing = CLING_LEGS * c;
       a.lookIn -= dt;
       if (a.lookIn <= 0) {
@@ -2343,7 +2380,7 @@ export class FeederStage {
     p.tail.scale.x = 1 + open * (a.phase === "arriving" ? 0.68 : 0.24);
     p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
     p.beakUpper.rotation.x = -a.beak * BEAK_MAX_RAD * 0.3;
-    p.crest.rotation.x = -a.beak * 0.25 - (a.phase === "arriving" ? 0.3 : 0);
+    p.crest.rotation.x = crestPitch(a.bird.species_sci, this.clock + a.seed) - a.beak * 0.25 - (a.phase === "arriving" ? 0.3 : 0);
     p.legL.rotation.x = legSwing;
     p.legR.rotation.x = legSwing;
     poseWing(p.wingL1, p.wingL2, 1, k, a.flap, flapAmp, glide);
@@ -3745,7 +3782,7 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
-      const map = from.map ?? (painted.has(name) ? plumage : null);
+      const map = from.map ?? (painted.has(name) || mesh.geometry.name === "cardinalCrest" ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
         color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),

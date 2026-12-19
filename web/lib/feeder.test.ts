@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { sparePerch, visitPlumage } from "./feederPair";
 import paintTable from "../data/feeder-paint.json";
 import type { BirdEvent } from "./bus";
 import {
@@ -535,15 +536,57 @@ describe("the paint list (#867)", () => {
     // Every row of the file is kept: none was dropped for a bad name.
     expect(PAINTS.size).toBe(Object.keys(paintTable).length);
     expect(PAINT_FILES.length).toBeGreaterThan(0);
-    for (const [species, file] of PAINTS) {
+    for (const species of PAINTS.keys()) {
       expect(DRESSED_SPECIES, species).toContain(species);
       // The paint is laid out for the songbird, not the walkers' or fliers' models.
       expect(groundKind(species), species).toBeNull();
       expect(flyKind(species), species).toBeNull();
+    }
+    for (const file of PAINT_FILES) {
       const png = readFileSync(join(__dirname, "../public/models", file));
       expect(png.subarray(1, 4).toString("latin1"), file).toBe("PNG");
       expect([png.readUInt32BE(16), png.readUInt32BE(20)], file).toEqual([512, 512]);
     }
+  });
+});
+
+describe("alternate plumage", () => {
+  const sci = "Cardinalis cardinalis";
+
+  it("keeps one species, two paintings and distinct fallback colours", () => {
+    const male = speciesLook(sci);
+    const female = speciesLook(sci, "female");
+    expect(DRESSED_SPECIES.filter((s) => s === sci)).toHaveLength(1);
+    expect(male.paint).toBe("northern-cardinal-male.png");
+    expect(female.paint).toBe("northern-cardinal-female.png");
+    expect(PAINT_FILES).toEqual(expect.arrayContaining([male.paint, female.paint]));
+    expect(female.colors.breast).not.toEqual(male.colors.breast);
+    expect(female.colors.beak).toBe(male.colors.beak);
+    expect(speciesLook(sci)).toBe(male);
+    expect(visitPlumage("Cyanocitta cristata", 100)).toBeUndefined();
+  });
+
+  it("varies by arrival, keeps the appearance on repeat hearings and pairs opposite looks", () => {
+    const visits = Array.from({ length: 500 }, (_, i) => visitPlumage(sci, 1700000000 + i)!);
+    expect(new Set(visits.map((v) => v.primary))).toEqual(new Set(["female", "male"]));
+    const pairs = visits.filter((v) => v.companion);
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.length).toBeLessThan(visits.length / 2);
+    expect(pairs.every((v) => v.primary !== v.companion)).toBe(true);
+    const [again] = fold([heard(sci, 1700000000), heard(sci, 1700000003)]);
+    expect(visitPlumage(sci, again.arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("leaves the detection roster untouched and counts suet, but not ground birds", () => {
+    const birds = fold([heard(sci, 100), heard("Meleagris gallopavo", 101)]);
+    expect(sparePerch(birds, 0, 2)).toBe(1);
+    const next = hearBird(birds, heard("Cyanocitta cristata", 102));
+    expect(next.birds.at(-1)?.perch).toBe(1);
+    expect(next.changes.map((c) => c.kind)).toEqual(["arrive"]);
+    const full = fold([sci, "a", "b", "c", "d", "Sitta carolinensis"].map((s, i) => heard(s, 200 + i)));
+    expect(full.some((b) => b.perch === SUET_PERCH)).toBe(true);
+    expect(sparePerch(full, 0, 3)).toBeNull();
+    expect(sparePerch(fold([sci, "a", "b", "c", "d", "e"].map((s, i) => heard(s, 200 + i))), 0, 3)).toBeNull();
   });
 });
 
