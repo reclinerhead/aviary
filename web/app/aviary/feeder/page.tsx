@@ -39,6 +39,9 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //   ?squirrel=<seconds>        how long the live feeder must be empty before a
 //                              squirrel comes to try the post (#826); 120 by
 //                              default. ?demo=quiet&squirrel=5 shows one soon
+//   ?critter=<kind>            which animal comes when one is due (#851):
+//                              squirrel, chipmunk or both. Otherwise either,
+//                              and now and then the two together
 //   ?tour=1                    show the guided tour (#843) now; ?tour=0 never.
 //                              Otherwise it opens once per browser, and not
 //                              by itself in the demo
@@ -57,6 +60,10 @@ export function generateMetadata(): Metadata {
 function numberIn(raw: string | undefined, fallback: number, min: number, max: number): number {
   const n = Number(raw);
   return raw && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+}
+
+function critterKindIn(raw: string | undefined): "squirrel" | "chipmunk" | "both" | null {
+  return raw === "squirrel" || raw === "chipmunk" || raw === "both" ? raw : null;
 }
 
 function hourIn(raw: string | undefined): number | null {
@@ -111,6 +118,7 @@ export default async function FeederPage({
       groundDemo={one("ground") === "1"}
       flyoverDemo={one("flyover") === "1"}
       critterS={one("squirrel") === undefined ? null : numberIn(one("squirrel"), CRITTER_IDLE_S, 1, 3600)}
+      critterKind={critterKindIn(one("critter"))}
       tourParam={one("tour") ?? null}
       debug={one("debug") === "1"}
     />
