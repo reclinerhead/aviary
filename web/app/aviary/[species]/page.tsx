@@ -23,6 +23,7 @@ export default async function SpeciesPage({ params }: Params) {
   const { stationName, title } = stationBrandingFromEnv();
   return (
     <SpeciesProfile
+      key={species}
       sci={decodeURIComponent(species)}
       stationName={stationName}
       title={title}
