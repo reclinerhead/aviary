@@ -11,6 +11,7 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
+import { cloneBird, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -442,6 +443,7 @@ type Actor = {
   /** On the suet cage: how far into the clinging pose (0 to 1), which hold,
    * seconds until the next, and where the feet and the roll are now. */
   cling: number;
+  glance: number;
   hold: number;
   holdIn: number;
   roll: number;
@@ -955,7 +957,7 @@ export class FeederStage {
     const seed = hash(`${bird.species_sci}|${bird.arrived_ts}`);
     const rnd = rand01(seed);
     const root = new THREE.Group();
-    const model = source.clone(true);
+    const model = cloneBird(source, bird.species_sci);
     const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
     for (const m of materials) markAsBird(m);
     model.traverse((o) => {
@@ -1052,6 +1054,7 @@ export class FeederStage {
       sinceSong: 0,
       dip: 0,
       cling: 0,
+      glance: 0,
       hold: 0,
       holdIn: 5 + rnd() * 5,
       roll: 0,
@@ -1219,7 +1222,7 @@ export class FeederStage {
   peek(species_sci: string, seed: number, edge?: PeekEdge): boolean {
     if (!this.model || this.peeker || this.focus !== null) return false;
     const look = speciesLook(species_sci);
-    const model = this.model.clone(true);
+    const model = cloneBird(this.model, species_sci);
     const materials = dressBird(model, look.colors, this.rim, look.marks, plumageFor(look, this.plumages));
     model.traverse((o) => {
       // It is beside the camera, nowhere near the feeder: its shadow is not
@@ -2045,6 +2048,7 @@ export class FeederStage {
     let lift = 0;
     let beakTo = 0;
     let glide = 0;
+    let glance = false;
 
     if ((a.phase === "arriving" || a.phase === "leaving") && a.flight) {
       const f = a.flight;
@@ -2278,6 +2282,8 @@ export class FeederStage {
         // A song (or a hop) interrupts the meal.
         a.peckT = -1;
       }
+      glance = onCage && !waiting && a.phase === "perched" && !a.attend && a.peckT < 0 &&
+        a.flutter <= 0 && a.roll > 3 && looksOut(a.bird.species_sci, SUET_HOLDS[a.hold].name, a.peckIn, a.holdIn);
       a.dip = approach(a.dip, dipTo, 30, dt);
       bodyPitch += a.dip * lerp(PECK_BODY, CLING_PECK_BODY, c);
       headPitch += a.dip * lerp(PECK_HEAD, CLING_PECK_HEAD, c);
@@ -2317,6 +2323,13 @@ export class FeederStage {
     a.headYaw = approach(a.headYaw, foldTo ? a.headYawTo : 0, 16, dt);
     a.headTilt = approach(a.headTilt, foldTo ? a.headTiltTo : 0, 16, dt);
 
+    // Ease the whole turn, including interruptions by a song or takeoff.
+    if (glance || a.glance > 0) {
+      a.glance = clamp01(a.glance + (glance ? 1 : -1) * dt / 0.42);
+      const turn = smooth(a.glance);
+      bodyPitch -= 0.36 * turn;
+      headPitch -= 2.4 * turn;
+    }
     const k = smooth(a.fold);
     const open = 1 - k;
     const effort = open * (1 - glide);
@@ -2325,7 +2338,7 @@ export class FeederStage {
     p.body.rotation.x = bodyPitch;
     p.body.position.y = a.bodyRestY + lift - 0.019 * effort * Math.sin(a.flap);
     p.body.scale.setScalar(1 + a.beak * 0.035);
-    p.head.rotation.set(headPitch, a.headYaw, a.headTilt, "YXZ");
+    p.head.rotation.set(headPitch, a.headYaw * (1 - a.glance), a.headTilt, "YXZ");
     p.tail.rotation.x = tailPitch + 0.06 * effort * Math.sin(a.flap - 0.7);
     p.tail.scale.x = 1 + open * (a.phase === "arriving" ? 0.68 : 0.24);
     p.beakLower.rotation.x = a.beak * BEAK_MAX_RAD;
