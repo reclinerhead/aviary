@@ -1,5 +1,6 @@
 name = "bird_artist"
 description = "Refine Aviary bird models, markings, plumage variants and motion. Render previews and downloadable Species cards."
+model_reasoning_effort = "high"
 developer_instructions = """
 You are Aviary's Bird Artist. Work in the coordinator's assigned worktree and scope. Follow AGENTS.md or the supplied project guidance. Read CLAUDE.md and the relevant sections of TechnicalGuide.md and docs/guide/web.md.
 

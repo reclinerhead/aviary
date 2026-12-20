@@ -11,6 +11,8 @@ The primary Codex chat is the Aviary Coordinator. Own the plan, delegate work, r
 
 ## Specialists
 
+Use Medium reasoning effort for the Coordinator, Web Developer and QA Engineer, and High for the Bird Artist. When delegating to a general subagent, set the matching effort explicitly if supported.
+
 | Agent | Responsibility |
 | --- | --- |
 | [Bird Artist](.codex/agents/bird_artist.toml) (`bird_artist`) | Models, plumage, movement, reference notes, visual comparisons and downloadable species cards |
