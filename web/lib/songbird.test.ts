@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { FLICKER, JUNCO, RED_BELLIED } from "./feederSpecies";
+import { FLICKER, JUNCO, PILEATED, RED_BELLIED } from "./feederSpecies";
 import { woodpeckerFold, wingExtension } from "./woodpecker";
-import { Group, Mesh, Vector3 } from "three";
+import { Group, Mesh, Object3D, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "./songbird";
 
@@ -202,6 +202,7 @@ describe("painted woodpeckers", () => {
   it.each([
     { species: FLICKER, shafts: [160, 160, 160, 160, 160, 160, 160, 160, 160] },
     { species: RED_BELLIED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
+    { species: PILEATED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
   ])("maps both faces of each primary on $species and keeps other copies folded", async ({ species, shafts }) => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
@@ -265,5 +266,72 @@ describe("painted woodpeckers", () => {
     }
     scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
     expect(() => cloneBird(scene, RED_BELLIED)).not.toThrow();
+  });
+
+  it("gives only the Pileated Woodpecker its hooded crest, small eyes and longer bill", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, PILEATED);
+    const second = cloneBird(scene, PILEATED);
+    const barred = cloneBird(scene, RED_BELLIED);
+    const jay = cloneBird(scene, "Cyanocitta cristata");
+    const part = (bird: Object3D, name: string) => bird.getObjectByName(name) as Mesh;
+
+    // One crest mesh for every Pileated, painted from the strip under the head.
+    const crest = part(first, "crest").geometry;
+    expect(crest.name).toBe("pileatedCrest");
+    expect(part(second, "crest").geometry).toBe(crest);
+    for (const other of [scene, barred, jay]) expect(part(other, "crest").geometry).toBe(part(scene, "crest").geometry);
+    const { position, uv } = crest.attributes;
+    expect(uv.count).toBe(position.count);
+    for (let i = 0; i < uv.count; i++) {
+      expect(uv.getX(i) * 512).toBeGreaterThanOrEqual(20);
+      expect(uv.getX(i) * 512).toBeLessThanOrEqual(236);
+      expect(uv.getY(i) * 512).toBeGreaterThan(234);
+      expect(uv.getY(i) * 512).toBeLessThan(254);
+      // It keeps to the middle of the head and never comes ahead of the bill.
+      expect(Math.abs(position.getX(i))).toBeLessThan(0.1);
+      expect(position.getZ(i)).toBeLessThan(0.25);
+    }
+    crest.computeBoundingBox();
+    expect(crest.boundingBox!.min.z).toBeLessThan(-0.3);
+    expect(crestPitch(PILEATED, 0)).toBe(0);
+    expect(crestPitch(PILEATED, Math.PI / 1.4)).toBeCloseTo(0.22);
+    expect(crestPitch(PILEATED, Math.PI / 1.4)).toBeLessThan(crestPitch("Cardinalis cardinalis", Math.PI / 2.2));
+
+    // The pupils shrink about each eye; the head's painted triangles are kept.
+    const head = first.getObjectByName("head")!;
+    for (const region of ["eye", "glint", "crown", "cheek", "throat"]) {
+      const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      const original = part(scene, mesh.name).geometry;
+      expect(mesh.geometry).not.toBe(original);
+      expect(part(second, mesh.name).geometry).toBe(mesh.geometry);
+      expect(part(barred, mesh.name).geometry).not.toBe(mesh.geometry);
+      expect(part(jay, mesh.name).geometry).toBe(original);
+      expect(mesh.geometry.attributes.uv.array).toEqual(original.attributes.uv.array);
+      expect(mesh.geometry.index!.array).toEqual(original.index!.array);
+      if (region !== "eye") continue;
+      expect(part(barred, mesh.name).geometry).toBe(original);
+      original.computeBoundingBox();
+      const size = mesh.geometry.boundingBox!.getSize(new Vector3());
+      const before = original.boundingBox!.getSize(new Vector3());
+      expect(size.y / before.y).toBeCloseTo(0.56);
+      expect(size.z / before.z).toBeCloseTo(0.56);
+      expect(mesh.geometry.boundingBox!.max.x).toBeGreaterThan(0.14);
+      expect(mesh.geometry.boundingBox!.min.x).toBeCloseTo(-mesh.geometry.boundingBox!.max.x);
+    }
+
+    // A longer, deeper bill than the Red-bellied Woodpecker's, hinged at the same place.
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = part(first, name);
+      const other = part(barred, name);
+      expect(bill.geometry.name).toBe("paintedBill");
+      expect(bill.geometry).toBe(other.geometry);
+      expect(bill.scale.toArray()).toEqual(new Vector3(1.2, 1.3, 1.95).divideScalar(0.9).toArray());
+      expect(bill.scale.z).toBeGreaterThan(other.scale.z);
+      expect(bill.position.toArray()).toEqual(other.position.toArray());
+    }
+    scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
+    expect(() => cloneBird(scene, PILEATED)).not.toThrow();
   });
 });

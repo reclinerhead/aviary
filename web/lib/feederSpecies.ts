@@ -109,6 +109,7 @@ export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
 export const FLICKER = "Colaptes auratus";
 export const JUNCO = "Junco hyemalis";
+export const PILEATED = "Dryocopus pileatus";
 export const RED_BELLIED = "Melanerpes carolinus";
 
 const HEX = /^#[0-9a-f]{6}$/i;

@@ -2320,23 +2320,23 @@
     {
       "species_sci": "Dryocopus pileatus",
       "species_common": "Pileated Woodpecker",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, breeding",
+      "plumage": "adult male",
       "crest": true,
-      "size": 1.45,
+      "size": 1.5,
       "colors": {
-        "back": "#1c1b1e",
+        "back": "#19191e",
         "breast": "#1c1b1e",
         "belly": "#1f1e22",
-        "crown": "#d8202a",
-        "cheek": "#f3f1ea",
-        "throat": "#f3f1ea",
-        "eye": "#e6dcbf",
-        "beak": "#4a4a50",
-        "crest": "#d8202a",
+        "crown": "#e21f21",
+        "cheek": "#f5f2e8",
+        "throat": "#f5f2e8",
+        "eye": "#15110f",
+        "beak": "#3c4049",
+        "crest": "#e21f21",
         "wing": "#1c1b1e",
         "wingtip": "#1c1b1e",
         "tail": "#1c1b1e",
@@ -2344,9 +2344,9 @@
         "leg": "#5a5c60"
       },
       "marks": {
-        "eyestripe": "#1c1b1e",
-        "eyebrow": "#f3f1ea",
-        "moustache": "#d8202a"
+        "eyestripe": "#19191e",
+        "eyebrow": "#f5f2e8",
+        "moustache": "#e21f21"
       }
     },
     {
