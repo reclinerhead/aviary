@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { FLICKER, JUNCO } from "./feederSpecies";
-import { flickerFold, wingExtension } from "./flicker";
-import { Group, Mesh } from "three";
+import { FLICKER, JUNCO, RED_BELLIED } from "./feederSpecies";
+import { woodpeckerFold, wingExtension } from "./woodpecker";
+import { Group, Mesh, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "./songbird";
 
@@ -130,12 +130,45 @@ describe("Dark-eyed Junco", () => {
   });
 });
 
-describe("Northern Flicker", () => {
-  it("maps shafts to both wings on the actual songbird and keeps other copies folded", async () => {
+describe("painted woodpeckers", () => {
+  it("reshapes only the Red-bellied Woodpecker's head and keeps both bill lengths", async () => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
-    const first = cloneBird(scene, "Colaptes auratus");
-    const second = cloneBird(scene, "Colaptes auratus");
+    const shaped = cloneBird(scene, RED_BELLIED);
+    const head = shaped.getObjectByName("head")!;
+    expect(head.scale.toArray()).toEqual([0.87, 0.945, 1.03].map((n) => n * 0.9));
+    const second = cloneBird(scene, RED_BELLIED);
+    const flicker = cloneBird(scene, FLICKER);
+    const jay = cloneBird(scene, "Cyanocitta cristata");
+    for (const region of ["crown", "cheek", "throat"]) {
+      const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      const original = (scene.getObjectByName(mesh.name) as Mesh).geometry;
+      expect((flicker.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
+      expect((jay.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
+      expect((second.getObjectByName(mesh.name) as Mesh).geometry).toBe(mesh.geometry);
+      expect(mesh.geometry.attributes.position.array).not.toEqual(original.attributes.position.array);
+      expect(mesh.geometry.attributes.uv.array).toEqual(original.attributes.uv.array);
+      expect(mesh.geometry.index!.count).toBe(original.index!.count);
+    }
+    // Measure after the head and bill transforms, including the inset at the gape.
+    const face = head.localToWorld(new Vector3(0, 0.08, 0.305));
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = shaped.getObjectByName(name) as Mesh;
+      const length = bill.geometry.boundingBox!.max.z;
+      const tip = bill.localToWorld(new Vector3(0, 0, length));
+      expect(tip.distanceTo(bill.getWorldPosition(new Vector3()))).toBeCloseTo(length * 1.83 * 1.03, 6);
+      expect(tip.distanceTo(face)).toBeCloseTo((length * 1.83 - 0.03) * 1.03, 6);
+    }
+  });
+
+  it.each([
+    { species: FLICKER, shafts: [160, 160, 160, 160, 160, 160, 160, 160, 160] },
+    { species: RED_BELLIED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
+  ])("maps both faces of each primary on $species and keeps other copies folded", async ({ species, shafts }) => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, species);
+    const second = cloneBird(scene, species);
     for (const side of ["L", "R"]) {
       const arm = first.getObjectByName(`wing_${side}_1`)!;
       const wrist = first.getObjectByName(`wing_${side}_2`)!;
@@ -148,7 +181,7 @@ describe("Northern Flicker", () => {
       // bird.py emits seven triangles per face per feather, in pairs.
       expect(mapped.index?.count).toBe(9 * 7 * 6);
       expect(mapped.attributes.position.count).toBe(mapped.index?.count);
-      flickerFold(arm, wrist, 0);
+      woodpeckerFold(arm, wrist, 0);
       expect(wingExtension(first)?.value).toBe(1);
       expect(wingExtension(second)?.value).toBe(0);
       expect(wingExtension(scene)).toBeUndefined();
@@ -162,12 +195,37 @@ describe("Northern Flicker", () => {
         const ridge = index!.getX(j + (side === "L" ? 2 : 0));
         const lower = index!.getX(j + (side === "L" ? 3 : 5));
         expect(p.getY(ridge)).toBeGreaterThan(p.getY(lower));
-        expect(uv.getX(ridge)).toBeCloseTo(160 / 512);
-        expect(uv.getX(lower)).toBeCloseTo(416 / 512);
+        const x = shafts[Math.floor(j / 42)];
+        expect(uv.getX(ridge)).toBeCloseTo(x / 512);
+        expect(uv.getX(lower)).toBeCloseTo((x + 256) / 512);
       }
-      flickerFold(arm, wrist, 1);
+      woodpeckerFold(arm, wrist, 1);
       expect(wingExtension(first)?.value).toBe(0);
       expect(tip.geometry).toBe(mapped);
     }
+  });
+
+  it("keeps the Red-bellied Woodpecker's straight bill and barred tail separate from the Flicker", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const flicker = cloneBird(scene, FLICKER);
+    const barred = cloneBird(scene, RED_BELLIED);
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = barred.getObjectByName(name) as Mesh;
+      expect(bill.geometry.name).toBe("paintedBill");
+      expect(bill.geometry.attributes.position.array).toEqual((scene.getObjectByName(name) as Mesh).geometry.attributes.position.array);
+      expect(bill.geometry).not.toBe((flicker.getObjectByName(name) as Mesh).geometry);
+    }
+    for (const feather of barred.getObjectByName("tail")!.children) {
+      if (!(feather instanceof Mesh) || !["tail", "tailtip"].includes(feather.material.name)) continue;
+      const { index, attributes } = feather.geometry;
+      const shafts = [240, 208, 208, 176, 208, 208, 240];
+      for (const [i, x] of shafts.entries()) {
+        expect(attributes.uv.getX(index.getX(i * 42 + 2))).toBeCloseTo(x / 512);
+      }
+      expect(feather.geometry).not.toBe((flicker.getObjectByName(feather.name) as Mesh).geometry);
+    }
+    scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
+    expect(() => cloneBird(scene, RED_BELLIED)).not.toThrow();
   });
 });

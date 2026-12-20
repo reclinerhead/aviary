@@ -1,7 +1,7 @@
 """Paint both male Northern Flicker forms. Run at the repo root with Pillow.
 
 The upper row is the head profile and a wrap of the torso. Below it
-are individual feather vanes, dorsal then ventral (web/lib/flicker.ts).
+are individual feather vanes, dorsal then ventral (web/lib/woodpecker.ts).
 """
 from math import cos, pi, sin
 from pathlib import Path

@@ -23,7 +23,8 @@ import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEAK_MAX_RAD, beakAt, peckPose, walkPose } from "@/lib/feeder";
 import { wingsAt } from "@/lib/feederFlyover";
-import { FLICKER, JUNCO, MARK_PREFIX, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
+import { woodpeckerPose } from "@/lib/woodpecker";
+import { JUNCO, MARK_PREFIX, RED_BELLIED, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import {
   ENTRANCE_S,
   QUIET,
@@ -354,8 +355,8 @@ export class BirdStage {
     const w = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
     this.half = { w, h: size.y / 2, d: size.z / 2 };
     if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
-    // Keep the extra room for these two birds in their folded poses.
-    if (this.species_sci === FLICKER || this.species_sci === JUNCO) this.half.w *= 1.15;
+    // Keep the extra room for these birds in their folded poses.
+    if (woodpeckerPose(this.species_sci) || this.species_sci === JUNCO) this.half.w *= 1.15;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -683,9 +684,11 @@ export class BirdStage {
     const idleDt = singing && !this.extension ? 0 : dt;
     let bodyPitch = -0.5 + Math.sin(this.clock * 1.7) * 0.02;
     let headPitch = 0.42;
-    if (this.species_sci === FLICKER) {
-      bodyPitch -= 0.12;
-      headPitch += 0.08;
+    const woodpecker = woodpeckerPose(this.species_sci);
+    const barred = this.species_sci === RED_BELLIED;
+    if (woodpecker) {
+      bodyPitch += woodpecker.body;
+      headPitch += woodpecker.head;
     }
     let tailPitch = 0.22;
     let beak = 0;
@@ -742,7 +745,7 @@ export class BirdStage {
     const peckBeak = this.peck(idleDt, free && !preening);
     if (!preening) beak = peckBeak;
     const dip = this.dip * rest;
-    bodyPitch += dip * PECK_BODY;
+    bodyPitch += dip * (PECK_BODY + (woodpecker?.peck ?? 0));
     headPitch += dip * PECK_HEAD;
     tailPitch += dip * PECK_TAIL;
     lift -= dip * 0.05;
@@ -772,8 +775,8 @@ export class BirdStage {
 
     // The shoulders lift first. Keep the feet planted and fan the tail.
     const yaw = this.yaw * (1 - spread);
-    bodyPitch -= 0.18 * spread;
-    headPitch += 0.15 * spread;
+    bodyPitch -= (barred ? 0.13 : 0.18) * spread;
+    headPitch += (barred ? 0.115 : 0.15) * spread;
     this.root.rotation.set(0, yaw, roll, "ZYX");
     p.body.rotation.x = bodyPitch;
     p.body.position.y = this.bodyRestY + lift;
@@ -800,6 +803,11 @@ export class BirdStage {
         w1.scale.x *= 1 + 0.15 * spread;
         w1.scale.z *= 1 + 0.18 * spread;
         w1.rotation.x -= 0.39 * spread;
+        if (barred) {
+          // Raise the shoulders to show the pale checks under the primaries.
+          w1.rotation.z += sign * 0.18 * spread;
+          w2.rotation.z -= sign * 0.08 * spread;
+        }
       }
       w1.rotation.y -= sign * FOLD_YAW * out * 0.18;
       w1.rotation.z += sign * out * 0.35;

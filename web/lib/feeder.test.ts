@@ -702,6 +702,16 @@ describe("alternate plumage", () => {
 });
 
 describe("speciesLook", () => {
+  it("keeps the Red-bellied Woodpecker's scarlet cap and barred back without raised wing marks", () => {
+    const sci = "Melanerpes carolinus";
+    const look = speciesLook(sci);
+    expect(plumageChoices(sci)).toBeUndefined();
+    expect(look).toMatchObject({ paint: "red-bellied-woodpecker.png", size: 1.2, crest: false });
+    expect(look.colors).toMatchObject({ crown: "#e41f1e", eye: "#19141a" });
+    expect(look.marks).toEqual({ forehead: look.colors.crown, nape: "#f94a1e", backbars: "#f3f1ea" });
+    expect(hearBird([], heard(sci, 100)).birds[0].perch).toBe(SUET_PERCH);
+  });
+
   it("dresses a known species and leaves a stranger plain", () => {
     expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, paint: "blue-jay.png" });
     expect(DRESSED_SPECIES.filter((id) => speciesLook(id).paint)).toEqual([...PAINTS.keys()]);
