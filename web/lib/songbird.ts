@@ -1,6 +1,7 @@
 import { FLICKER, JUNCO } from "./feederSpecies";
 import { shapeWoodpecker, woodpeckerPose, wrapBreast } from "./woodpecker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
+import { shapeJunco } from "./junco";
 
 // Three staggered rows of narrow vanes sharing a single material and
 // draw call. The strip below the head in the atlas runs from root to tip.
@@ -112,7 +113,6 @@ export function cloneBird(source: Object3D, species: string): Object3D {
   if (species === JUNCO || woodpecker || species === HOUSE_FINCH) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);
-      if (species === JUNCO) bill?.scale.set(1.22, 1.2, 0.77);
       if (species === HOUSE_FINCH) bill?.scale.set(1.46, 1.60, 0.84);
       if (bill instanceof Mesh) paintBill(bill, species === FLICKER);
     }
@@ -134,11 +134,8 @@ export function cloneBird(source: Object3D, species: string): Object3D {
       head.position.y -= 0.032;
       head.position.z -= 0.012;
       head.scale.set(1.08, 1.12, 1.02);
-    } else if (head) {
-      head.position.y -= 0.045;
-      head.position.z -= 0.009;
-      head.scale.set(1.06, 1.16, 1.01);
     }
+    if (species === JUNCO) shapeJunco(model);
   }
   if (species === "Cardinalis cardinalis") {
     for (const name of ["beak_upper", "beak_lower"]) {

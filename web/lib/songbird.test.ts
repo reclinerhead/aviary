@@ -99,17 +99,55 @@ describe("House Finch", () => {
 });
 
 describe("Dark-eyed Junco", () => {
+  it("reshapes only the Junco's profile and preserves the painted triangles", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const regions = ["crown", "cheek", "throat", "back", "breast"].map((region) => {
+      const head = region !== "back" && region !== "breast";
+      const parts = scene.getObjectByName(head ? "head" : "body")!.children;
+      const source = parts.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      return { head, source, before: source.geometry.attributes.position.array.slice() };
+    });
+    const junco = cloneBird(scene, JUNCO);
+    const finch = cloneBird(scene, "Haemorhous mexicanus");
+    const second = cloneBird(scene, JUNCO);
+    const { scale } = junco.getObjectByName("head")!;
+    expect(scale.x).toBeLessThan(1.06);
+    expect(scale.y).toBeLessThan(1.16);
+    expect(scale.z).toBeLessThan(1.01);
+    for (const { head, source, before } of regions) {
+      const shaped = (junco.getObjectByName(source.name) as Mesh).geometry;
+      const other = (finch.getObjectByName(source.name) as Mesh).geometry;
+      expect(source.geometry.attributes.position.array).toEqual(before);
+      expect(shaped).not.toBe(other);
+      expect((second.getObjectByName(source.name) as Mesh).geometry).toBe(shaped);
+      expect(shaped.attributes.uv.array).toEqual(source.geometry.attributes.uv.array);
+      expect(shaped.index!.array).toEqual(source.geometry.index!.array);
+      if (head) {
+        expect(shaped.attributes.position.array).not.toEqual(before);
+        expect(other).toBe(source.geometry);
+      }
+    }
+  });
+
   it("shares its short painted bill across plumages and keeps the Flicker's curve separate", async () => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
     const first = cloneBird(scene, JUNCO);
     const flicker = cloneBird(scene, FLICKER);
     const second = cloneBird(scene, JUNCO);
+    const head = first.getObjectByName("head")!;
+    const face = head.localToWorld(head.position.clone().set(0, 0.08, 0.305));
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = first.getObjectByName(name) as Mesh;
       const original = (scene.getObjectByName(name) as Mesh).geometry;
       const curved = (flicker.getObjectByName(name) as Mesh).geometry;
-      expect(bill.scale.z).toBeLessThan(1);
+      // Both halves inherit the smaller head. Keep the old dimensions and hinge inset.
+      const scale = bill.getWorldScale(bill.scale.clone());
+      expect(scale.x).toBeCloseTo(1.22 * 1.06, 6);
+      expect(scale.y).toBeCloseTo(1.2 * 1.16, 6);
+      expect(scale.z).toBeCloseTo(0.77 * 1.01, 6);
+      expect(bill.getWorldPosition(bill.position.clone()).distanceTo(face)).toBeCloseTo(0.03 * 1.01, 6);
       expect(bill.geometry).toBe((second.getObjectByName(name) as Mesh).geometry);
       expect(bill.geometry).not.toBe(original);
       expect(bill.geometry.attributes.position.array).toEqual(original.attributes.position.array);
