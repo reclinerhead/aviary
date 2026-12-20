@@ -3413,33 +3413,33 @@
     {
       "species_sci": "Melanerpes carolinus",
       "species_common": "Red-bellied Woodpecker",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, breeding",
+      "plumage": "adult male",
       "crest": false,
       "size": 1.2,
       "colors": {
-        "back": "#1c1b1e",
-        "breast": "#e4ddcd",
-        "belly": "#e8d3c6",
-        "crown": "#e0321f",
-        "cheek": "#ebe0cf",
-        "throat": "#efe9dc",
-        "eye": "#6b1d1a",
-        "beak": "#2e2c2e",
-        "crest": "#e0321f",
-        "wing": "#1c1b1e",
-        "wingtip": "#1c1b1e",
-        "tail": "#1c1b1e",
-        "tailtip": "#1c1b1e",
-        "leg": "#8a8f8c"
+        "back": "#1a1f2a",
+        "breast": "#eee3cf",
+        "belly": "#efd7b3",
+        "crown": "#e41f1e",
+        "cheek": "#f2e6cd",
+        "throat": "#f6efdf",
+        "eye": "#19141a",
+        "beak": "#242935",
+        "crest": "#e41f1e",
+        "wing": "#1a1f2a",
+        "wingtip": "#19191e",
+        "tail": "#25252b",
+        "tailtip": "#19191e",
+        "leg": "#626d79"
       },
       "marks": {
-        "nape": "#e0321f",
-        "backbars": "#f3f1ea",
-        "wingspots": "#f3f1ea"
+        "forehead": "#e41f1e",
+        "nape": "#f94a1e",
+        "backbars": "#f3f1ea"
       }
     },
     {

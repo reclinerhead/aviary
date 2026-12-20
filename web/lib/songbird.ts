@@ -1,5 +1,5 @@
 import { FLICKER, JUNCO } from "./feederSpecies";
-import { shapeFlicker, wrapBreast } from "./flicker";
+import { shapeWoodpecker, woodpeckerPose, wrapBreast } from "./woodpecker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
 
 // Three staggered rows of narrow vanes sharing a single material and
@@ -106,9 +106,10 @@ export function juncoFlick(species: string, time: number): number {
  * use the same geometry and keep their own animated joints. */
 export function cloneBird(source: Object3D, species: string): Object3D {
   const model = source.clone(true);
-  if (species === FLICKER) shapeFlicker(model);
+  const woodpecker = woodpeckerPose(species);
+  if (woodpecker) shapeWoodpecker(model, species);
   if (species === HOUSE_FINCH) shapeFinchTail(model);
-  if (species === JUNCO || species === FLICKER || species === HOUSE_FINCH) {
+  if (species === JUNCO || woodpecker || species === HOUSE_FINCH) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);
       if (species === JUNCO) bill?.scale.set(1.22, 1.2, 0.77);

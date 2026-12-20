@@ -1,7 +1,7 @@
 """Paint the three adult House Finch forms. Run from the repo root with Pillow.
 
 The head, wings and tail use the shared songbird layout. The bill takes
-the Junco strip. The body wraps as in web/lib/flicker.ts (wrapBreast).
+the Junco strip. The body wraps as in web/lib/woodpecker.ts (wrapBreast).
 """
 from math import hypot, sin
 from pathlib import Path

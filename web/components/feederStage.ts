@@ -11,7 +11,7 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
-import { flickerFold, wingExtension } from "@/lib/flicker";
+import { woodpeckerFold, wingExtension, woodpeckerPose } from "@/lib/woodpecker";
 import { sparePerch, visitPlumage } from "@/lib/feederPair";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
@@ -110,7 +110,6 @@ import {
 } from "@/lib/feederSnow";
 import {
   FLY_SHAPES,
-  FLICKER,
   MARK_PREFIX,
   PAINT_FILES,
   REGIONS,
@@ -2248,9 +2247,10 @@ export class FeederStage {
       bodyPitch = lerp(-0.5, CLING_BODY, c) + Math.sin(this.clock * 1.7 + a.seed) * 0.02;
       headPitch = lerp(0.42, CLING_HEAD, c);
       tailPitch = lerp(0.22, CLING_TAIL, c);
-      if (a.bird.species_sci === FLICKER) {
-        bodyPitch -= 0.12 * (1 - c);
-        headPitch += 0.08 * (1 - c);
+      const woodpecker = woodpeckerPose(a.bird.species_sci);
+      if (woodpecker) {
+        bodyPitch += woodpecker.body * (1 - c);
+        headPitch += woodpecker.head * (1 - c);
         // Brace the stiff tail against the wire instead of trailing it behind.
         tailPitch -= 0.39 * c;
       }
@@ -2334,7 +2334,7 @@ export class FeederStage {
       glance = onCage && !waiting && a.phase === "perched" && !a.attend && a.peckT < 0 &&
         a.flutter <= 0 && a.roll > 3 && looksOut(a.bird.species_sci, SUET_HOLDS[a.hold].name, a.peckIn, a.holdIn);
       a.dip = approach(a.dip, dipTo, 30, dt);
-      bodyPitch += a.dip * lerp(PECK_BODY, CLING_PECK_BODY, c);
+      bodyPitch += a.dip * lerp(PECK_BODY + (woodpecker?.peck ?? 0), CLING_PECK_BODY, c);
       headPitch += a.dip * lerp(PECK_HEAD, CLING_PECK_HEAD, c);
       tailPitch += a.dip * PECK_TAIL * (1 - c);
       lift -= a.dip * 0.05 * (1 - c);
@@ -3868,7 +3868,7 @@ function behindBirds(o: THREE.Object3D): void {
 function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false, extension?: { value: number }): void {
   const front = rim.front ?? { value: new THREE.Color(0, 0, 0) };
   m.onBeforeCompile = (shader) => {
-    // The Flicker's folded wing rolls its underside outwards. Reveal
+    // A woodpecker's folded wing rolls its underside outwards. Reveal
     // the underwing from tip to root as the vanes clear the flank. The
     // dorsal and ventral paintings are half an atlas apart. Only the
     // transition samples both, with no extra draw call or texture.
@@ -3934,7 +3934,7 @@ export function poseWing(
   const slim = arm.userData.slimFold;
   arm.scale.set(lerp(1, slim ? 0.79 : FOLD_SCALE, fold), 1, lerp(1, slim ? 0.62 : FOLD_CHORD, fold));
   wrist.scale.z = lerp(1, slim ? 0.51 : 0.71, fold);
-  flickerFold(arm, wrist, fold);
+  woodpeckerFold(arm, wrist, fold);
   wrist.rotation.set(
     0.24 * recovery * open,
     sign * ((slim ? -0.19 : -0.05) * fold + 0.58 * recovery * open),

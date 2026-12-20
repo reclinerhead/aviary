@@ -1,9 +1,21 @@
 import { BufferGeometry, Mesh, type Object3D } from "three";
+import { FLICKER, RED_BELLIED } from "./feederSpecies";
+
+// Pitch offsets from the shared songbird, in radians. The Red-bellied
+// Woodpecker needs less of a forward dip to reach the seed with its bill.
+const flicker = { body: -0.12, head: 0.08, peck: 0 };
+const redBellied = { body: -0.21, head: 0.155, peck: -0.25 };
+
+export function woodpeckerPose(species: string) {
+  if (species === RED_BELLIED) return redBellied;
+  if (species === FLICKER) return flicker;
+}
 
 // Keep the shared GLB and other species untouched. These copies are made
 // once per source mesh, never on a wingbeat or a change of plumage.
-const cache = new WeakMap<BufferGeometry, BufferGeometry>();
-const extensions = new WeakMap<Object3D, { value: number }>();
+const flickerCache = new WeakMap<BufferGeometry, BufferGeometry>();
+const barredCache = new WeakMap<BufferGeometry, BufferGeometry>();
+const extensions = new WeakMap<Object3D, { value: number; barred: boolean }>();
 
 /** Shared by a single bird's two shoulders and its wing materials. */
 export function wingExtension(model: Object3D) {
@@ -50,38 +62,62 @@ const ridge = [0.58, 0];
 const tips = [[0.11, 0.32], [0.23, 0.35], [0.36, 0.35], [0.48, 0.32], [0.59, 0.27],
   [0.68, 0.19], [0.72, 0.09], [0.69, -0.01], [0.58, -0.073]];
 
-/** Each vane gets its own shaft all the way from root to tip, even on the
- * outer primaries that fan out from the wrist. The four columns of the
- * lower atlas repeat on the right for the coloured undersides. */
-function feathers(mesh: Mesh, name: string): BufferGeometry {
+// In bird.py the primaries run from the innermost to the wingtip,
+// while the seven tail feathers run from left to right. Give the
+// outer flights a white window and leave the middle tail vane pied.
+function barredColumn(name: string, feather: number, secondary: boolean): number {
+  if (name === "tail" || name === "tailtip") {
+    const distance = Math.abs(feather - 3);
+    return distance === 0 ? 5 : distance === 3 ? 7 : 6;
+  }
+  if (name === "wingtip") return feather < 3 ? 2 : feather < 5 ? 3 : 4;
+  return secondary ? 1 : 0;
+}
+
+/** Each vane gets its own shaft all the way from root to tip. The atlas
+ * repeats each column on the right for the lighter underside. */
+function feathers(mesh: Mesh, name: string, barred: boolean): BufferGeometry {
   const g = mesh.geometry.clone();
   const uv = g.attributes.uv;
   const index = g.index;
   if (!index || index.count % 42 !== 0) return g;
   const right = mesh.parent?.name.startsWith("wing_R");
   const tail = name === "tail" || name === "tailtip";
+  const pitch = barred ? 32 : 64;
   for (let start = 0; start < index.count; start += 42) {
     // On the inner arm, seven secondaries precede the overlapping coverts.
-    const secondary = mesh.parent?.name.endsWith("_1") && name === "wing" && start < 7 * 42;
-    const tip = name === "wingtip" && tips[start / 42];
-    const column = tail ? 3 : name === "wingtip" ? 2 : secondary ? 1 : 0;
+    const secondary = mesh.parent?.name.endsWith("_1") === true && name === "wing" && start < 7 * 42;
+    const feather = start / 42;
+    const tip = name === "wingtip" && tips[feather];
+    const column = barred
+      ? barredColumn(name, feather, secondary)
+      : tail ? 3 : name === "wingtip" ? 2 : secondary ? 1 : 0;
     for (let j = 0; j < 7; j++) {
       const triangle = [outline[(j + 6) % 7], outline[j], ridge];
       for (const side of [0, 1]) {
         const under = side === 1;
-        const x = column * 64 + 32 + (under ? 256 : 0);
+        const x = (column + 0.5) * pitch + (under ? 256 : 0);
         for (let k = 0; k < 3; k++) {
           const [t, width] = triangle[under !== right ? 2 - k : k];
           const i = index.getX(start + j * 6 + side * 3 + k);
           if (tip) {
-            const base = 0.114 - (start / 42) * 0.025;
+            const base = 0.114 - feather * 0.025;
             const [span, chord] = tip;
-            const w = width * (t > 0.9 ? 0.028 : 0.061) / Math.hypot(span, chord - base);
+            // Slender, separated fingers on the outermost primaries.
+            const narrow = barred && feather >= 5;
+            const halfWidth = t > 0.9 ? (narrow ? 0.016 : 0.028) : 0.061;
+            const w = width * halfWidth / Math.hypot(span, chord - base);
             const p = g.attributes.position;
-            p.setX(i, (right ? -1 : 1) * (t * span - w * (chord - base)));
+            const reach = narrow ? span + 0.045 : span;
+            p.setX(i, (right ? -1 : 1) * (t * reach - w * (chord - base)));
             p.setZ(i, -base - t * (chord - base) - w * span);
           }
-          uv.setXY(i, (x + 28 * width) / 512, (267 + 235 * t) / 512);
+          if (barred && tail) {
+            const p = g.attributes.position;
+            p.setX(i, 1.19 * p.getX(i));
+            p.setZ(i, p.getZ(i) + Math.abs(feather - 3) * 0.015 * t);
+          }
+          uv.setXY(i, (x + pitch * (7 / 16) * width) / 512, (267 + 235 * t) / 512);
         }
       }
     }
@@ -91,33 +127,52 @@ function feathers(mesh: Mesh, name: string): BufferGeometry {
 
 /** The folded songbird rolls its wings around the flank, exposing the
  * opposite face. Keep bars outside until the wing clears the body. */
-export function flickerFold(arm: Object3D, wrist: Object3D, fold: number): void {
+export function woodpeckerFold(arm: Object3D, wrist: Object3D, fold: number): void {
   const extension = extensions.get(arm);
   if (!extension) return;
-  arm.scale.z *= 1 - 0.23 * fold;
+  // The Red-bellied Woodpecker carries the folded primaries above the
+  // base of its tail, narrowing to a point along each flank.
+  if (extension.barred) {
+    arm.scale.x *= 1 + 0.13 * fold;
+    arm.rotation.y += Math.sign(arm.position.x) * 0.06 * fold;
+  }
+  arm.scale.z *= 1 - (extension.barred ? 0.084 : 0.23) * fold;
   wrist.scale.x = 1 - 0.09 * fold;
   wrist.scale.z *= 1 - 0.26 * fold;
   extension.value = 1 - fold;
 }
 
-export function shapeFlicker(model: Object3D): void {
-  const extension = { value: 0 };
+export function shapeWoodpecker(model: Object3D, species: string): void {
+  const barred = species === RED_BELLIED;
+  const cache = barred ? barredCache : flickerCache;
+  const extension = { value: 0, barred };
   extensions.set(model, extension);
   for (const name of ["wing_L_1", "wing_R_1"]) {
     const arm = model.getObjectByName(name);
-    if (arm) extensions.set(arm, extension);
+    if (arm) {
+      extensions.set(arm, extension);
+      if (barred) arm.position.z += 0.02;
+    }
   }
   for (const name of ["beak_upper", "beak_lower"]) {
-    model.getObjectByName(name)?.scale.set(0.99, 0.83, 1.72);
+    const bill = model.getObjectByName(name);
+    if (barred) bill?.scale.set(1.05, 1.04, 1.83);
+    else bill?.scale.set(0.99, 0.83, 1.72);
   }
   const head = model.getObjectByName("head");
   if (head) {
-    head.scale.set(0.93, 0.97, 1.02);
-    head.position.y += 0.055;
-    head.position.z += 0.058;
+    if (barred) head.scale.set(0.87, 0.945, 1.03);
+    else head.scale.set(0.93, 0.97, 1.02);
+    head.position.y += barred ? 0.038 : 0.055;
+    head.position.z += barred ? 0.08 : 0.058;
   }
   const tail = model.getObjectByName("tail");
-  if (tail) tail.scale.z = 0.9;
+  if (tail && !barred) tail.scale.z = 0.9;
+  if (barred) {
+    for (const part of model.getObjectByName("body")?.children ?? []) {
+      if (part instanceof Mesh) part.scale.set(0.94, 0.965, 1);
+    }
+  }
   model.traverse((mesh) => {
     if (!(mesh instanceof Mesh) || !mesh.geometry.hasAttribute("uv")) return;
     const name = mesh.material.name;
@@ -127,7 +182,7 @@ export function shapeFlicker(model: Object3D): void {
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
       if (body) geometry = wrapBreast(mesh.geometry, true);
-      else geometry = feathers(mesh, name);
+      else geometry = feathers(mesh, name, barred);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       cache.set(mesh.geometry, geometry);
