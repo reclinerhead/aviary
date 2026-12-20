@@ -4,7 +4,9 @@ The living record of how the Aviary is built and why. It describes the current s
 
 **How to read it (coding agents included):** read this hub, then open only the spokes for the components you are touching. A PR that changes a component updates that component's spoke in the same commit set; a PR that changes a project-wide convention updates this hub.
 
-For Codex work, [AGENTS.md](AGENTS.md) describes how the coordinator assigns the Bird Artist, Web Developer and QA Engineer, keeps parallel edits in separate worktrees and reviews the combined result. [CLAUDE.md](CLAUDE.md) holds the shared repository rules.
+For Codex and Claude Code, [AGENTS.md](AGENTS.md) describes how the coordinator assigns the Bird Artist, Web Developer and QA Engineer, keeps parallel edits in separate worktrees and reviews the combined result. [CLAUDE.md](CLAUDE.md) holds the shared repository rules.
+
+Claude Code imports the coordinator guidance from AGENTS.md. The project agents in `.claude/agents/` read their role instructions from `.codex/agents/`. Keep the two sets of descriptions and effort levels in sync. For a new Claude checkout, set `"effortLevel": "medium"` in the local `.claude/settings.local.json` for the coordinator. Keep permissions and machine settings untracked.
 
 ## What the Aviary is
 

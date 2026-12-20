@@ -2,6 +2,12 @@
 
 Notes for coding agents working in this repo. Todd's global instructions (issues as the contract, feature branches, PRs that close an issue) apply; this file adds only what is specific to the Aviary.
 
+## Aviary coordinator
+
+@AGENTS.md
+
+In the primary Claude Code chat, use the shared coordinator and specialist guidance above. Delegate to `bird-artist` (High), `web-developer` (Medium) and `qa-engineer` (Medium) from `.claude/agents/`. A specialist only performs its assigned task. Use a separate Git worktree for each independent change and leave other agents’ worktrees alone. Follow Todd’s existing Claude issue, branch and PR workflow.
+
 ## Read first
 
 - [`TechnicalGuide.md`](TechnicalGuide.md) is the hub of the technical guide. Read it, then the spoke under `docs/guide/` for the component you are touching. Update the spoke in the same PR as the code.
