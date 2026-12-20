@@ -1,4 +1,4 @@
-import { BufferGeometry, Mesh, type Object3D } from "three";
+import { BufferGeometry, MathUtils, Mesh, type Object3D } from "three";
 import { FLICKER, RED_BELLIED } from "./feederSpecies";
 
 // Pitch offsets from the shared songbird, in radians. The Red-bellied
@@ -16,6 +16,67 @@ export function woodpeckerPose(species: string) {
 const flickerCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const barredCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const extensions = new WeakMap<Object3D, { value: number; barred: boolean }>();
+
+const headSize = 0.9;
+const faceFront = 0.305; // -HEAD_Y + FACE_FRONT in bird.py
+
+// Lower edge of each cross-section in bird.py's head_mesh, from nape
+// to bill. Each row maps the songbird's (forward, height) to the
+// Red-bellied Woodpecker's. Interpolate for marks between sections.
+const throat = [
+  [-0.110, 0.080, -0.153, -0.020],
+  [-0.09875, 0.02818, -0.145, -0.046],
+  [-0.080, -0.02789, -0.122, -0.082],
+  [-0.053125, -0.05104, -0.088, -0.115],
+  [-0.020, -0.06193, -0.043, -0.132],
+  [0.018125, -0.06952, 0.015, -0.149],
+  [0.060, -0.07164, 0.061, -0.145],
+  [0.105, -0.06947, 0.116, -0.122],
+  [0.150, -0.06183, 0.134, -0.085],
+  [0.1925, -0.04720, 0.164, -0.045],
+  [0.230, -0.02769, 0.197, -0.010],
+  [0.258438, -0.00482, 0.227, 0.014],
+  [0.280, 0.02115, 0.257, 0.031],
+  [0.295625, 0.05363, 0.287, 0.055],
+  [faceFront, 0.080, faceFront, 0.080],
+];
+
+function shapeHead(source: BufferGeometry): BufferGeometry {
+  const g = source.clone();
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    let j = 1;
+    while (j < throat.length - 1 && z > throat[j][0]) j++;
+    const a = throat[j - 1], b = throat[j];
+    const t = MathUtils.clamp((z - a[0]) / (b[0] - a[0]), 0, 1);
+    const low = MathUtils.lerp(a[1], b[1], t);
+    const forward = MathUtils.lerp(a[2], b[2], t);
+    const height = MathUtils.lerp(a[3], b[3], t);
+    // Ease the throat into the cheeks below the eyes. Carry the red
+    // nape down to the shoulder and flatten the top of the crown.
+    const under = 1 - MathUtils.smoothstep(y, low, 0.103);
+    const nape = (1 - MathUtils.smoothstep(z, -0.117, -0.004)) * (1 - under);
+    const top = MathUtils.smoothstep(y, 0.142, 0.244);
+    p.setXYZ(i,
+      x * (1 - 0.075 * under - 0.03 * top),
+      y + (height - low) * under - 0.014 * top - 0.067 * nape,
+      z + (forward - z) * under - 0.033 * nape);
+  }
+  return g;
+}
+
+// Recess the top of the breast where it meets the new throat.
+function taperNeck(g: BufferGeometry): void {
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const neck = MathUtils.smoothstep(z, 0.285, 0.459);
+    const inset = 0.0605 * neck * (1 - 0.32 * MathUtils.smoothstep(z, 0.411, 0.448))
+      * (1 - MathUtils.smoothstep(y, 0, 0.214));
+    p.setXYZ(i, x * (1 - 0.14 * neck), y + inset * 0.665, z - inset * 0.767);
+  }
+}
 
 /** Shared by a single bird's two shoulders and its wing materials. */
 export function wingExtension(model: Object3D) {
@@ -156,12 +217,17 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
   }
   for (const name of ["beak_upper", "beak_lower"]) {
     const bill = model.getObjectByName(name);
-    if (barred) bill?.scale.set(1.05, 1.04, 1.83);
-    else bill?.scale.set(0.99, 0.83, 1.72);
+    if (!bill) continue;
+    if (barred) {
+      // The bill inherits the head scale. Preserve both its dimensions
+      // and the distance from the hinge to the front of the face.
+      bill.scale.set(1.05, 1.04, 1.83).divideScalar(headSize);
+      bill.position.z = faceFront - (faceFront - bill.position.z) / headSize;
+    } else bill.scale.set(0.99, 0.83, 1.72);
   }
   const head = model.getObjectByName("head");
   if (head) {
-    if (barred) head.scale.set(0.87, 0.945, 1.03);
+    if (barred) head.scale.set(0.87, 0.945, 1.03).multiplyScalar(headSize);
     else head.scale.set(0.93, 0.97, 1.02);
     head.position.y += barred ? 0.038 : 0.055;
     head.position.z += barred ? 0.08 : 0.058;
@@ -174,15 +240,20 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
     }
   }
   model.traverse((mesh) => {
-    if (!(mesh instanceof Mesh) || !mesh.geometry.hasAttribute("uv")) return;
+    if (!(mesh instanceof Mesh)) return;
     const name = mesh.material.name;
+    const profile = barred && ["crown", "cheek", "throat", "mark_forehead", "mark_nape"].includes(name);
+    if (!profile && !mesh.geometry.hasAttribute("uv")) return;
     const body = ["back", "breast", "belly"].includes(name);
     const wing = ["wing", "wingtip", "wingedge"].includes(name);
-    if (!body && !wing && name !== "tail" && name !== "tailtip") return;
+    if (!profile && !body && !wing && name !== "tail" && name !== "tailtip") return;
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
-      if (body) geometry = wrapBreast(mesh.geometry, true);
-      else geometry = feathers(mesh, name, barred);
+      if (profile) geometry = shapeHead(mesh.geometry);
+      else if (body) {
+        geometry = wrapBreast(mesh.geometry, true);
+        if (barred) taperNeck(geometry);
+      } else geometry = feathers(mesh, name, barred);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       cache.set(mesh.geometry, geometry);

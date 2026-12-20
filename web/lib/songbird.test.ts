@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { FLICKER, JUNCO, RED_BELLIED } from "./feederSpecies";
 import { woodpeckerFold, wingExtension } from "./woodpecker";
-import { Group, Mesh } from "three";
+import { Group, Mesh, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "./songbird";
 
@@ -131,6 +131,36 @@ describe("Dark-eyed Junco", () => {
 });
 
 describe("painted woodpeckers", () => {
+  it("reshapes only the Red-bellied Woodpecker's head and keeps both bill lengths", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const shaped = cloneBird(scene, RED_BELLIED);
+    const head = shaped.getObjectByName("head")!;
+    expect(head.scale.toArray()).toEqual([0.87, 0.945, 1.03].map((n) => n * 0.9));
+    const second = cloneBird(scene, RED_BELLIED);
+    const flicker = cloneBird(scene, FLICKER);
+    const jay = cloneBird(scene, "Cyanocitta cristata");
+    for (const region of ["crown", "cheek", "throat"]) {
+      const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      const original = (scene.getObjectByName(mesh.name) as Mesh).geometry;
+      expect((flicker.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
+      expect((jay.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
+      expect((second.getObjectByName(mesh.name) as Mesh).geometry).toBe(mesh.geometry);
+      expect(mesh.geometry.attributes.position.array).not.toEqual(original.attributes.position.array);
+      expect(mesh.geometry.attributes.uv.array).toEqual(original.attributes.uv.array);
+      expect(mesh.geometry.index!.count).toBe(original.index!.count);
+    }
+    // Measure after the head and bill transforms, including the inset at the gape.
+    const face = head.localToWorld(new Vector3(0, 0.08, 0.305));
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = shaped.getObjectByName(name) as Mesh;
+      const length = bill.geometry.boundingBox!.max.z;
+      const tip = bill.localToWorld(new Vector3(0, 0, length));
+      expect(tip.distanceTo(bill.getWorldPosition(new Vector3()))).toBeCloseTo(length * 1.83 * 1.03, 6);
+      expect(tip.distanceTo(face)).toBeCloseTo((length * 1.83 - 0.03) * 1.03, 6);
+    }
+  });
+
   it.each([
     { species: FLICKER, shafts: [160, 160, 160, 160, 160, 160, 160, 160, 160] },
     { species: RED_BELLIED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
