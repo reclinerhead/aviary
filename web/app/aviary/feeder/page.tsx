@@ -4,6 +4,7 @@ import { stationBrandingFromEnv } from "@/lib/aviary";
 import { PRESENT_S, QUIET_BEFORE_REPLAY_S } from "@/lib/feeder";
 import { WEATHER_SAMPLES, type WeatherSample } from "@/lib/feederWeather";
 import { CRITTER_IDLE_S } from "@/lib/feederCritter";
+import { yardDayIn } from "@/lib/feederYard";
 
 // The feeder scene (#725): a simulated live view of the feeder, full
 // screen, and replays of the day's busy spells for when it is quiet (#728).
@@ -23,6 +24,11 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //   ?enh=1                     prefer each clip's enhanced sibling
 //   ?bed=<percent>             the ambient bed's level; 100 is default, 0 off
 //   ?hour=<0-24>               light the scene for that clock hour (16.5 is half past four)
+//   ?season=<name>             show the yard, and reckon the sun, for winter, spring,
+//                              summer or fall (#918); ?day=<1-365> for any day of
+//                              the year. Otherwise the yard follows the calendar
+//   ?yard=1                    draw the modelled yard (public/models/yard.glb and
+//                              yard-seasons.json) in place of the built-in one
 //   ?wx=<name>                 made-up weather instead of the real conditions: clear,
 //                              cloudy, snow, blizzard, rain, storm or fog
 //   ?temp=<degrees F>          show this temperature on the thermometer
@@ -124,6 +130,8 @@ export default async function FeederPage({
       enhanced={one("enh") === "1"}
       bed={numberIn(one("bed"), 100, 0, 400) / 100}
       hour={hourIn(one("hour"))}
+      yardDay={yardDayIn(one("day"), one("season"))}
+      yardModel={one("yard") === "1"}
       wx={weatherIn(one("wx"))}
       temp={tempIn(one("temp"))}
       windMph={windIn(one("wind"))}

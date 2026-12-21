@@ -86,7 +86,8 @@ import {
   swoopDue,
   type FlyPlan,
 } from "@/lib/feederFlyover";
-import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
+import { dayOfYear, skyAtHour } from "@/lib/feederSky";
+import { BUILT_IN_SEASONS, FEEDER_SNOW, seasonTempF, yardOn } from "@/lib/feederYard";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
 import { playClink, playDrip, playTick, Rain } from "./feederAmbient";
@@ -114,7 +115,7 @@ import { PEEK_AFTER_EXIT_S, peekDue, type PeekEdge } from "@/lib/feederPeek";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
 import { FeederTour } from "./FeederTour";
-import { FeederStage, type Song } from "./feederStage";
+import { FeederStage, YARD_MODEL_ON, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
   title: string;
@@ -136,6 +137,11 @@ export type FeederSceneProps = {
   bed: number;
   /** Light the scene for this clock hour instead of the viewer's; null follows the clock. */
   hour: number | null;
+  /** Show the yard, and reckon the sun, for this day of the year instead
+   * of today (?day=, ?season=, #918); null follows the calendar. */
+  yardDay?: number | null;
+  /** Draw the modelled yard in place of the built-in one (?yard=1, #918). */
+  yardModel?: boolean;
   /** Made-up weather instead of the real conditions (?wx=); null is real. */
   wx: WeatherSample | null;
   /** Show this temperature instead of the real one (?temp=), degrees F. */
@@ -402,6 +408,8 @@ export function FeederScene({
   enhanced,
   bed,
   hour,
+  yardDay = null,
+  yardModel = false,
   wx,
   temp,
   windMph = null,
@@ -1551,17 +1559,25 @@ export function FeederScene({
     }
 
     // The light follows the viewer's clock: golden mornings, blue dusk.
+    const hourOf = (date: Date) => date.getHours() + date.getMinutes() / 60;
     const light = () => {
-      const sky = hour === null ? skyAt(new Date()) : skyAtHour(hour, dayOfYear(new Date()));
+      const now = new Date();
+      // A review day (?day=, ?season=) is the day the sun is reckoned for
+      // and the day the yard is shown on (#918).
+      const sky = skyAtHour(hour ?? hourOf(now), yardDay ?? dayOfYear(now));
       // "Asleep", and no replay starting by itself, go by the real hour
       // even while a replay's or a special visitor's own hour is on screen.
       dark = sky.night;
       setNight(sky.night);
       // A review hour (?hour=) still wins over an ordinary replay's.
       const shownTs = special ? special.event.ts : hour === null ? replayLitTs : null;
-      const shown = shownTs !== null ? skyAt(new Date(shownTs * 1000)) : sky;
+      const then = shownTs !== null ? new Date(shownTs * 1000) : null;
+      const shown = then ? skyAtHour(hourOf(then), yardDay ?? dayOfYear(then)) : sky;
       shownDark = shown.night;
       stage.setSky(shown);
+      // The yard follows the calendar (#918): today's for the live feeder,
+      // and a replay's own day, as it has its own hour.
+      stage.setYardDay(yardDay ?? dayOfYear(then ?? now));
     };
     light();
 
@@ -1569,9 +1585,20 @@ export function FeederScene({
     // reading, looked at again on the same beat as the light, so a reading
     // that goes stale stops being shown.
     let current: CurrentWeather | null = null;
+    // The demo has no weather post: it snows in the snowy part of the year
+    // and is fair in the rest, by the day the yard is shown on (#918).
+    const madeUpDay = yardDay ?? dayOfYear(new Date());
+    const snowySeason = yardOn(BUILT_IN_SEASONS, madeUpDay).show.has(FEEDER_SNOW);
+    const demoWx: WeatherSample = snowySeason ? "snow" : "clear";
     const weather = () => {
       const nowS = Math.floor(Date.now() / 1000);
-      let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather("snow") : sceneWeather(current, nowS);
+      let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather(demoWx) : sceneWeather(current, nowS);
+      // The samples are winter's. Out of the snowy season a made-up day
+      // that is not snowing reads the season's own temperature, a little
+      // under it when the sun is not out.
+      if ((wx || isDemo) && !snowySeason && w.falling !== "snow") {
+        w = { ...w, tempF: seasonTempF(madeUpDay) - (w.cloud > 0.5 || w.haze > 0.5 ? 6 : 0) };
+      }
       if (temp !== null) w = { ...w, tempF: temp };
       if (windMph !== null) w = { ...w, wind: windFromMph(windMph) };
       stage.setWeather(w);
@@ -1869,6 +1896,9 @@ export function FeederScene({
 
     // The scene is whole without its thermometer, so it never waits on it.
     stage.loadThermometer().catch((err) => console.debug("[feeder] thermometer", err));
+    // The modelled yard (#918), where it is asked for. Without it, or if it
+    // does not load whole, the built-in yard stands.
+    if (YARD_MODEL_ON || yardModel) stage.loadYard().catch((err) => console.debug("[feeder] yard", err));
     // Nor on the ground birds' models (#794): a turkey walks in when its own has come.
     stage.loadGroundBirds().catch((err) => console.debug("[feeder] ground birds", err));
     // Nor on the birds that fly over (#803).
@@ -1912,7 +1942,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, swoopDemo, critterS, critterKind, peekS, peekEdge, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, yardDay, yardModel, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, swoopDemo, critterS, critterKind, peekS, peekEdge, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
