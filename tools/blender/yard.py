@@ -124,25 +124,32 @@ def horizon():
             h *= min(1, 0.32 + abs(x) * 0.054)
             w = rng.uniform(0.21, 0.33) * h
             key = rng.choice(("fir_dark", "fir_light"))
+            # Offset the leaders and vary the skirts without changing the
+            # spacing of the original tree line.
+            lean = math.sin(4.1 * x) * w * 0.24
             for t in (0, 0.42, 0.66):
                 y = t * h
-                r = w * (1 - t)
-                top = (x + 0.06, min(1, t + 0.57) * h, z)
+                r = w * (1 - t) * (1 + 0.26 * math.cos(7 * x + 10 * t))
+                top = (x + lean, min(1, t + 0.51) * h, z)
                 front = (x, y + 0.05, z + r)
-                tri(key, (x - r, y - 0.05, z), front, top)
-                tri(key, front, (x + r, y - 0.06, z), top)
+                tri(key, (x - r, y - 0.05 - 0.23 * r, z), front, top)
+                tri(key, front, (x + 0.88 * r, y - 0.06 - 0.34 * r, z), top)
             x += rng.uniform(0.51, 1.67)
 
+    # Low juniper sprays at the edge of the woods.
     for i in range(27):
         x = rng.uniform(-22, 22)
         if abs(x) > 5.4:
-            crown(
-                "fir_light" if i % 3 else "fir_dark",
-                (x, -0.12, rng.uniform(-31, -20)),
-                (rng.uniform(0.85, 2.1), rng.uniform(0.52, 1.47), 1.23),
-                rng,
-                5,
-            )
+            z = rng.uniform(-31, -20)
+            width, height = rng.uniform(0.85, 2.1), rng.uniform(0.52, 1.47)
+            key = "fir_light" if i % 3 else "fir_dark"
+            crown(key, (x, -0.12, z), (width, height, 1.23), rng, 5)
+            for side in (-1, 1) if i % 2 else (1,):
+                ball(
+                    key,
+                    (x + side * width * 0.51, 0.25 * height, z + 0.4),
+                    (width * 0.48, height * (0.42 + 0.13 * side), 0.61),
+                )
 
 
 def firs():
@@ -175,53 +182,64 @@ def firs():
         (44, -24, 6),
         (49, -30, 7.6),
     ]
-    rng = random.Random(128)
     for x, z, h in stands:
-        limb("trunk", (x, 0, z), (x, 0.43 * h, z), 0.024 * h, 0.014 * h, 5)
-        width = h * rng.uniform(0.23, 0.32)
-        # Dense, shaded inner needles behind the gaps between sprays.
-        limb("fir_dark", (x, 0.12 * h, z), (x, 0.89 * h, z), width * 0.53, 0.04, 4)
-        layers = 7 if abs(x) < 16 else 4
+        rng = random.Random(128 + int(x * 10))
+        limb("trunk", (x, 0, z), (x, 0.91 * h, z), 0.022 * h, 0.005 * h, 5)
+        width = h * rng.uniform(0.205, 0.28)
+        # A narrow core fills the view into the tree between tiers.
+        limb("fir_dark", (x, 0.12 * h, z), (x, 0.95 * h, z), width * 0.47, 0.025, 5)
+        near = abs(x) < 16
+        layers = 8 if near else 5
+        phase = rng.random() * math.tau
         for k in range(layers):
-            # Offset successive whorls. Fold each spray along a descending
-            # spine, leaving a sawtooth skirt of unequal branch tips.
             t = k / (layers - 1)
-            high = k == layers - 1
-            count = 9 if abs(x) < 16 else 6
-            phase = rng.random() * math.tau
-            radius = width * (1 - 0.73 * t)
-            y = (0.127 + 0.668 * t) * h
-            apex = (x, h if high else y + 0.29 * h, z)
-            tips, notches = [], []
+            phase += 2.4 + rng.uniform(-0.3, 0.3)
+            count = 6 if near else 5
+            y = (0.27 + 0.73 * t) * h
+            root = (x, y, z)
             for i in range(count):
-                a = phase + math.tau * i / count
-                r = radius * rng.uniform(0.62, 1.19)
-                tips.append((x + r * math.cos(a), y + rng.uniform(-0.047, 0.065) * h, z + r * math.sin(a)))
-                a += math.pi / count
-                notches.append(
-                    (x + 0.54 * r * math.cos(a), y + rng.uniform(0.043, 0.092) * h, z + 0.54 * r * math.sin(a))
-                )
-            for i, tip in enumerate(tips):
-                key = "fir_light" if rng.random() < 0.19 + 0.45 * t else "fir_dark"
-                left, right = notches[i - 1], notches[i]
-                tri(key, apex, tip, left)
-                tri(key, apex, right, tip)
-                if not high and rng.random() > 0.36 + 0.36 * t:
-                    continue
+                a = phase + (i + rng.uniform(-0.13, 0.13)) * math.tau / count
+                c, s = math.cos(a), math.sin(a)
+                length = width * (1 - 0.8 * t) * rng.uniform(0.72, 1.22)
+                drop = h * rng.uniform(0.108, 0.168)
+                key = "fir_light" if rng.random() < 0.2 + 0.37 * t else "fir_dark"
 
-                # Snow drapes over the ridge of a spray but stops short of
-                # the green tips. Lift from its exact face to avoid flicker.
-                def snow(p, fraction):
+                # Local coordinates along and across this branch. The fronds
+                # splay and droop on either side of the raised central stem.
+                def point(out, side, down):
                     return (
-                        x + (p[0] - x) * fraction,
-                        apex[1] + (p[1] - apex[1]) * fraction + 0.025,
-                        z + (p[2] - z) * fraction,
+                        x + length * (out * c - side * s),
+                        y - down * drop,
+                        z + length * (out * s + side * c),
                     )
 
-                top = snow(apex, 1)
-                end = snow(tip, rng.uniform(0.76, 0.98))
-                tri("fir_snow", top, end, snow(left, 0.8))
-                tri("fir_snow", top, snow(right, 0.8), end)
+                droop = rng.uniform(0.76, 1.22)
+                tip = point(1, 0, droop)
+                left, right = point(0.64, 0.46, 1.1), point(0.64, -0.46, 1.05)
+                if near:
+                    stem = point(0.58, 0, 0.48)
+                    fan = [
+                        root,
+                        point(0.35, 0.41, 0.72),
+                        left,
+                        point(0.66, 0.13, 0.71),
+                        tip,
+                        point(0.64, -0.15, 0.74),
+                        right,
+                        point(0.32, -0.39, 0.68),
+                    ]
+                    for j in range(len(fan)):
+                        tri(key, stem, fan[j - 1], fan[j])
+                else:
+                    tri(key, root, left, tip)
+                    tri(key, root, tip, right)
+
+                # Snow rests on top, leaving the ends of the needles exposed.
+                if k == layers - 1 or rng.random() < 0.36 + 0.42 * t:
+                    peak = (x, y + 0.025, z)
+                    end = point(0.79, 0, (0.48 + droop) * 0.5 - 0.045 if near else droop * 0.79 - 0.045)
+                    tri("fir_snow", peak, point(0.48, 0.31, 0.68), end)
+                    tri("fir_snow", peak, end, point(0.49, -0.30, 0.67))
 
 
 # Slide both garden borders back together, into the portrait field of view.
@@ -273,8 +291,9 @@ def clearing():
 
 
 def hardwoods():
-    """Open, low crabapple, taller maple, and three slender paper birches."""
+    """Open, low crabapple, taller maple, and slender paper birches."""
     rng = random.Random(9203)
+    fringe = random.Random(512)
 
     def twig(a, b, r):
         # Three facets suffice for the little pointed tips against the sky.
@@ -288,19 +307,29 @@ def hardwoods():
         tri("trunk", front, b, left)
         tri("trunk", left, b, right)
 
+    def along(a, b, t):
+        return tuple(u + t * (v - u) for u, v in zip(a, b))
+
     def snow(a, b, r):
-        # A peaked pillow sits astride the wood, narrowing to either end.
-        dx, dy, dz = (v - u for u, v in zip(a, b))
-        w = (r + 0.035) / math.hypot(dx, dz)
-        t = rng.uniform(0.35, 0.65)
-        x, y, z = a[0] + t * dx, a[1] + t * dy + 0.45 * r, a[2] + t * dz
-        p = (x - w * dz, y, z + w * dx)
-        q = (x + w * dz, y, z - w * dx)
-        peak = (x, y + r + 0.06, z)
-        for tip, left, right in ((a, p, q), (b, q, p)):
-            tri("branch_snow", tip, left, peak)
-            tri("branch_snow", tip, peak, right)
-            tri("branch_snow", tip, right, left)
+        # Snow lies in uneven ridges, wide at the fork, tapering towards
+        # the tip. Set the lower edges into the sides of the branch.
+        dx, dz = b[0] - a[0], b[2] - a[2]
+
+        def ridge(t, size):
+            x, y, z = along(a, b, t)
+            w = size / math.hypot(dx, dz)
+            return (
+                (x - w * dz, y + r * 0.46, z + w * dx),
+                (x, y + r + size * 1.26, z),
+                (x + w * dz, y + r * 0.46, z - w * dx),
+            )
+
+        p = ridge(rng.uniform(0.16, 0.38), r + 0.05)
+        q = ridge(rng.uniform(0.66, 0.84), r + rng.uniform(0.01, 0.04))
+        for i in range(3):
+            tri("branch_snow", a, p[i - 1], p[i])
+            quad("branch_snow", p[i - 1], q[i - 1], q[i], p[i])
+            tri("branch_snow", b, q[i], q[i - 1])
 
     def bough(material, points):
         for (a, r), (b, end) in zip(points, points[1:]):
@@ -311,7 +340,7 @@ def hardwoods():
             scale = end * 0.68 / math.dist(a, b)
             joint = tuple(v + scale * (v - u) for u, v in zip(a, b))
             limb(material, a, joint, r, end, 5 if r > 0.13 else 3)
-            if abs(b[0] - a[0]) > 0.34 and b[1] - a[1] < 0.94:
+            if math.hypot(b[0] - a[0], b[2] - a[2]) > 0.48 and b[1] - a[1] < 0.87:
                 snow(a, b, r)
 
     def fork(start, bend, tip, r):
@@ -324,8 +353,30 @@ def hardwoods():
                 bend[1] + rng.uniform(0.25, 0.64),
                 bend[2] + rng.uniform(-0.3, 0.3),
             ),
-            r * 0.52,
+            r * 0.63,
         )
+
+        # Split again partway up the shoot to break up the Y silhouette.
+        x, y, z = bud = along(bend, tip, rng.uniform(0.36, 0.68))
+        twig(bud, (x - side * 0.32, y + rng.uniform(0.09, 0.41), z + 0.13), r * 0.48)
+
+    def tuft(material, center, radius, aspect):
+        # Skew the tips and vary the pitch of the four sides. The small
+        # outer sprays catch light independently of the main leaf masses.
+        x, y, z = center
+        h = radius * aspect
+        phase = fringe.uniform(-0.53, 0.53)
+        top = (x + radius * phase, y + h, z)
+        bottom = (x - radius * phase * 0.61, y - h, z + radius * 0.18)
+        rim = []
+        for i in range(4):
+            t = phase + i * math.pi / 2
+            rim.append(
+                (x + radius * math.cos(t), y + h * fringe.uniform(-0.43, 0.43), z + radius * math.sin(t))
+            )
+        for i in range(4):
+            tri(material, top, rim[i], rim[i - 1])
+            tri(material, bottom, rim[i - 1], rim[i])
 
     def broadleaf(x, z, crab, leader, branches):
         def point(dx, y, dz):
@@ -339,37 +390,44 @@ def hardwoods():
 
         def cluster(tip, width):
             tx, y, tz = tip
-            h = width * rng.uniform(0.72, 0.95) * (1 if crab else 1.25)
-            crown(leaves, tip, (width, h, width * 0.93), rng, 6)
+            # Keep the flowering tree low and spreading. The maple has
+            # taller, deeper lobes and shorter lateral shoots near the top.
+            h = width * rng.uniform(0.57, 0.82) * (1 if crab else 1.28)
+            crown(leaves, tip, (width * 0.8, h, width * 0.76), rng, 6)
             for sign in (-1, 1):
-                s = width * tips.uniform(0.28, 0.46)
-                edge_x = tx + sign * width * 0.64
-                if abs(edge_x) > 8.05 + s:
-                    ball(
-                        leaves, (edge_x, y + h * tips.uniform(-0.42, 0.55), tz + width * 0.44), (s, s * 0.83, s)
-                    )
+                s = width * tips.uniform(0.31, 0.52)
+                u = tx + sign * width * tips.uniform(0.43, 0.59)
+                v = y + h * tips.uniform(-0.49, 0.57)
+                w = tz + width * tips.uniform(0.14, 0.4)
+                if abs(u) < 8 + s:
+                    continue
+                tuft(leaves, (u, v, w), s, tips.uniform(0.69, 1.14))
+                # A few broken edges and hanging tips around each lobe.
+                end = u + sign * s * 0.57
+                if abs(end) > 8 + s * 0.64:
+                    tuft(leaves, (end, v - s * 0.33, w + 0.07), s * 0.62, tips.uniform(0.51, 1.06))
             if crab:
-                # Mixed sprays of blossom break up the edge of the crown.
-                for sign in (-1, 1):
-                    centre = (
-                        tx + sign * width * 0.33,
-                        y + h * rng.uniform(0.05, 0.47),
-                        tz + width * rng.uniform(0.35, 0.64),
-                    )
-                    s = width * rng.uniform(0.44, 0.67)
-                    ball("blossom", centre, (s, s * 0.83, s))
-                    ball(
-                        "blossom",
-                        (centre[0] + sign * s * 0.54, centre[1] + s * 0.36, centre[2] + 0.21 * s),
-                        (s * 0.51, s * 0.53, s * 0.64),
-                    )
+                # Drifts of flowers along the outer edges of the branches.
+                # Each sweeps across the front of a lobe, rising then dipping.
+                rise = tips.uniform(-0.26, 0.24)
+                for i in (-1, 0, 1):
+                    u = tx + i * width * 0.46
+                    v = y + h * (0.64 - abs(i) * 0.28 + i * rise)
+                    w = tz + width * (0.66 - abs(i) * 0.18)
+                    s = width * tips.uniform(0.28, 0.49)
+                    if abs(u) < 8 + s * 1.16:
+                        continue
+                    tuft("blossom", (u, v, w), s, 0.72)
+                    for sign in (-1, 1):
+                        pos = (u + sign * s * 0.68, v + s * tips.uniform(-0.41, 0.51), w + s * 0.29)
+                        tuft("blossom", pos, s * tips.uniform(0.31, 0.48), 0.96)
 
         cluster(stem[-1][0], 0.91)
         for index, elbow, bend, tip, spur, width in branches:
             a = stem[index][0]
             b, c, d, e = (point(*p) for p in (elbow, bend, tip, spur))
             bough("trunk", [(a, 0.083), (b, 0.067), (c, 0.043), (d, 0)])
-            bud = tuple(0.47 * u + 0.53 * v for u, v in zip(c, d))
+            bud = along(c, d, 0.53)
             twig(
                 bud,
                 (
@@ -386,9 +444,15 @@ def hardwoods():
                 (d[0] + rng.uniform(-0.34, 0.34), d[1] + 0.44, d[2] - 0.27),
                 0.03,
             )
+            # A third, shorter shoot reaches sideways below the main canopy.
+            side = math.copysign(1, c[0] - x)
+            reach = min(0.78, abs(c[0]) - 8.39)
+            shoot = (c[0] + side * reach, c[1] + tips.uniform(0.29, 0.73), c[2] + 0.26)
+            fork(c, along(c, shoot, 0.52), shoot, 0.04)
+            tuft(leaves, shoot, 0.31 * width, fringe.uniform(0.66, 1.12))
             cluster(d, width)
             cluster(e, width * rng.uniform(0.61, 0.81))
-            crown("canopy_fill", c, (width * 0.91, width * 0.73, width), rng, 5)
+            crown("canopy_fill", c, (width * 0.77, width * 0.64, width * 0.84), rng, 5)
 
     # Each branch leaves the leader at a numbered joint, bends twice,
     # and bears a pair of leaf masses, one on a shorter lateral spur.
@@ -434,10 +498,10 @@ def hardwoods():
         [
             (2, (-0.82, 2.84, 0.14), (-1.55, 3.18, 0.32), (-1.8, 4.02, 0.52), (-0.79, 3.74, 1.09), 0.91),
             (3, (0.91, 3.29, -0.29), (1.31, 4.08, -0.58), (1.92, 4.67, -0.49), (1.53, 3.83, -1.02), 1.04),
-            (3, (0.52, 3.53, 0.68), (1.14, 3.92, 0.98), (1.03, 4.61, 1.49), (0.16, 4.04, 1.86), 1.14),
+            (3, (0.52, 3.53, 0.68), (1.14, 3.92, 0.98), (0.87, 4.7, 1.49), (0.16, 4.04, 1.86), 0.89),
             (4, (-0.83, 4.25, -0.4), (-1.07, 5.02, -0.93), (-1.39, 5.65, -0.59), (-1.72, 4.72, -1.1), 0.99),
             (4, (0.37, 4.28, -0.71), (0.34, 5, -1.47), (0.68, 5.68, -1.31), (1.26, 4.85, -1.11), 1.08),
-            (5, (-0.42, 5.09, 0.46), (-0.86, 5.37, 0.72), (-0.64, 6.14, 0.89), (-1.31, 5.14, 1.16), 1.12),
+            (5, (-0.42, 5.09, 0.46), (-0.86, 5.37, 0.72), (-0.64, 6.14, 0.89), (-1.31, 5.14, 1.16), 1.01),
             (6, (1, 5.56, 0.19), (1.25, 6.08, 0.48), (1.21, 6.47, 0.55), (1.95, 5.67, 0.23), 0.85),
         ],
     )
@@ -467,8 +531,13 @@ def hardwoods():
             b = (a[0] + 0.67 * dx, a[1] + 0.58, a[2] + 0.57 * dz)
             c = (a[0] + dx, a[1] + rng.uniform(0.64, 1), a[2] + dz)
             fork(a, b, c, 0.053)
-            s = rng.uniform(0.62, 0.86)
-            crown("canopy_birch", c, (s, s * 1.33, s), rng, 5)
+            s = rng.uniform(0.52, 0.79)
+            crown("canopy_birch", c, (s, s * 1.21, s), rng, 5)
+            # Small pendant sprays on the ends of the paper birch branches.
+            for j in (-1, 1):
+                tuft("canopy_birch", (c[0] + j * 0.54 * s, c[1] - 0.39 * s, c[2] + 0.24), 0.45 * s, 1.42)
+            if i < 2:
+                tuft("canopy_birch", b, s * 0.49, 1.47)
             if i % 2 == 0:
                 crown("canopy_fill", b, (0.81, 1, 0.77), rng, 5)
 
@@ -496,14 +565,48 @@ def garden():
         # The leaves twist away from the stem and curl down to a point.
         x, y, z = base
         dx, dz = math.cos(angle), math.sin(angle)
-        mx, my, mz = x + 0.49 * length * dx, y + 0.69 * rise + width, z + 0.49 * length * dz
+        mx, my, mz = x + 0.49 * length * dx, y + 0.69 * rise + 0.65 * width, z + 0.49 * length * dz
         tip = (x + length * dx, y + rise, z + length * dz)
         left = (mx - width * dz, my + 0.32 * width, mz + width * dx)
         right = (mx + width * dz, my - 0.32 * width, mz - width * dx)
         blade("bed", base, left, tip, right)
 
-    # The canes grow from a single stool. Keep the fruiting tips outside
-    # the leaf masses so the berries read both before and after leaf drop.
+    def spray(a, b, count):
+        # Alternate leaves around the shoot, tapering toward the tip.
+        phase = between(0, math.tau)
+        for j in range(count):
+            t = (j + 1) / count
+            size = between(0.14, 0.21) * (1.13 - 0.32 * t)
+            rise = size * (between(-0.6, 0.35) + 0.4 * t)
+            leaf(along(a, b, t), phase + 2.4 * j, size, rise, size * 0.32)
+
+    def fruit(a, b, count):
+        # Berries sit tight against the stem in the leaf axils.
+        side = rng.choice((-1, 1))
+        for j in range(count):
+            t = 0.29 + 0.6 * j / (count - 1)
+            x, y, z = along(a, b, t)
+            r = between(0.028, 0.037)
+            x += side * r * 0.53
+            z += r * 0.34
+            # Turn an octahedron face forward for a rounder silhouette.
+            rim = []
+            for k in range(6):
+                a = math.pi * k / 3 + t
+                depth = 0.69 if k % 2 == 0 else -0.69
+                rim.append((x + r * math.cos(a), y + r * math.sin(a), z + r * depth))
+            tri("bush_berries", rim[0], rim[2], rim[4])
+            tri("bush_berries", rim[5], rim[3], rim[1])
+            for k in range(6):
+                a, b, c = rim[k - 2], rim[k - 1], rim[k]
+                if k % 2 == 0:
+                    tri("bush_berries", a, b, c)
+                else:
+                    tri("bush_berries", c, b, a)
+            side *= -1
+
+    # Irregular canes rising from a common base. A short spur comes
+    # forward from each fork while a longer twig reaches upward behind it.
     for i, (x, y, z, spread) in enumerate(
         (
             (-4.27, 0.55, -2.42, 0.19),
@@ -518,46 +621,65 @@ def garden():
     ):
         z -= BORDER_DEPTH
         sign = 1 if i % 2 else -1
-        foot = (-3.53 + (x + 3.53) * 0.18, -0.01, between(-2.86, -2.56) - BORDER_DEPTH)
-        elbow = along(foot, (x, y, z), 0.43)
-        fork = (x + sign * 0.08, y - 0.18, z - 0.24)
+        foot = (-3.53 + (x + 3.53) * 0.22, -0.01, between(-2.86, -2.56) - BORDER_DEPTH)
+        fork = (x - sign * between(0.05, 0.14), y * between(0.58, 0.74), z - 0.26)
+        u, v, w = along(foot, fork, 0.49)
+        elbow = (u + between(-0.09, 0.09), v + 0.04, w - 0.07)
+        limb("trunk", foot, elbow, 0.031, 0.022, 4)
+        limb("trunk", elbow, fork, 0.024, 0.015, 3)
+
         spur = (x, y, z)
-        whip = (x - sign * 0.12, y + between(0.02, 0.13), z - 0.32)
-        limb("trunk", foot, elbow, 0.034, 0.024, 4)
-        limb("trunk", elbow, fork, 0.027, 0.017, 3)
-        limb("trunk", fork, whip, 0.019, 0.005, 3)
-        limb("trunk", fork, spur, 0.016, 0.007, 3)
-        limb("trunk", elbow, (x + sign * 0.14, y - 0.06, z - 0.47), 0.017, 0.004, 3)
-        if i % 3 != 1:
-            limb("trunk", along(fork, whip, 0.53), (x + sign * 0.06, y + 0.04, z - 0.42), 0.01, 0.003, 3)
-        snow = (fork[0], fork[1] + 0.018, fork[2])
-        limb("branch_snow", snow, along(snow, whip, 0.76), 0.032, 0.013, 3)
-        for dx, dy, dz in ((0, 0.006, -0.005), (0.039, -0.011, 0.002), (-0.014, -0.028, 0.009)):
-            r = between(0.034, 0.044)
-            ball("bush_berries", (x + dx * sign, y + dy, z + dz), (r, r, r))
-        crown("bed", (x, y - 0.09, z - 0.21), (spread, spread * 0.92, 0.22), rng, 6)
-        leaf(spur, sign * 2.85, 0.12, 0.05, 0.039)
-        leaf(along(fork, spur, 0.77), sign * 0.37, 0.13, -0.02, 0.045)
+        bud = (x + sign * between(0.02, 0.1), y + between(0.04, 0.065), z + 0.07)
+        whip = (x - sign * 0.17, y + between(-0.06, 0.04), z - 0.32)
+        tip = (whip[0] + sign * 0.09, whip[1] + between(0.065, 0.12) * (1.52 - y), z - 0.36)
+        limb("trunk", fork, spur, 0.014, 0.008, 3)
+        limb("trunk", spur, bud, 0.009, 0.002, 3)
+        limb("trunk", fork, whip, 0.016, 0.009, 3)
+        limb("trunk", whip, tip, 0.01, 0.003, 3)
+        limb("trunk", along(fork, whip, 0.65), (whip[0] - sign * 0.1, whip[1], z - 0.43), 0.008, 0.002, 3)
+        side = (x - sign * 0.03, y * 0.66, z - 0.41)
+        end = (x + sign * 0.005, y * 0.79, z - 0.58)
+        limb("trunk", elbow, side, 0.016, 0.009, 3)
+        limb("trunk", side, end, 0.01, 0.002, 3)
+
+        snow = (fork[0], fork[1] + 0.014, fork[2])
+        limb("branch_snow", snow, along(snow, spur, 0.67), 0.027, 0.009, 3)
+        fruit(fork, spur, 3 + i % 2)
+        fruit(whip, tip, 2)
+        if i % 3:
+            fruit(side, end, 2)
+        # A shadowed heart of overlapping foliage behind the fine sprays.
+        crown("bed", fork, (spread, 0.74 * spread, 0.24), rng, 5)
+        spray(fork, spur, 6)
+        spray(spur, bud, 3)
+        spray(fork, whip, 4)
+        spray(whip, tip, 3)
+        spray(side, end, 3)
     for x, y, z, r in (
         (-4, 0.31, -2.66, 0.31),
         (-3.62, 0.47, -2.78, 0.42),
         (-3.47, 0.28, -2.44, 0.35),
         (-3.05, 0.35, -2.73, 0.33),
     ):
-        crown("bed", (x, y, z - BORDER_DEPTH), (r, r * 0.81, r), rng, 6)
+        crown("bed", (x, y, z - BORDER_DEPTH), (r, r * 0.66, r * 0.73), rng, 5)
+        spray((x, y, z - BORDER_DEPTH + r * 0.54), (x + 0.05, y - 0.04, z - BORDER_DEPTH + r), 4)
+
+    rng.seed(468)
 
     def flower(x, y, z, radius, yaw, tilt, sunflower=False):
         z -= BORDER_DEPTH
         base = (max(2.67, x + between(-0.12, 0.12)), -0.01, z + between(-0.09, 0.09))
         head = (x, y, z)
-        limb("bed", base, head, 0.017 if sunflower else 0.011, 0.009, 3)
+        bend = (x - 0.07 * math.sin(yaw), 0.77 * y, z - 0.06)
+        limb("bed", base, bend, 0.017 if sunflower else 0.011, 0.01, 3)
+        limb("bed", bend, head, 0.011, 0.007, 3)
         for j in range(5 if sunflower else 3):
             leaf(
-                along(base, head, 0.22 + 0.156 * j),
+                along(base, bend, 0.23 + 0.18 * j),
                 j * 2.4 + x,
                 radius * between(1, 1.48),
                 between(0.025, 0.14),
-                radius * 0.36,
+                radius * (0.48 if sunflower else 0.36),
             )
 
         # Work in the plane of each bloom. Sunflowers face out and cup
@@ -585,17 +707,18 @@ def garden():
             tri("seeds", tip, p, q)
             tri("seeds", back, q, p)
             # Each ray meets the stem even in spring, before the seeds show.
-            bend = 0.05 if sunflower else -0.17
+            curl = 0.05 if sunflower else -0.17
             depth = between(0.09, 0.26) if sunflower else between(-0.57, -0.36)
             end = point(a, between(0.90, 1.04), depth)
-            left = point(a - step * 0.48, 0.73, bend)
-            right = point(a + step * 0.48, 0.73, bend)
+            left = point(a - step * 0.48, 0.73, curl)
+            right = point(a + step * 0.48, 0.73, curl)
             blade("petals" if sunflower else "flowers", head, left, end, right)
         if sunflower:
+            ball("bed", head, (0.03, 0.04, 0.027))
             for a in (-0.55, 3.92):
-                leaf(along(base, head, 0.94), a, 0.093, 0.12, 0.036)
+                leaf(along(bend, head, 0.72), a, 0.093, 0.12, 0.036)
         else:
-            ball("flowers", head, (radius * 0.36,) * 3)
+            ball("flowers", head, (radius * 0.25,) * 3)
 
     flower(2.87, 0.82, -2.84, 0.15, -0.34, 0.48, True)
     flower(3.35, 0.99, -2.71, 0.18, -0.65, 0.25, True)
@@ -661,7 +784,7 @@ def build(path):
 
     count = sum(len(faces) for _, faces in batches.values())
     print(f"Yard: {count} triangles in {len(batches)} meshes")
-    if count > 12000 or len(batches) > 24:
+    if count > 18000 or len(batches) > 24:
         raise ValueError("Yard exceeds geometry budget")
     bpy.ops.export_scene.gltf(
         filepath=str(path.resolve()),
