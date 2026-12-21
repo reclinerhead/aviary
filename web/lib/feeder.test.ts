@@ -756,6 +756,7 @@ describe("alternate plumage", () => {
     { bird: "Dryobates villosus", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Haemorhous mexicanus", forms: ["Male Red", "Male Yellow", "Female"], perch: 0 },
     { bird: "Passer domesticus", forms: ["Male", "Male Breeding", "Female"], perch: 0 },
+    { bird: "Spinus tristis", forms: ["Breeding Male", "Male", "Female"], perch: 0 },
     { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
   ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
     expect(plumageChoices(bird)).toEqual(forms);
@@ -792,6 +793,25 @@ describe("alternate plumage", () => {
     expect(female.marks?.forehead).toBeUndefined();
     expect(female.marks?.rump).toBeUndefined();
     expect(female.colors).toMatchObject({ cheek: "#b19d86", throat: "#cbbda9", breast: "#d3c4ae" });
+  });
+
+  it("keeps the Goldfinch cap on the breeding male alone when textures are unavailable", () => {
+    const bird = "Spinus tristis";
+    const breeding = speciesLook(bird);
+    const male = speciesLook(bird, "Male");
+    const female = speciesLook(bird, "Female");
+    expect(plumageWeights(bird)).toEqual([1, 1, 2]);
+    expect(breeding).toEqual(speciesLook(bird, "Breeding Male"));
+    expect(breeding.marks?.forehead).toBe("#1c1b1e");
+    expect(male.marks?.forehead).toBeUndefined();
+    expect(female.marks?.forehead).toBeUndefined();
+    expect(male.colors.beak).not.toBe(female.colors.beak);
+    const forms = [breeding, male, female];
+    expect(new Set(forms.map((form) => form.colors.back)).size).toBe(3);
+    for (const look of forms) {
+      expect(look.size).toBe(0.85);
+      expect(look.marks?.wingbars).toBeUndefined();
+    }
   });
 
   it("distinguishes the House Sparrow forms even without textures", () => {

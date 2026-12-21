@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { BEAK_MAX_RAD } from "./feeder";
 import { DOWNY, FLICKER, HAIRY, JUNCO, PILEATED, RED_BELLIED, speciesLook } from "./feederSpecies";
 import { woodpeckerFold, woodpeckerPose, wingExtension } from "./woodpecker";
 import { Box3, Group, Mesh, Object3D, Vector3 } from "three";
@@ -95,6 +96,62 @@ describe("House Finch", () => {
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
     scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
     expect(() => cloneBird(scene, sci)).not.toThrow();
+  });
+});
+
+describe("American Goldfinch", () => {
+  const sci = "Spinus tristis";
+
+  it("keeps a compact head above the finch's wrapped breast, slim folds and forked tail", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const gold = cloneBird(scene, sci);
+    const house = cloneBird(scene, "Haemorhous mexicanus");
+    expect(speciesLook(sci).size).toBe(0.85);
+    const head = gold.getObjectByName("head")!;
+    expect(head.scale.y).toBeLessThan(scene.getObjectByName("head")!.scale.y);
+    expect(head.scale.z).toBeLessThan(house.getObjectByName("head")!.scale.z);
+    const second = cloneBird(scene, sci);
+    for (const region of ["cheek", "throat"]) {
+      const part = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      const source = (scene.getObjectByName(part.name) as Mesh).geometry;
+      expect(part.geometry).toBe((second.getObjectByName(part.name) as Mesh).geometry);
+      expect(part.geometry.boundingBox!.min.y).toBeLessThan(source.boundingBox!.min.y);
+      expect(part.geometry.attributes.uv.array).toEqual(source.attributes.uv.array);
+      expect(part.geometry.index!.array).toEqual(source.index!.array);
+    }
+    for (const name of ["body", "tail"]) {
+      for (const part of gold.getObjectByName(name)!.children) {
+        if (!(part instanceof Mesh)) continue;
+        expect(part.geometry).toBe((house.getObjectByName(part.name) as Mesh).geometry);
+      }
+    }
+    for (const side of ["L", "R"]) {
+      const wing = "wing_" + side + "_1";
+      expect(gold.getObjectByName(wing)!.userData.slimFold).toBe(true);
+      expect(scene.getObjectByName(wing)!.userData.slimFold).toBeUndefined();
+    }
+  });
+
+  it("opens both halves of the short, painted cone at a common hinge", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const gold = cloneBird(scene, sci);
+    const sparrow = cloneBird(scene, "Passer domesticus");
+    const upper = gold.getObjectByName("beak_upper") as Mesh;
+    const lower = gold.getObjectByName("beak_lower") as Mesh;
+    for (const bill of [upper, lower]) {
+      expect(bill.geometry).toBe((sparrow.getObjectByName(bill.name) as Mesh).geometry);
+      expect(bill.scale.y).toBeGreaterThan(1);
+      expect(bill.scale.z).toBeLessThan(1);
+    }
+    const tip = (bill: Mesh) => bill.localToWorld(new Vector3(0, 0, bill.geometry.boundingBox!.max.z));
+    expect(tip(upper).y).toBeCloseTo(tip(lower).y);
+    upper.rotation.x = -BEAK_MAX_RAD * 0.3;
+    lower.rotation.x = BEAK_MAX_RAD;
+    expect(upper.getWorldPosition(new Vector3())).toEqual(lower.getWorldPosition(new Vector3()));
+    expect(tip(upper).y - tip(lower).y).toBeGreaterThan(0.07);
+    expect(sparrow.getObjectByName("beak_lower")!.rotation.x).toBeCloseTo(0);
   });
 });
 
