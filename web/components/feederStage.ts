@@ -87,6 +87,17 @@ import {
   type PostGeometry,
 } from "@/lib/feederCritter";
 import { fleePeek, peekPlace, peekPose, planPeek, type PeekEdge, type PeekPlan } from "@/lib/feederPeek";
+import {
+  SHIFT_S,
+  SHIFT_WAIT_S,
+  arrivalProgress,
+  giveWay,
+  halfTurn,
+  landingTurn,
+  veerBack,
+  veerHeading,
+  veerLeft,
+} from "@/lib/feederGiveWay";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
   FAIR,
@@ -224,8 +235,6 @@ const ATTEND_YAW = 1.4;
 const ATTEND_TILT = 0.38;
 const CLING_PECK_BODY = 0.3;
 const CLING_PECK_HEAD = 0.5;
-// A bird put off the cage by a woodpecker waits this long (the woodpecker
-// is on its way in), then takes this long to flutter down to the shelf.
 // What sets the cage swinging (#768), as a push in radians a second for a
 // bird of size 1: landing on it, letting go, changing grip, one bout of
 // pecking; and how far a full gale leans it (#806: less than before, now
@@ -259,8 +268,6 @@ const CLUMP_POOL = 28;
 // and how far a full patch slides before it goes over the edge.
 const DRIFT_CLEAR = 0.34;
 const DRIFT_SLIDE = 0.17;
-const SHIFT_WAIT_S = 1.5;
-const SHIFT_S = 0.9;
 // The folded wing: swept back along the body and a little in toward the
 // tail, stood on edge against the flank, and shortened and narrowed, since
 // rigid plates cannot tuck the way feathers do.
@@ -411,6 +418,14 @@ type Flight = {
   /** A departure over the viewer's head (#848): where `to` is from the
    * camera, kept there each frame, since the camera moves as it leaves. */
   toFromEye?: THREE.Vector3;
+  /** An arrival that lost the suet cage on its way in (#908) and is
+   * bending over to a shelf perch: how far back its first landing place is
+   * from `to`, the stretch of the path (0 to 1) the bend takes, and the
+   * bird's heading, which comes round to a bent path's by degrees. */
+  veer?: { back: THREE.Vector3; from: number; to: number; heading: number };
+  /** An arrival's turn from its heading round to the way its perch faces,
+   * radians (#908, `landingTurn()`). */
+  turn?: number;
 };
 
 // The extra bird has no record, song, or bus events of its own.
@@ -580,6 +595,27 @@ function bezier(f: Flight, u: number, out: THREE.Vector3): THREE.Vector3 {
   );
 }
 
+/** A bird in the air heads the way its path runs from this far behind it
+ * to this far ahead (of the whole path, 0 to 1). */
+const HEADING_SPAN = 0.02;
+
+/** Where a flight has got to at `u` of its path. One bending away from the
+ * suet cage (#908) is still partly on the path it set out on. */
+function flightAt(f: Flight, u: number, out: THREE.Vector3): THREE.Vector3 {
+  bezier(f, u, out);
+  if (f.veer) out.addScaledVector(f.veer.back, veerBack(u, f.veer.from, f.veer.to));
+  return out;
+}
+
+/** The short flutter from the suet cage down to a shelf perch: up off the
+ * wire and out toward the viewer, clear of the shelf's edge. */
+function shiftPath(from: THREE.Vector3, to: THREE.Vector3, into: Flight): Flight {
+  into.from.copy(from);
+  into.ctrl.set((from.x + to.x) / 2 + 0.5, Math.max(from.y, to.y) + 0.35, 0.7);
+  into.to.copy(to);
+  return into;
+}
+
 export class FeederStage {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -634,6 +670,7 @@ export class FeederStage {
   private peeker: Peeker | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private course = { heading: 0, climb: 0, level: 1 };
   private tmpColor = new THREE.Color();
   /** The clear sky for the hour, and the weather over it (#737). */
   private clearSky: Sky | null = null;
@@ -935,8 +972,12 @@ export class FeederStage {
         }
         continue;
       }
-      if (a.phase === "arriving" && a.flight) a.flight.to.copy(p);
-      else if (a.shift) a.shift.to.copy(p);
+      if (a.phase === "arriving" && a.flight) {
+        // One about to give up the cage (#908) still lands on it first.
+        a.flight.to.copy(a.shift ? this.perchPoint(SUET_PERCH, this.tmp) : p);
+        a.flight.veer = undefined;
+        a.shift?.to.copy(p);
+      } else if (a.shift) a.shift.to.copy(p);
       else if (a.phase !== "leaving") {
         a.root.position.copy(p);
         a.yaw = this.perchYaw(a.bird.perch);
@@ -1125,20 +1166,40 @@ export class FeederStage {
   }
 
   /** A bird gives up the suet cage to a woodpecker and goes down to the
-   * shelf perch it has been given (#762). Its song, if it is in one, goes on. */
+   * shelf perch it has been given (#762). Its song, if it is in one, goes on.
+   * A bird on the cage waits a moment and flutters down. One still flying
+   * in (#908) never jumps to the shelf: well out, it bends its flight over
+   * to it; nearly at the cage, it lands there first and flutters down. */
   move(bird: FeederBird): void {
     const a = this.actors.get(bird.species_sci);
     if (!a || a.phase === "leaving") return;
     a.bird = bird;
     const to = this.perchPoint(bird.perch, new THREE.Vector3());
+    let waitS = SHIFT_WAIT_S;
     if (a.phase === "arriving" && a.flight) {
-      a.flight.to.copy(to);
-      return;
+      const f = a.flight;
+      const plan = giveWay(a.t, f.durationS);
+      if (plan.kind === "veer") {
+        // In the air, its landing place moves over little by little, and
+        // its heading comes round from the one it has now.
+        const heading = this.courseAt(f, plan.from).heading;
+        const back = f.to.clone().sub(to);
+        f.to.copy(to);
+        f.veer = { back, from: plan.from, to: plan.to, heading };
+        return;
+      }
+      if (plan.kind === "aim") {
+        // Not yet taken off: it sets out for the shelf from the start.
+        f.ctrl.add(to).sub(f.to);
+        f.to.copy(to);
+        return;
+      }
+      // It lands on the cage, and its wait there starts when it does.
+      waitS = plan.holdS;
     }
     const from = a.root.position.clone();
-    const ctrl = new THREE.Vector3((from.x + to.x) / 2 + 0.5, Math.max(from.y, to.y) + 0.35, 0.7);
-    a.shift = { from, ctrl, to, durationS: SHIFT_S };
-    a.shiftT = -SHIFT_WAIT_S;
+    a.shift = shiftPath(from, to, { from, ctrl: new THREE.Vector3(), to, durationS: SHIFT_S });
+    a.shiftT = -waitS;
   }
 
   /** The bird heard again keeps its perch; only its record moves on. */
@@ -2021,6 +2082,20 @@ export class FeederStage {
     this.renderer.dispose();
   }
 
+  /** Which way a flight runs at `u` of its path: its heading over the
+   * ground, its climb (the rise in a unit of path), and how much of its
+   * run is over the ground (1) and how much is climb or drop (0). The
+   * answer is one object, written afresh by each call. */
+  private courseAt(f: Flight, u: number): { heading: number; climb: number; level: number } {
+    const ahead = flightAt(f, Math.min(1, u + HEADING_SPAN), this.tmp);
+    const behind = flightAt(f, Math.max(0, u - HEADING_SPAN), this.tmp2);
+    const run = Math.max(0.001, ahead.distanceTo(behind));
+    this.course.heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
+    this.course.climb = (ahead.y - behind.y) / run;
+    this.course.level = Math.hypot(ahead.x - behind.x, ahead.z - behind.z) / run;
+    return this.course;
+  }
+
   /** The far end of a flight to or from `perch`, and the point the path
    * bends through beside the perch. Birds come and go at every angle to
    * the viewer: across the screen from either side, small out of the
@@ -2105,21 +2180,39 @@ export class FeederStage {
       // Arrivals brake into the perch; departures gather speed.
       // One leaving over the viewer's head speeds up less, so the close
       // pass lasts long enough to see (#848).
-      const u = arriving ? 1 - Math.pow(1 - raw, 2.4) : Math.pow(raw, f.toFromEye ? 1.7 : 2.2);
-      bezier(f, u, a.root.position);
-      const ahead = bezier(f, Math.min(1, u + 0.02), this.tmp);
-      const behind = bezier(f, Math.max(0, u - 0.02), this.tmp2);
-      const heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
-      const climb = (ahead.y - behind.y) / Math.max(0.001, ahead.distanceTo(behind));
+      const u = arriving ? arrivalProgress(raw) : Math.pow(raw, f.toFromEye ? 1.7 : 2.2);
+      flightAt(f, u, a.root.position);
+      const course = this.courseAt(f, u);
+      const climb = course.climb;
+      let heading = course.heading;
+      if (f.veer) {
+        // A bent path may drop steeply for a moment, where its heading
+        // swings about: the bird's own comes round to it by degrees (#908).
+        heading = f.veer.heading = veerHeading(f.veer.heading, heading, course.level, dt);
+      }
       if (arriving) {
         // A swooping bird holds its line longer before it flares to land.
         const flareFrom = a.swoop ? 0.72 : 0.5;
         const flare = smooth(clamp01((raw - flareFrom) / (1 - flareFrom)));
-        a.yaw = lerpAngle(heading, this.perchYaw(a.bird.perch), flare);
+        // Where this flight ends: a bird that will give up the cage once
+        // it has landed there (#908) has a shelf perch in its record.
+        const onto = a.shift ? SUET_PERCH : a.bird.perch;
+        let yawTo = this.perchYaw(onto);
+        let legsTo = onto === SUET_PERCH ? CLING_LEGS : -0.35;
+        if (f.veer) {
+          // Bending away from the cage, it stops shaping to land on it.
+          const cage = veerLeft(u, f.veer.from, f.veer.to);
+          yawTo = lerpAngle(yawTo, this.perchYaw(SUET_PERCH), cage);
+          legsTo = lerp(legsTo, CLING_LEGS, cage);
+        }
+        // It turns to its perch the short way round, and keeps to that way
+        // however its heading swings (#908).
+        f.turn = landingTurn(f.turn, heading, yawTo, flare > 0);
+        a.yaw = halfTurn(heading + f.turn * flare);
         bodyPitch = lerp(-climb * 0.6 - 0.1, -0.85, flare);
         headPitch = lerp(0.1, 0.6, flare);
         tailPitch = lerp(0, -0.5, flare);
-        legSwing = lerp(1.25, a.bird.perch === SUET_PERCH ? CLING_LEGS : -0.35, flare);
+        legSwing = lerp(1.25, legsTo, flare);
         flapAmp = lerp(0.95, 1.2, flare);
         flapHz = lerp(7, 11, flare);
         // Mid-approach the bird sets its wings and glides.
@@ -2160,8 +2253,12 @@ export class FeederStage {
       let scramble = 0;
       let clear = 0;
       if (a.shift) {
+        const held = a.shiftT < 0;
         a.shiftT += dt;
         if (a.shiftT >= 0) {
+          // It goes from where it is now: the cage has swung since the
+          // woodpecker was heard, and the bird may have landed since (#908).
+          if (held) shiftPath(a.root.position, a.shift.to, a.shift);
           if (a.grip) {
             this.pushCage(PUSH_LEAVE * a.size);
             a.grip = null;
@@ -2859,6 +2956,13 @@ export class FeederStage {
       } else {
         const perch = perchAt(this.layout, a.bird.perch);
         this.tmp.set(perch.x, perch.y - 0.2, PERCH_Z + 0.1);
+        if (a.shift) {
+          // Giving up the cage (#908): its name stays over the cage until
+          // the bird lets go, and goes down to the shelf with it.
+          const down = smooth(clamp01(a.shiftT / a.shift.durationS));
+          this.tmp2.set(this.layout.cage.x, this.layout.cage.y + CAGE_SIZE / 2 + 0.3, CAGE_Z);
+          this.tmp.lerpVectors(this.tmp2, this.tmp, down);
+        }
       }
       this.tmp.project(this.camera);
       if (!a.labelW) {
