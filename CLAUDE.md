@@ -8,8 +8,6 @@ Notes for coding agents working in this repo. Todd's global instructions (issues
 
 In the primary Claude Code chat, use the shared coordinator and specialist guidance above. Delegate to `bird-artist` (High), `animator` (High), `web-developer` (Medium) and `qa-engineer` (Medium) from `.claude/agents/`. A specialist only performs its assigned task. Use a separate Git worktree for each independent change and leave other agents’ worktrees alone. Follow Todd’s existing Claude issue, branch and PR workflow.
 
-In Claude Code the specialists also go by name: **Indigo** is the Bird Artist, **Swift** the Animator, **Weaver** the Web Developer and **Phoebe** the QA Engineer. When Todd asks for one by name, delegate to that specialist, and use the names when reporting who is doing what. They are nicknames only: the agent IDs, file names and role titles stay as they are. A species keeps its own name, so “the phoebe” or “an Indigo Bunting” is still a bird.
-
 ## Read first
 
 - [`TechnicalGuide.md`](TechnicalGuide.md) is the hub of the technical guide. Read it, then the spoke under `docs/guide/` for the component you are touching. Update the spoke in the same PR as the code.

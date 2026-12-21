@@ -6,7 +6,7 @@ The living record of how the Aviary is built and why. It describes the current s
 
 For Codex and Claude Code, [AGENTS.md](AGENTS.md) describes how the coordinator assigns the Bird Artist, Animator, Web Developer and QA Engineer, keeps parallel edits in separate worktrees and reviews the combined result. [CLAUDE.md](CLAUDE.md) holds the shared repository rules.
 
-Claude Code imports the coordinator guidance from AGENTS.md. The project agents in `.claude/agents/` read their role instructions from `.codex/agents/`. Keep the two sets of descriptions and effort levels in sync. In Claude Code the specialists also go by nicknames, listed in CLAUDE.md. For a new Claude checkout, set `"effortLevel": "medium"` in the local `.claude/settings.local.json` for the coordinator. Keep permissions and machine settings untracked.
+Claude Code imports the coordinator guidance from AGENTS.md. The project agents in `.claude/agents/` read their role instructions from `.codex/agents/`. Keep the two sets of descriptions and effort levels in sync. The specialists also go by nicknames, listed in AGENTS.md and the same in both tools. For a new Claude checkout, set `"effortLevel": "medium"` in the local `.claude/settings.local.json` for the coordinator. Keep permissions and machine settings untracked.
 
 ## What the Aviary is
 

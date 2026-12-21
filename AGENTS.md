@@ -13,12 +13,14 @@ The primary Codex or Claude Code chat is the Aviary Coordinator. Own the plan, d
 
 Use Medium reasoning effort for the Coordinator, Web Developer and QA Engineer, and High for the Bird Artist and Animator. When delegating to a general subagent, set the matching effort explicitly if supported.
 
-| Agent | Responsibility |
-| --- | --- |
-| [Bird Artist](.codex/agents/bird_artist.toml) (`bird_artist`) | Painted plumage, feathers, markings, plumage variants, Looks notes, visual comparisons and downloadable species cards |
-| [Animator](.codex/agents/animator.toml) (`animator`) | 3D models, species shape, poses, flight and movement of birds and animals, Moves notes and motion previews |
-| [Web Developer](.codex/agents/web_developer.toml) (`web_developer`) | Site behavior, Species and Feeder controls, playback, accessibility and responsive layouts |
-| [QA Engineer](.codex/agents/qa_engineer.toml) (`qa_engineer`) | Independent review, regression tests, browser checks and mobile performance |
+| Name | Agent | Responsibility |
+| --- | --- | --- |
+| Indigo | [Bird Artist](.codex/agents/bird_artist.toml) (`bird_artist`) | Painted plumage, feathers, markings, plumage variants, Looks notes, visual comparisons and downloadable species cards |
+| Swift | [Animator](.codex/agents/animator.toml) (`animator`) | 3D models, species shape, poses, flight and movement of birds and animals, Moves notes and motion previews |
+| Weaver | [Web Developer](.codex/agents/web_developer.toml) (`web_developer`) | Site behavior, Species and Feeder controls, playback, accessibility and responsive layouts |
+| Phoebe | [QA Engineer](.codex/agents/qa_engineer.toml) (`qa_engineer`) | Independent review, regression tests, browser checks and mobile performance |
+
+Each specialist also goes by the name in the table. When the user asks for one by name, delegate to that specialist, and use the names when reporting who is doing what. They are nicknames only: the agent IDs, file names and role titles stay as they are. A species keeps its own name, so “the phoebe” or “an Indigo Bunting” is still a bird.
 
 Use these project roles when available. If a client only supports general subagents or a worktree predates these files, supply the coordinator guidance and matching role instructions in the assignment. If delegation is unavailable, follow the same responsibilities in sequence and say so. The coordinator owns work outside these specialties.
 
