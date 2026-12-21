@@ -50,12 +50,13 @@ yarn-error.log*
 
 # Local machine config and secrets
 .claude/
-# Share only the three Aviary role definitions. Keep local settings private.
+# Share only the four Aviary role definitions. Keep local settings private.
 !/.claude/
 /.claude/*
 !/.claude/agents/
 /.claude/agents/*
 !/.claude/agents/bird-artist.md
+!/.claude/agents/animator.md
 !/.claude/agents/web-developer.md
 !/.claude/agents/qa-engineer.md
 .env*
