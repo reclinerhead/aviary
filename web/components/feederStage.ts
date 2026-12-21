@@ -122,6 +122,7 @@ import {
 } from "@/lib/feederSnow";
 import {
   FLY_SHAPES,
+  PAINTED_SHAPES,
   MARK_PREFIX,
   PAINT_FILES,
   REGIONS,
@@ -837,6 +838,10 @@ export class FeederStage {
       return;
     }
     this.model = gltf.scene.getObjectByName("bird") ?? gltf.scene;
+    // A painted flier heard before its painting had come (#909) flies now.
+    const held = this.flyWaiting;
+    this.flyWaiting = [];
+    for (const w of held) this.flyover(w.bird, w.caption, w.seed, w.opts);
   }
 
   /** Fetch the ground birds' models (#794). The scene never waits on them:
@@ -1525,7 +1530,10 @@ export class FeederStage {
     const kind = flyKind(bird.species_sci);
     if (!kind) return null;
     const source = this.flierModels.get(kind.shape);
-    if (!source) {
+    // A painted flier (#909) waits for its painting as well as its model:
+    // the paintings come with load(), which sets the songbird last.
+    const unpainted = PAINTED_SHAPES.includes(kind.shape) && !this.model;
+    if (!source || unpainted) {
       this.flyWaiting.push({ bird, caption, seed, opts });
       return null;
     }
