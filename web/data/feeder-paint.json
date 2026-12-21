@@ -43,6 +43,19 @@
     }
   },
   "Cyanocitta cristata": "blue-jay.png",
+  "Dryobates pubescens": {
+    "forms": {
+      "male": {
+        "paint": "downy-woodpecker-male.png"
+      },
+      "female": {
+        "paint": "downy-woodpecker-female.png",
+        "marks": {
+          "nape": null
+        }
+      }
+    }
+  },
   "Dryocopus pileatus": "pileated-woodpecker.png",
   "Haemorhous mexicanus": {
     "forms": {

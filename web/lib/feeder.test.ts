@@ -623,6 +623,7 @@ describe("alternate plumage", () => {
 
   it.each([
     { bird: "Colaptes auratus", forms: ["yellow-shafted", "red-shafted"], perch: SUET_PERCH },
+    { bird: "Dryobates pubescens", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Haemorhous mexicanus", forms: ["Male Red", "Male Yellow", "Female"], perch: 0 },
     { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
   ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
@@ -723,6 +724,29 @@ describe("speciesLook", () => {
       if (suetAppeal(other) === 2) expect(speciesLook(other).size, other).toBeLessThanOrEqual(look.size!);
     }
     expect(hearBird([], heard(sci, 100)).birds[0].perch).toBe(SUET_PERCH);
+  });
+
+  it("paints a male and a female Downy Woodpecker, the smallest woodpecker at the feeder", () => {
+    const sci = "Dryobates pubescens";
+    const male = speciesLook(sci);
+    const female = speciesLook(sci, "female");
+    expect(plumageChoices(sci)).toEqual(["male", "female"]);
+    expect(plumageWeights(sci)).toEqual([1, 1]);
+    expect(speciesLook(sci, "male")).toEqual(male);
+    expect(male).toMatchObject({ paint: "downy-woodpecker-male.png", size: 0.9, crest: false });
+    expect(female).toMatchObject({ paint: "downy-woodpecker-female.png", size: 0.9, crest: false });
+    // Only the red at the back of the crown tells them apart.
+    const { nape, ...shared } = male.marks!;
+    expect(nape).toBe("#d42a2a");
+    expect(female.marks).toEqual(shared);
+    expect(female.marks).not.toHaveProperty("nape");
+    expect(female.colors).toEqual(male.colors);
+    for (const other of DRESSED_SPECIES) {
+      if (suetAppeal(other) === 2) expect(speciesLook(other).size, other).toBeGreaterThanOrEqual(male.size!);
+    }
+    // A titmouse's size, and well under the Hairy Woodpecker it is taken for.
+    expect(male.size).toBe(speciesLook("Baeolophus bicolor").size);
+    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeLessThan(0.75);
   });
 
   it("dresses a known species and leaves a stranger plain", () => {

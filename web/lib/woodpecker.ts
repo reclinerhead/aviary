@@ -1,5 +1,5 @@
 import { BufferGeometry, MathUtils, Mesh, type Object3D } from "three";
-import { FLICKER, PILEATED, RED_BELLIED } from "./feederSpecies";
+import { DOWNY, FLICKER, PILEATED, RED_BELLIED } from "./feederSpecies";
 
 // Pitch offsets from the shared songbird, in radians. The Red-bellied
 // Woodpecker needs less of a forward dip to reach the seed with its bill.
@@ -8,9 +8,14 @@ const redBellied = { body: -0.21, head: 0.155, peck: -0.25 };
 // The Pileated stands taller still, on a long neck behind a longer bill.
 const pileated = { body: -0.3, head: 0.2, peck: -0.3 };
 
+// The Downy stands like the Red-bellied, but behind a bill so short that
+// it needs the shared songbird's whole dip to reach the seed.
+const downy = { body: -0.21, head: 0.155, peck: 0 };
+
 export function woodpeckerPose(species: string) {
   if (species === RED_BELLIED) return redBellied;
   if (species === PILEATED) return pileated;
+  if (species === DOWNY) return downy;
   if (species === FLICKER) return flicker;
 }
 
@@ -229,9 +234,11 @@ export function woodpeckerFold(arm: Object3D, wrist: Object3D, fold: number): vo
 
 export function shapeWoodpecker(model: Object3D, species: string): void {
   const crested = species === PILEATED;
-  // The Pileated is built like the Red-bellied Woodpecker: the same
-  // eight columns of feather, the same reshaped head and the same fold.
-  const barred = species === RED_BELLIED || crested;
+  const small = species === DOWNY;
+  // The Pileated and the Downy are built like the Red-bellied Woodpecker:
+  // the same eight columns of feather, the same reshaped head and the
+  // same fold. The Downy shares its cached meshes outright.
+  const barred = species === RED_BELLIED || crested || small;
   const cache = crested ? pileatedCache : barred ? barredCache : flickerCache;
   const extension = { value: 0, barred };
   extensions.set(model, extension);
@@ -249,6 +256,8 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
       // The bill inherits the head scale. Preserve both its dimensions
       // and the distance from the hinge to the front of the face.
       if (crested) bill.scale.set(1.2, 1.3, 1.95).divideScalar(headSize);
+      // The Downy's is a dainty chisel, a third the length of its head.
+      else if (small) bill.scale.set(0.85, 0.85, 0.92).divideScalar(headSize);
       else bill.scale.set(1.05, 1.04, 1.83).divideScalar(headSize);
       bill.position.z = faceFront - (faceFront - bill.position.z) / headSize;
     } else bill.scale.set(0.99, 0.83, 1.72);
@@ -261,7 +270,7 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
     head.position.z += barred ? 0.08 : 0.058;
   }
   const tail = model.getObjectByName("tail");
-  if (tail && !barred) tail.scale.z = 0.9;
+  if (tail && (!barred || small)) tail.scale.z = 0.9;
   if (barred) {
     for (const part of model.getObjectByName("body")?.children ?? []) {
       if (!(part instanceof Mesh)) continue;
