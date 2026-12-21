@@ -87,7 +87,7 @@ import {
   type FlyPlan,
 } from "@/lib/feederFlyover";
 import { dayOfYear, skyAtHour } from "@/lib/feederSky";
-import { BUILT_IN_SEASONS, FEEDER_SNOW, seasonTempF, yardOn } from "@/lib/feederYard";
+import { BUILT_IN_SEASONS, FEEDER_SNOW, madeUpTempF, yardOn } from "@/lib/feederYard";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
 import { playClink, playDrip, playTick, Rain } from "./feederAmbient";
@@ -1594,10 +1594,9 @@ export function FeederScene({
       const nowS = Math.floor(Date.now() / 1000);
       let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather(demoWx) : sceneWeather(current, nowS);
       // The samples are winter's. Out of the snowy season a made-up day
-      // that is not snowing reads the season's own temperature, a little
-      // under it when the sun is not out.
+      // that is not snowing reads the season's own temperature.
       if ((wx || isDemo) && !snowySeason && w.falling !== "snow") {
-        w = { ...w, tempF: seasonTempF(madeUpDay) - (w.cloud > 0.5 || w.haze > 0.5 ? 6 : 0) };
+        w = { ...w, tempF: madeUpTempF(madeUpDay, w.cloud > 0.5 || w.haze > 0.5) };
       }
       if (temp !== null) w = { ...w, tempF: temp };
       if (windMph !== null) w = { ...w, wind: windFromMph(windMph) };

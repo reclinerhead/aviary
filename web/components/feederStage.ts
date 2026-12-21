@@ -837,8 +837,9 @@ export class FeederStage {
   /** Fetch the modelled yard and its seasons (#918) and draw it in place
    * of the built-in one. The scene never waits on it, and anything short
    * of a whole, usable pair (yesterday's files, a failed fetch, a table
-   * that does not check, a material the table gives no colour) throws and
-   * leaves the built-in yard standing. */
+   * that does not check, a material the table gives no colour, a part the
+   * table shows that the model lacks) throws and leaves the built-in yard
+   * standing. */
   async loadYard(modelUrl: string = YARD_MODEL_URL, seasonsUrl: string = YARD_SEASONS_URL): Promise<void> {
     const answer = await fetch(seasonsUrl);
     if (!answer.ok) throw new Error(`yard seasons: ${answer.status}`);
@@ -858,7 +859,16 @@ export class FeederStage {
     });
     for (const mesh of meshes) {
       const name = Array.isArray(mesh.material) ? "" : mesh.material.name;
-      if (!(name in colors)) throw new Error(`yard model: the seasons give no colour for "${name}"`);
+      if (!Object.prototype.hasOwnProperty.call(colors, name)) {
+        throw new Error(`yard model: the seasons give no colour for "${name}"`);
+      }
+    }
+    // A part the table shows and hides is one node of the model, found by
+    // its name (a parent hides its children with it). One the model lacks
+    // would be a season that never changes, so the pair is refused.
+    const switching = partsThatSwitch(table);
+    for (const name of switching) {
+      if (name !== FEEDER_SNOW && !parts.has(name)) throw new Error(`yard model: no part named "${name}"`);
     }
     root.updateMatrixWorld(true);
     const box = new THREE.Box3();
@@ -883,7 +893,7 @@ export class FeederStage {
     this.scene.remove(old.group);
     old.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     for (const material of old.materials.values()) material.dispose();
-    this.yard = { group: root, materials, parts, table, switching: partsThatSwitch(table) };
+    this.yard = { group: root, materials, parts, table, switching };
     this.scene.add(root);
     this.applyYard();
   }

@@ -72,8 +72,8 @@ export function seasonIn(raw: string | null | undefined): SeasonName | null {
 /** The day a review switch asks for: `?day=` (1 to 365) wins over
  * `?season=`; null when neither says anything usable. */
 export function yardDayIn(day: string | null | undefined, season: string | null | undefined): number | null {
-  const n = Number(day);
-  if (day && Number.isInteger(n) && n >= 1 && n <= YEAR_DAYS) return n;
+  const n = /^\d{1,3}$/.test(day ?? "") ? Number(day) : 0;
+  if (n >= 1 && n <= YEAR_DAYS) return n;
   const named = seasonIn(season);
   return named ? SEASON_DAYS[named] : null;
 }
@@ -170,6 +170,14 @@ export function yardOn(table: SeasonTable, day: number): YardLook {
  * its own reading. */
 export function seasonTempF(day: number): number {
   return Math.round(52 - 28 * Math.cos((2 * Math.PI * (dayIn(day) - 20)) / YEAR_DAYS));
+}
+
+/** What the thermometer reads on a made-up day outside the snowy season:
+ * the season's temperature, 6 degrees under it when the sun is not out
+ * (cloud, fog), and never under 34, because at 33 the thermometer wears a
+ * cap of snow (lib/feederWeather.ts) and the yard has none. */
+export function madeUpTempF(day: number, dull: boolean): number {
+  return Math.max(34, seasonTempF(day) - (dull ? 6 : 0));
 }
 
 // --- The yard the stage draws in code ---------------------------------------

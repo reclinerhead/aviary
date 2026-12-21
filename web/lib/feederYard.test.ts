@@ -8,6 +8,7 @@ import {
   FEEDER_SNOW,
   SEASON_DAYS,
   SEASON_NAMES,
+  madeUpTempF,
   partsThatSwitch,
   seasonIn,
   seasonTempF,
@@ -147,6 +148,8 @@ describe("the switches", () => {
     expect(yardDayIn("0", "spring")).toBe(SEASON_DAYS.spring);
     expect(yardDayIn("366", null)).toBeNull();
     expect(yardDayIn("12.5", null)).toBeNull();
+    // Whole days in plain digits only.
+    for (const odd of ["1e2", "0x10", " 7 ", "+7", "0007"]) expect(yardDayIn(odd, null)).toBeNull();
     expect(yardDayIn("soon", "later")).toBeNull();
     expect(yardDayIn(null, null)).toBeNull();
   });
@@ -204,6 +207,63 @@ describe("the built-in yard's seasons", () => {
       expect(Object.keys(colors).sort()).toEqual([...materials].sort());
       for (const hex of Object.values(colors)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
     }
+  });
+});
+
+describe("madeUpTempF", () => {
+  it("is the season's temperature, a little under it when the sun is not out", () => {
+    expect(madeUpTempF(SEASON_DAYS.summer, false)).toBe(80);
+    expect(madeUpTempF(SEASON_DAYS.summer, true)).toBe(74);
+  });
+
+  it("never reads cold enough for the thermometer's snow cap on a yard with no snow", () => {
+    for (let day = 1; day <= 365; day++) {
+      if (yardOn(BUILT_IN_SEASONS, day).show.has(FEEDER_SNOW)) continue;
+      expect(madeUpTempF(day, true)).toBeGreaterThanOrEqual(34);
+    }
+  });
+});
+
+describe("ranges that touch, last a day, or leave a day between", () => {
+  const table = (extra: ReturnType<typeof look>[]) => seasonsFrom({ seasons: [...four(), ...extra] })!;
+
+  it("takes a look that starts the day after another ends, with nothing blended", () => {
+    const t = table([look("thaw", 65, 80, "#aaaa88")]);
+    expect(yardOn(t, 64).colors.ground).toBe("#ffffff");
+    expect(yardOn(t, 65).colors.ground).toBe("#aaaa88");
+    expect(yardOn(t, 64).show.has("snow_caps")).toBe(true);
+    expect(yardOn(t, 65).show.has("snow_caps")).toBe(false);
+  });
+
+  it("takes a look that lasts one day", () => {
+    const t = table([look("first_frost", 320, 320, "#c0c0c0")]);
+    expect(yardOn(t, 320).colors.ground).toBe("#c0c0c0");
+    expect(yardOn(t, 319).colors.ground).not.toBe("#c0c0c0");
+    expect(yardOn(t, 321).colors.ground).not.toBe("#c0c0c0");
+  });
+
+  it("blends across a single day left between two looks", () => {
+    // Thaw ends on day 108, spring starts on 110: day 109 is half of each.
+    const t = table([look("thaw", 80, 108, "#000000")]);
+    expect(yardOn(t, 109).colors.ground).toBe("#008000");
+  });
+
+  it("blends across the New Year when the gap is there", () => {
+    const seasons = [
+      look("winter", 5, 64, "#ffffff", ["snow_caps"]),
+      look("spring", 110, 151, "#00ff00"),
+      look("summer", 171, 248, "#008000"),
+      look("fall", 274, 309, "#804000"),
+      look("first_snow", 340, 361, "#000000", ["snow_caps"]),
+    ];
+    const t = seasonsFrom({ seasons })!;
+    // Day 361 to day 5 is nine days: 365 is four ninths of the way, 1 five ninths.
+    expect(yardOn(t, 361).colors.ground).toBe("#000000");
+    expect(yardOn(t, 5).colors.ground).toBe("#ffffff");
+    const before = parseInt(yardOn(t, 365).colors.ground.slice(1, 3), 16);
+    const after = parseInt(yardOn(t, 1).colors.ground.slice(1, 3), 16);
+    expect(before).toBe(Math.round((255 * 4) / 9));
+    expect(after).toBe(Math.round((255 * 5) / 9));
   });
 });
 
