@@ -35,27 +35,29 @@ const headSize = 0.9;
 const faceFront = 0.305; // -HEAD_Y + FACE_FRONT in bird.py
 
 // Lower edge of each cross-section in bird.py's head_mesh, from nape
-// to bill. Each row maps the songbird's (forward, height) to the
-// Red-bellied Woodpecker's. Interpolate for marks between sections.
+// to bill. Pairs of (forward, height) for the songbird, the Red-bellied
+// and the Flicker. The Flicker's throat meets a fuller breast. Interpolate
+// for fallback marks between sections.
 const throat = [
-  [-0.110, 0.080, -0.153, -0.020],
-  [-0.09875, 0.02818, -0.145, -0.046],
-  [-0.080, -0.02789, -0.122, -0.082],
-  [-0.053125, -0.05104, -0.088, -0.115],
-  [-0.020, -0.06193, -0.043, -0.132],
-  [0.018125, -0.06952, 0.015, -0.149],
-  [0.060, -0.07164, 0.061, -0.145],
-  [0.105, -0.06947, 0.116, -0.122],
-  [0.150, -0.06183, 0.134, -0.085],
-  [0.1925, -0.04720, 0.164, -0.045],
-  [0.230, -0.02769, 0.197, -0.010],
-  [0.258438, -0.00482, 0.227, 0.014],
-  [0.280, 0.02115, 0.257, 0.031],
-  [0.295625, 0.05363, 0.287, 0.055],
-  [faceFront, 0.080, faceFront, 0.080],
+  [-0.110, 0.080, -0.153, -0.020, -0.161, -0.025],
+  [-0.09875, 0.02818, -0.145, -0.046, -0.151, -0.050],
+  [-0.080, -0.02789, -0.122, -0.082, -0.128, -0.080],
+  [-0.053125, -0.05104, -0.088, -0.115, -0.084, -0.119],
+  [-0.020, -0.06193, -0.043, -0.132, -0.037, -0.144],
+  [0.018125, -0.06952, 0.015, -0.149, 0.020, -0.164],
+  [0.060, -0.07164, 0.061, -0.145, 0.079, -0.171],
+  [0.105, -0.06947, 0.116, -0.122, 0.115, -0.151],
+  [0.150, -0.06183, 0.134, -0.085, 0.149, -0.113],
+  [0.1925, -0.04720, 0.164, -0.045, 0.183, -0.062],
+  [0.230, -0.02769, 0.197, -0.010, 0.205, -0.021],
+  [0.258438, -0.00482, 0.227, 0.014, 0.236, 0.010],
+  [0.280, 0.02115, 0.257, 0.031, 0.264, 0.030],
+  [0.295625, 0.05363, 0.287, 0.055, 0.286, 0.047],
+  [faceFront, 0.080, faceFront, 0.080, faceFront, 0.080],
 ];
 
-function shapeHead(source: BufferGeometry): BufferGeometry {
+function shapeHead(source: BufferGeometry, barred: boolean): BufferGeometry {
+  const column = barred ? 2 : 4;
   const g = source.clone();
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -65,11 +67,22 @@ function shapeHead(source: BufferGeometry): BufferGeometry {
     const a = throat[j - 1], b = throat[j];
     const t = MathUtils.clamp((z - a[0]) / (b[0] - a[0]), 0, 1);
     const low = MathUtils.lerp(a[1], b[1], t);
-    const forward = MathUtils.lerp(a[2], b[2], t);
-    const height = MathUtils.lerp(a[3], b[3], t);
+    const forward = MathUtils.lerp(a[column], b[column], t);
+    const height = MathUtils.lerp(a[column + 1], b[column + 1], t);
+    const under = 1 - MathUtils.smoothstep(y, low, barred ? 0.103 : 0.105);
+    if (!barred) {
+      // Sweep the nape into the shoulders and lower the dome behind the
+      // eye. Keep the lores and both hinges in place.
+      const nape = (1 - MathUtils.smoothstep(z, -0.12, 0.113)) * (1 - under);
+      const top = MathUtils.smoothstep(y, 0.166, 0.253);
+      p.setXYZ(i,
+        x * (1 - 0.1 * under - 0.06 * top),
+        y + (height - low) * under - 0.021 * top - 0.094 * nape,
+        z + (forward - z) * under - 0.056 * nape);
+      continue;
+    }
     // Ease the throat into the cheeks below the eyes. Carry the red
     // nape down to the shoulder and flatten the top of the crown.
-    const under = 1 - MathUtils.smoothstep(y, low, 0.103);
     const nape = (1 - MathUtils.smoothstep(z, -0.117, -0.004)) * (1 - under);
     const top = MathUtils.smoothstep(y, 0.142, 0.244);
     p.setXYZ(i,
@@ -94,18 +107,18 @@ function taperNeck(g: BufferGeometry): void {
 
 // bird.py's EYE from the neck joint: out to the side, up and forward.
 const eyeAt = [0.14, 0.129, 0.185];
-const pupil = 0.56;
 
-// The Pileated's eye is a small dark pupil in a pale iris, which is
-// painted round it. Draw each dome and its glint in toward its middle,
-// and stand them a little further out so the pupil stays proud of the face.
-function smallEyes(source: BufferGeometry): BufferGeometry {
+// Shrink both domes about their painted irises. Stand the Pileated's
+// small pupil clear of the face and tuck the Flicker's glint into its eye.
+function smallEyes(source: BufferGeometry, crested: boolean, glint: boolean): BufferGeometry {
+  const pupil = crested ? 0.56 : 0.85;
+  const offset = crested ? 0.004 : glint ? -0.003 : 0;
   const g = source.clone();
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i);
     p.setXYZ(i,
-      Math.sign(x) * (eyeAt[0] + 0.004 + (Math.abs(x) - eyeAt[0]) * pupil),
+      Math.sign(x) * (eyeAt[0] + offset + (Math.abs(x) - eyeAt[0]) * pupil),
       eyeAt[1] + (p.getY(i) - eyeAt[1]) * pupil,
       eyeAt[2] + (p.getZ(i) - eyeAt[2]) * pupil);
   }
@@ -286,7 +299,7 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
   const head = model.getObjectByName("head");
   if (head) {
     if (barred) head.scale.set(0.87, 0.945, 1.03).multiplyScalar(headSize);
-    else head.scale.set(0.93, 0.97, 1.02);
+    else head.scale.set(0.86, 0.97, 1.02);
     head.position.y += barred ? 0.038 : 0.055;
     head.position.z += barred ? 0.08 : 0.058;
   }
@@ -300,21 +313,23 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
       else part.scale.set(0.94, 0.965, 1);
     }
   }
+  // The marks each species falls back on follow its head's new shape.
+  const marks = crested ? ["mark_eyestripe", "mark_eyebrow", "mark_moustache"]
+    : barred ? ["mark_forehead", "mark_nape"] : ["mark_moustache", "mark_nape"];
+  const headParts = ["crown", "cheek", "throat", ...marks];
   model.traverse((mesh) => {
     if (!(mesh instanceof Mesh)) return;
     const name = mesh.material.name;
-    // The marks each species falls back on follow its head's new shape.
-    const marks = crested ? ["mark_eyestripe", "mark_eyebrow", "mark_moustache"] : ["mark_forehead", "mark_nape"];
-    const profile = barred && ["crown", "cheek", "throat", ...marks].includes(name);
-    const eye = crested && (name === "eye" || name === "glint");
+    const profile = headParts.includes(name);
+    const eye = (crested || !barred) && (name === "eye" || name === "glint");
     if (!profile && !eye && !mesh.geometry.hasAttribute("uv")) return;
     const body = ["back", "breast", "belly"].includes(name);
     const wing = ["wing", "wingtip", "wingedge"].includes(name);
     if (!profile && !eye && !body && !wing && name !== "tail" && name !== "tailtip") return;
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
-      if (eye) geometry = smallEyes(mesh.geometry);
-      else if (profile) geometry = shapeHead(mesh.geometry);
+      if (eye) geometry = smallEyes(mesh.geometry, crested, name === "glint");
+      else if (profile) geometry = shapeHead(mesh.geometry, barred);
       else if (body) {
         geometry = wrapBreast(mesh.geometry, true);
         if (barred) taperNeck(geometry);

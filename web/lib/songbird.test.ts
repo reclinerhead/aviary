@@ -202,7 +202,38 @@ describe("Dark-eyed Junco", () => {
 });
 
 describe("painted woodpeckers", () => {
-  it("reshapes only the Red-bellied Woodpecker's head and keeps both bill lengths", async () => {
+  it("gives both Flicker forms a lower crown, swept nape and smaller eyes on the same painted triangles", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const first = cloneBird(scene, FLICKER);
+    const second = cloneBird(scene, FLICKER);
+    const head = first.getObjectByName("head")!;
+    for (const region of ["crown", "cheek", "throat", "mark_nape", "mark_moustache", "eye", "glint"]) {
+      const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
+      const original = (scene.getObjectByName(mesh.name) as Mesh).geometry;
+      expect((second.getObjectByName(mesh.name) as Mesh).geometry).toBe(mesh.geometry);
+      expect(mesh.geometry).not.toBe(original);
+      expect(mesh.geometry.attributes.uv.array).toEqual(original.attributes.uv.array);
+      expect(mesh.geometry.index!.array).toEqual(original.index!.array);
+      const box = mesh.geometry.boundingBox!, before = original.boundingBox!;
+      if (region === "crown") expect(box.max.y).toBeLessThan(before.max.y - 0.015);
+      if (region === "cheek") expect(box.min.z).toBeLessThan(before.min.z - 0.04);
+      if (region === "throat") expect(box.min.y).toBeLessThan(-0.1);
+      if (region === "eye" || region === "glint") {
+        expect(box.getSize(new Vector3()).y / before.getSize(new Vector3()).y).toBeCloseTo(0.85);
+      }
+    }
+    // The new profile still meets both mandibles at the old inset.
+    const face = head.localToWorld(new Vector3(0, 0.08, 0.305));
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = first.getObjectByName(name) as Mesh;
+      const length = bill.geometry.boundingBox!.max.z;
+      const tip = bill.localToWorld(new Vector3(0, 0, length));
+      expect(tip.distanceTo(face)).toBeCloseTo((length * 1.72 - 0.03) * 1.02, 6);
+    }
+  });
+
+  it("keeps the Red-bellied Woodpecker's head separate and preserves both bill lengths", async () => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
     const shaped = cloneBird(scene, RED_BELLIED);
@@ -214,7 +245,7 @@ describe("painted woodpeckers", () => {
     for (const region of ["crown", "cheek", "throat"]) {
       const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
       const original = (scene.getObjectByName(mesh.name) as Mesh).geometry;
-      expect((flicker.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
+      expect((flicker.getObjectByName(mesh.name) as Mesh).geometry).not.toBe(mesh.geometry);
       expect((jay.getObjectByName(mesh.name) as Mesh).geometry).toBe(original);
       expect((second.getObjectByName(mesh.name) as Mesh).geometry).toBe(mesh.geometry);
       expect(mesh.geometry.attributes.position.array).not.toEqual(original.attributes.position.array);
