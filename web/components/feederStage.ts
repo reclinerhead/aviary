@@ -324,10 +324,7 @@ const RAIN_FALL = 15;
 const AIR_NEAR_Z = 0.8;
 const AIR_CLEAR_OF_CAMERA = 5;
 // And none is so far back as the far snow: they would be specks there.
-// Their box is narrower than the snow's for the same reason: fewer of
-// them, kept where they are seen.
 const AIR_BACK = -9;
-const AIR_BOX = { w: 22, h: 16 };
 /** Leaves that lie on the ground by the post in fall, beside the ones on
  * the feeder. */
 const LYING_GROUND = 40;
@@ -760,6 +757,7 @@ export class FeederStage {
   private air: Air = STILL_AIR;
   private petals: Flutter;
   private leaves: Flutter;
+  private flutters: Flutter[] = [];
   private fireflies: Fireflies;
   private butterflies: Butterfly[] = [];
   private butterflySeed = Math.floor(Date.now() / 1000) % 100000;
@@ -849,6 +847,7 @@ export class FeederStage {
     this.scene.add(this.snow.object, this.rain.object);
     this.petals = makeFlutter("petals", small ? PETAL_MAX / 2 : PETAL_MAX);
     this.leaves = makeFlutter("leaves", small ? LEAF_MAX / 2 : LEAF_MAX);
+    this.flutters = [this.petals, this.leaves];
     this.fireflies = makeFireflies(small ? FIREFLY_MAX / 2 : FIREFLY_MAX);
     this.scene.add(this.petals.mesh, this.leaves.mesh, this.fireflies.points);
   }
@@ -995,7 +994,7 @@ export class FeederStage {
     // So do the petals and the leaves in the air (#921), a good deal
     // dimmer by night: they are colours, where the snow is white.
     const lit = 0.45 + 0.55 * Math.min(1, Math.max(0, (sky.elevation + 0.3) / 0.5));
-    for (const fl of [this.petals, this.leaves]) {
+    for (const fl of this.flutters) {
       (fl.mesh.material as THREE.MeshBasicMaterial).color.set(sky.fillSky).lerp(WHITE, 0.55).multiplyScalar(lit);
     }
     (this.scene.background as THREE.Color).set(sky.skyLow);
@@ -3032,18 +3031,18 @@ export class FeederStage {
     const cam = this.camera.position;
     const near = Math.min(AIR_NEAR_Z, cam.z - AIR_CLEAR_OF_CAMERA);
     const depth = Math.max(4, near - AIR_BACK);
-    const x0 = cam.x - AIR_BOX.w / 2;
-    const y0 = cam.y - AIR_BOX.h / 2;
+    const x0 = cam.x - FALL_BOX.w / 2;
+    const y0 = cam.y - FALL_BOX.h / 2;
     const o = this.tmpObject;
-    for (const fl of [this.petals, this.leaves]) {
+    for (const fl of this.flutters) {
       const want = this.air[fl.kind];
       fl.level = Math.abs(want - fl.level) < 0.002 ? want : approach(fl.level, want, 0.4, dt);
       const n = Math.floor(fl.count * fl.level);
       fl.mesh.visible = n > 0;
-      if (n === 0) continue;
+      if (!(n > 0)) continue;
       const f = FLUTTER[fl.kind];
-      fl.x += (this.gust * f.blow * dt) / AIR_BOX.w;
-      fl.y += (f.fall * (1 + this.weather.wind * 0.5) * dt) / AIR_BOX.h;
+      fl.x += (this.gust * f.blow * dt) / FALL_BOX.w;
+      fl.y += (f.fall * (1 + this.weather.wind * 0.5) * dt) / FALL_BOX.h;
       const at = fl.at;
       for (let i = 0; i < n; i++) {
         const k = i * FLUTTER_STRIDE;
@@ -3052,8 +3051,8 @@ export class FeederStage {
         const u = at[k] + fl.x * pace;
         const v = at[k + 1] - fl.y * pace;
         o.position.set(
-          x0 + (u - Math.floor(u)) * AIR_BOX.w + pose.dx,
-          y0 + (v - Math.floor(v)) * AIR_BOX.h,
+          x0 + (u - Math.floor(u)) * FALL_BOX.w + pose.dx,
+          y0 + (v - Math.floor(v)) * FALL_BOX.h,
           AIR_BACK + at[k + 2] * depth,
         );
         o.rotation.set(pose.pitch, pose.yaw, pose.roll);
@@ -3073,8 +3072,15 @@ export class FeederStage {
    * against them (rain, dusk, a wind) the ones out hurry on their way. */
   private flyButterflies(dt: number): void {
     const level = this.air.butterflies;
+    const welcome = level > 0.05;
     this.butterflySince += dt;
-    if (level <= 0.05 && this.butterflies.length === 0) this.butterflyCame = false;
+    if (!welcome && this.butterflies.length === 0) {
+      // Not their weather, and none about: the next fair spell starts
+      // afresh, its first one a few seconds in.
+      this.butterflyCame = false;
+      this.butterflySince = 0;
+      return;
+    }
     if (butterflyDue(level, this.butterflies.length, this.butterflySince, this.butterflyCame)) {
       this.butterflySince = 0;
       this.butterflyCame = true;
@@ -3082,9 +3088,11 @@ export class FeederStage {
       this.scene.add(b.root);
       this.butterflies.push(b);
     }
-    for (const b of [...this.butterflies]) {
-      b.t += dt * (level <= 0.05 ? 2.5 : 1);
-      const p = butterflyAt(b.plan, b.t, this.butterflyPose);
+    for (let i = this.butterflies.length - 1; i >= 0; i--) {
+      const b = this.butterflies[i];
+      b.t += dt * (welcome ? 1 : 2.5);
+      b.beat += dt;
+      const p = butterflyAt(b.plan, b.t, this.butterflyPose, b.beat);
       if (p.gone) {
         this.dropButterfly(b);
         continue;
@@ -3116,7 +3124,7 @@ export class FeederStage {
     ff.level = Math.abs(want - ff.level) < 0.002 ? want : approach(ff.level, want, 0.5, dt);
     const n = Math.round(ff.count * ff.level);
     ff.points.visible = n > 0;
-    if (n === 0) return;
+    if (!(n > 0)) return;
     const t = this.clock;
     const home = ff.home;
     for (let i = 0; i < n; i++) {
@@ -4325,8 +4333,9 @@ function makeFireflies(most: number): Fireflies {
   return { points, count, home, positions, colors, level: 0 };
 }
 
-/** One butterfly: a body and two wings hinged along it. */
-type Butterfly = { plan: ButterflyPlan; t: number; root: THREE.Group; wings: [THREE.Mesh, THREE.Mesh] };
+/** One butterfly: a body and two wings hinged along it. `t` is how far it
+ * is through its visit and `beat` the clock its wings keep. */
+type Butterfly = { plan: ButterflyPlan; t: number; beat: number; root: THREE.Group; wings: [THREE.Mesh, THREE.Mesh] };
 
 /** Wing and wing-edge colours: orange with a dark edge, yellow, white. */
 const BUTTERFLY_COLORS: [string, string][] = [
@@ -4389,7 +4398,7 @@ function makeButterfly(plan: ButterflyPlan): Butterfly {
   ];
   root.add(body, ...wings);
   root.scale.setScalar(plan.size);
-  return { plan, t: 0, root, wings };
+  return { plan, t: 0, beat: 0, root, wings };
 }
 
 /** Everything of one kind that is falling. */

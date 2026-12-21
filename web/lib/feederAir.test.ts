@@ -83,6 +83,16 @@ describe("airOn: the seasons", () => {
     }
   });
 
+  it("makes nothing of a reading that is not a number", () => {
+    const broken = { ...FAIR, wind: Number.NaN, tempF: Number.NaN, cloud: Number.NaN };
+    for (const day of [SEASON_DAYS.winter, SEASON_DAYS.spring, SEASON_DAYS.summer, SEASON_DAYS.fall, Number.NaN]) {
+      for (const sky of [skyAtHour(13, 196), skyAtHour(21, 196)]) {
+        for (const v of Object.values(airOn(day, sky, broken))) expect(Number.isFinite(v)).toBe(true);
+      }
+    }
+    expect(butterflyDue(Number.NaN, 0, 999, false)).toBe(false);
+  });
+
   it("lays the leaves through October and keeps them till the snow", () => {
     const lying = (day: number) => airOn(day, noon(day), FAIR).lying;
     expect(lying(270)).toBe(0);
@@ -138,6 +148,10 @@ describe("airOn: the weather and the hour", () => {
     expect(at(21.5, { ...sampleWeather("rain"), tempF: 70 })).toBe(0);
     expect(at(21.5, { ...warm, tempF: 52 })).toBe(0);
     expect(at(21.5, { ...warm, wind: 0.7 })).toBe(0);
+    // None come out for the dawn: the few left from the night go as it lightens.
+    const beforeDawn = at(4.9, warm);
+    for (let hour = 5; hour <= 8; hour += 0.05) expect(at(hour, warm)).toBeLessThanOrEqual(beforeDawn + 1e-9);
+    expect(at(7.5, warm)).toBe(0);
     // Not in May, and not in September.
     expect(airOn(130, dusk(130), warm).fireflies).toBe(0);
     expect(airOn(250, skyAtHour(20, 250), warm).fireflies).toBe(0);
@@ -214,6 +228,13 @@ describe("butterflies", () => {
     let inView = 0;
     for (let t = 0; t <= plan.life; t += 0.25) if (Math.abs(butterflyAt(plan, t, out).x) < 5) inView += 0.25;
     expect(inView).toBeGreaterThan(plan.life * 0.4);
+  });
+
+  it("beats its wings no faster when its visit is hurried along", () => {
+    const plan = butterflyPlan(5);
+    const unhurried = butterflyAt(plan, 6, pose(), 6).flap;
+    expect(butterflyAt(plan, 15, pose(), 6).flap).toBe(unhurried);
+    expect(butterflyAt(plan, 15, pose(), 6).x).not.toBe(butterflyAt(plan, 6, pose(), 6).x);
   });
 
   it("moves without jumps", () => {

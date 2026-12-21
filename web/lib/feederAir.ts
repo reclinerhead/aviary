@@ -25,12 +25,13 @@ export type Air = {
 export const STILL_AIR: Air = { petals: 0, leaves: 0, lying: 0, butterflies: 0, fireflies: 0 };
 
 /** The most of each the stage draws; a small screen gets half. */
-export const PETAL_MAX = 300;
-export const LEAF_MAX = 160;
+export const PETAL_MAX = 380;
+export const LEAF_MAX = 200;
 export const FIREFLY_MAX = 44;
 export const BUTTERFLY_MAX = 2;
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** Into 0 to 1; anything that is not a number is 0. */
+const clamp01 = (v: number) => (v > 0 ? Math.min(1, v) : 0);
 
 /** The days each thing has, 1 to 365: all of it from `from` to `to`,
  * coming in over the `rise` days before and going over the `fall` days
@@ -88,7 +89,15 @@ export function airOn(day: number, sky: Pick<Sky, "elevation" | "across" | "nigh
   const butterflies = dry ? inWindow(day, AIR_DAYS.butterflies) * daylight * still * warm * bright : 0;
 
   const dusk = clamp01((0.06 - sky.elevation) / 0.12);
-  const late = sky.night && sky.across > 0.3 ? Math.max(0.25, 1 - (sky.across - 0.3) / 0.4) : 1;
+  // Theirs is the evening. Once the night is a third gone there are fewer,
+  // and the few left at dawn go as it lightens: none come out for it.
+  const late = sky.night
+    ? sky.across > 0.3
+      ? Math.max(0.25, 1 - (sky.across - 0.3) / 0.4)
+      : 1
+    : sky.across < 0.5
+      ? 0.25
+      : 1;
   const balmy = temp === null ? 1 : clamp01((temp - 58) / 8);
   const calm = clamp01((0.6 - wind) / 0.3);
   const fireflies = dry ? inWindow(day, AIR_DAYS.fireflies) * dusk * late * balmy * calm : 0;
@@ -198,16 +207,18 @@ const ahead = { x: 0, y: 0, z: 0 };
 /** Where a butterfly is `t` seconds into its visit, which way it is
  * heading, and how far its wings are up (radians from flat: it beats about
  * seven times a second, never quite down to flat, and holds them in a V in
- * a short glide now and then). Written into `out`, which is returned. */
-export function butterflyAt(p: ButterflyPlan, t: number, out: ButterflyPose): ButterflyPose {
+ * a short glide now and then). `beatT` is the clock its wings keep, for a
+ * visit that is being hurried along: they beat no faster for it. Written
+ * into `out`, which is returned. */
+export function butterflyAt(p: ButterflyPlan, t: number, out: ButterflyPose, beatT: number = t): ButterflyPose {
   butterflyPlace(p, t, out);
   butterflyPlace(p, t + 0.08, ahead);
   out.yaw = Math.atan2(ahead.x - out.x, ahead.z - out.z);
-  const gliding = (t * 0.31 + p.c) % 1 < 0.16;
-  const beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * 7 * t + p.a);
+  const gliding = (beatT * 0.31 + p.c) % 1 < 0.16;
+  const beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * 7 * beatT + p.a);
   out.flap = gliding ? 0.75 : 0.25 + 1.1 * beat;
   // Each beat lifts it a little: the bobbing flight.
-  if (!gliding) out.y += 0.03 * Math.sin(2 * Math.PI * 7 * t + p.a + 1.2);
+  if (!gliding) out.y += 0.03 * Math.sin(2 * Math.PI * 7 * beatT + p.a + 1.2);
   out.gone = t >= p.life;
   return out;
 }
@@ -216,7 +227,7 @@ export function butterflyAt(p: ButterflyPlan, t: number, out: ButterflyPose): Bu
  * level, and it has been long enough since the last (longer the thinner
  * the air's welcome). */
 export function butterflyDue(level: number, present: number, sinceLast: number, any: boolean): boolean {
-  if (level <= 0.05) return false;
+  if (!(level > 0.05)) return false;
   if (present >= Math.max(1, Math.round(level * BUTTERFLY_MAX))) return false;
   return sinceLast >= (any ? BUTTERFLY_GAP_S / level : BUTTERFLY_FIRST_S);
 }
