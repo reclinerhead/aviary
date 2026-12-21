@@ -1,3 +1,4 @@
+import { CHICKADEE, shapeChickadee } from "./chickadee";
 import { FLICKER, JUNCO, PILEATED } from "./feederSpecies";
 import { shapeWoodpecker, woodpeckerPose, wrapBreast } from "./woodpecker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
@@ -189,6 +190,7 @@ export function cloneBird(source: Object3D, species: string): Object3D {
   const woodpecker = woodpeckerPose(species);
   if (woodpecker) shapeWoodpecker(model, species);
   if (species === HOUSE_FINCH) shapeFinchTail(model);
+  if (species === CHICKADEE) shapeChickadee(model);
   if (species === JUNCO || woodpecker || species === HOUSE_FINCH) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);

@@ -4450,32 +4450,32 @@
     {
       "species_sci": "Poecile atricapillus",
       "species_common": "Black-capped Chickadee",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, breeding",
+      "plumage": "adult",
       "crest": false,
       "size": 0.85,
       "colors": {
-        "back": "#8a8b86",
-        "breast": "#f3f1ea",
-        "belly": "#ece6d8",
-        "crown": "#1c1b1e",
-        "cheek": "#f3f1ea",
-        "throat": "#1c1b1e",
-        "eye": "#1c1b1e",
-        "beak": "#1c1b1e",
-        "crest": "#1c1b1e",
-        "wing": "#7f8183",
-        "wingtip": "#5e6064",
-        "tail": "#6f7174",
-        "tailtip": "#6a6c70",
-        "leg": "#5a6068"
+        "back": "#6b7076",
+        "breast": "#f7f5ef",
+        "belly": "#f0e6d2",
+        "crown": "#141418",
+        "cheek": "#fbfaf6",
+        "throat": "#141418",
+        "eye": "#141216",
+        "beak": "#1b1b20",
+        "crest": "#141418",
+        "wing": "#5a5e66",
+        "wingtip": "#3e4149",
+        "tail": "#444851",
+        "tailtip": "#444851",
+        "leg": "#59626f"
       },
       "marks": {
-        "bib": "#1c1b1e",
-        "flanks": "#d9bf92"
+        "bib": "#141418",
+        "flanks": "#e2be88"
       }
     },
     {

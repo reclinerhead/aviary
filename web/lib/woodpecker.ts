@@ -24,7 +24,7 @@ export function woodpeckerPose(species: string) {
 const flickerCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const barredCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const pileatedCache = new WeakMap<BufferGeometry, BufferGeometry>();
-const extensions = new WeakMap<Object3D, { value: number; barred: boolean }>();
+const extensions = new WeakMap<Object3D, { value: number; barred: boolean; songbird?: boolean }>();
 
 const headSize = 0.9;
 const faceFront = 0.305; // -HEAD_Y + FACE_FRONT in bird.py
@@ -110,6 +110,17 @@ function smallEyes(source: BufferGeometry): BufferGeometry {
 /** Shared by a single bird's two shoulders and its wing materials. */
 export function wingExtension(model: Object3D) {
   return extensions.get(model);
+}
+
+/** A songbird whose feathers are painted on both faces. Its underwing
+ * shows as the wing opens, like a woodpecker's, but it keeps its own fold. */
+export function twoFacedWings(model: Object3D): void {
+  const extension = { value: 0, barred: false, songbird: true };
+  extensions.set(model, extension);
+  for (const name of ["wing_L_1", "wing_R_1"]) {
+    const arm = model.getObjectByName(name);
+    if (arm) extensions.set(arm, extension);
+  }
 }
 
 /** The shared side projection stretches spots into bars across the breast.
@@ -220,6 +231,8 @@ function feathers(mesh: Mesh, name: string, barred: boolean): BufferGeometry {
 export function woodpeckerFold(arm: Object3D, wrist: Object3D, fold: number): void {
   const extension = extensions.get(arm);
   if (!extension) return;
+  extension.value = 1 - fold;
+  if (extension.songbird) return;
   // The Red-bellied Woodpecker carries the folded primaries above the
   // base of its tail, narrowing to a point along each flank.
   if (extension.barred) {
@@ -229,7 +242,6 @@ export function woodpeckerFold(arm: Object3D, wrist: Object3D, fold: number): vo
   arm.scale.z *= 1 - (extension.barred ? 0.084 : 0.23) * fold;
   wrist.scale.x = 1 - 0.09 * fold;
   wrist.scale.z *= 1 - 0.26 * fold;
-  extension.value = 1 - fold;
 }
 
 export function shapeWoodpecker(model: Object3D, species: string): void {
