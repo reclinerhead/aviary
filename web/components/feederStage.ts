@@ -3795,7 +3795,7 @@ export function dressBird(
       let color = (REGIONS as readonly string[]).includes(name) ? colors[name as Region] : mark;
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
-      const customUV = mesh.geometry.name === "cardinalCrest" || mesh.geometry.name === "paintedBill";
+      const customUV = ["cardinalCrest", "pileatedCrest", "paintedBill"].includes(mesh.geometry.name);
       const map = from.map ?? (painted.has(name) || customUV ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,

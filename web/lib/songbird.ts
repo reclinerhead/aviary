@@ -1,4 +1,4 @@
-import { FLICKER, JUNCO } from "./feederSpecies";
+import { FLICKER, JUNCO, PILEATED } from "./feederSpecies";
 import { shapeWoodpecker, woodpeckerPose, wrapBreast } from "./woodpecker";
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
 import { shapeJunco } from "./junco";
@@ -39,8 +39,87 @@ function cardinalCrest() {
   return geometry;
 }
 
+// The Pileated's crest, from the crest's joint on top of the crown: a
+// hood over the whole crown that runs back to a point behind the nape,
+// and a few loose blades that roughen the point. Each section of the
+// hood is [forward, ridge height, foot height, half-width]. Each blade
+// is [side, base forward, base height, tip forward, tip height].
+const HOOD: readonly (readonly number[])[] = [
+  [0.14, -0.02, -0.08, 0.08],
+  [0.05, 0.02, -0.08, 0.098],
+  [-0.04, 0.05, -0.1, 0.095],
+  [-0.12, 0.07, -0.15, 0.075],
+  [-0.2, 0.085, -0.035, 0.048],
+  [-0.28, 0.092, 0.035, 0.026],
+];
+const HOOD_ENDS = [[0.24, -0.085], [-0.365, 0.09]];
+const BLADES: readonly (readonly number[])[] = [
+  [0, -0.15, 0.07, -0.335, 0.135],
+  [0, -0.16, -0.005, -0.315, 0.03],
+  [1, -0.1, 0.02, -0.29, 0.078],
+];
+
+function pileatedCrest() {
+  const xyz: number[] = [];
+  const uv: number[] = [];
+  const triangles: number[] = [];
+  // The strip along the foot of the head's painting runs from the front
+  // of the crest to its tip, a few rows deep.
+  const paint = (z: number, row: number) => uv.push((20 + 216 * (0.24 - z) / 0.605) / 512, (238 + row * 3.5) / 512);
+  const [front, tip] = HOOD_ENDS;
+  xyz.push(0, front[1], front[0]);
+  paint(front[0], 1);
+  for (const [z, top, foot, w] of HOOD) {
+    const h = top - foot;
+    for (const [i, [across, down]] of [[0, 0], [0.7, 0.25], [1, 0.6], [0, 1], [-1, 0.6], [-0.7, 0.25]].entries()) {
+      xyz.push(across * w, top - down * h, z);
+      paint(z, [0, 2, 1, 3, 1, 2][i]);
+    }
+  }
+  xyz.push(0, tip[1], tip[0]);
+  paint(tip[0], 2);
+  const last = 1 + HOOD.length * 6;
+  for (let i = 0; i < 6; i++) {
+    const j = (i + 1) % 6;
+    triangles.push(0, 1 + i, 1 + j, last, last - 6 + j, last - 6 + i);
+    for (let ring = 0; ring < HOOD.length - 1; ring++) {
+      const a = 1 + ring * 6;
+      triangles.push(a + i, a + 6 + i, a + j, a + j, a + 6 + i, a + 6 + j);
+    }
+  }
+  for (const [side, z0, y0, z1, y1] of BLADES) {
+    for (const sign of side ? [-1, 1] : [1]) {
+      const x = sign * side * 0.03;
+      const length = Math.hypot(z1 - z0, y1 - y0);
+      // Across the blade, at right angles to its length.
+      const ny = -(z1 - z0) / length, nz = (y1 - y0) / length;
+      const start = xyz.length / 3;
+      for (const [t, wide] of [[0, 0.7], [0.45, 1], [1, 0]]) {
+        const y = y0 + (y1 - y0) * t, z = z0 + (z1 - z0) * t;
+        const w = 0.026 * wide, d = 0.018 * wide;
+        xyz.push(x - w, y, z, x, y + ny * d, z + nz * d, x + w, y, z, x, y - ny * d, z - nz * d);
+        for (let j = 0; j < 4; j++) paint(z, (start + j) % 4);
+      }
+      for (let k = 0; k < 8; k++) {
+        const a = start + k;
+        const b = k % 4 === 3 ? a - 3 : a + 1;
+        triangles.push(a, b, a + 4);
+        if (k < 4) triangles.push(b, b + 4, a + 4);
+      }
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(xyz, 3));
+  geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  geometry.setIndex(triangles);
+  geometry.computeVertexNormals();
+  geometry.name = "pileatedCrest";
+  return geometry;
+}
+
 const HOUSE_FINCH = "Haemorhous mexicanus";
 let tuft: BufferGeometry | undefined;
+let plume: BufferGeometry | undefined;
 
 // Painted bills reserve a strip above the crown for the two halves of the
 // bill. Cache separately so a Junco never inherits the Flicker's curve.
@@ -150,6 +229,13 @@ export function cloneBird(source: Object3D, species: string): Object3D {
       crest.position.z += 0.102;
     }
   }
+  if (species === PILEATED) {
+    const crest = model.getObjectByName("crest");
+    if (crest instanceof Mesh) {
+      plume ??= pileatedCrest();
+      crest.geometry = plume;
+    }
+  }
   if (species === "Sitta carolinensis") {
     // The bill and tail run along local Z. Both halves of the bill still
     // pivot at the gape, and the tail can spread along X during flight.
@@ -177,6 +263,8 @@ export function looksOut(species: string, hold: string, peckIn: number, holdIn: 
 
 /** A brief alert lift followed by a longer, relaxed sweep back. */
 export function crestPitch(species: string, time: number): number {
+  // The Pileated's long crest lifts less often, and not as far.
+  if (species === PILEATED) return 0.22 * Math.max(0, Math.sin(time * 0.7)) ** 8;
   if (species !== "Cardinalis cardinalis") return 0;
   return 0.025 + 0.39 * Math.max(0, Math.sin(time * 1.1)) ** 4;
 }

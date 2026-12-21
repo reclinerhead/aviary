@@ -712,6 +712,19 @@ describe("speciesLook", () => {
     expect(hearBird([], heard(sci, 100)).birds[0].perch).toBe(SUET_PERCH);
   });
 
+  it("paints one Pileated Woodpecker, as large as a feeder bird is drawn, with its crest", () => {
+    const sci = "Dryocopus pileatus";
+    const look = speciesLook(sci);
+    expect(plumageChoices(sci)).toBeUndefined();
+    expect(look).toMatchObject({ paint: "pileated-woodpecker.png", size: 1.5, crest: true });
+    expect(look.colors).toMatchObject({ crown: "#e21f21", crest: "#e21f21", eye: "#15110f" });
+    expect(look.marks).toEqual({ eyestripe: look.colors.back, eyebrow: look.colors.cheek, moustache: look.colors.crown });
+    for (const other of DRESSED_SPECIES) {
+      if (suetAppeal(other) === 2) expect(speciesLook(other).size, other).toBeLessThanOrEqual(look.size!);
+    }
+    expect(hearBird([], heard(sci, 100)).birds[0].perch).toBe(SUET_PERCH);
+  });
+
   it("dresses a known species and leaves a stranger plain", () => {
     expect(speciesLook("Cyanocitta cristata")).toMatchObject({ crest: true, paint: "blue-jay.png" });
     expect(DRESSED_SPECIES.filter((id) => speciesLook(id).paint)).toEqual([...PAINTS.keys()]);

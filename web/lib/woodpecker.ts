@@ -1,13 +1,16 @@
 import { BufferGeometry, MathUtils, Mesh, type Object3D } from "three";
-import { FLICKER, RED_BELLIED } from "./feederSpecies";
+import { FLICKER, PILEATED, RED_BELLIED } from "./feederSpecies";
 
 // Pitch offsets from the shared songbird, in radians. The Red-bellied
 // Woodpecker needs less of a forward dip to reach the seed with its bill.
 const flicker = { body: -0.12, head: 0.08, peck: 0 };
 const redBellied = { body: -0.21, head: 0.155, peck: -0.25 };
+// The Pileated stands taller still, on a long neck behind a longer bill.
+const pileated = { body: -0.3, head: 0.2, peck: -0.3 };
 
 export function woodpeckerPose(species: string) {
   if (species === RED_BELLIED) return redBellied;
+  if (species === PILEATED) return pileated;
   if (species === FLICKER) return flicker;
 }
 
@@ -15,6 +18,7 @@ export function woodpeckerPose(species: string) {
 // once per source mesh, never on a wingbeat or a change of plumage.
 const flickerCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const barredCache = new WeakMap<BufferGeometry, BufferGeometry>();
+const pileatedCache = new WeakMap<BufferGeometry, BufferGeometry>();
 const extensions = new WeakMap<Object3D, { value: number; barred: boolean }>();
 
 const headSize = 0.9;
@@ -76,6 +80,26 @@ function taperNeck(g: BufferGeometry): void {
       * (1 - MathUtils.smoothstep(y, 0, 0.214));
     p.setXYZ(i, x * (1 - 0.14 * neck), y + inset * 0.665, z - inset * 0.767);
   }
+}
+
+// bird.py's EYE from the neck joint: out to the side, up and forward.
+const eyeAt = [0.14, 0.129, 0.185];
+const pupil = 0.56;
+
+// The Pileated's eye is a small dark pupil in a pale iris, which is
+// painted round it. Draw each dome and its glint in toward its middle,
+// and stand them a little further out so the pupil stays proud of the face.
+function smallEyes(source: BufferGeometry): BufferGeometry {
+  const g = source.clone();
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    p.setXYZ(i,
+      Math.sign(x) * (eyeAt[0] + 0.004 + (Math.abs(x) - eyeAt[0]) * pupil),
+      eyeAt[1] + (p.getY(i) - eyeAt[1]) * pupil,
+      eyeAt[2] + (p.getZ(i) - eyeAt[2]) * pupil);
+  }
+  return g;
 }
 
 /** Shared by a single bird's two shoulders and its wing materials. */
@@ -204,8 +228,11 @@ export function woodpeckerFold(arm: Object3D, wrist: Object3D, fold: number): vo
 }
 
 export function shapeWoodpecker(model: Object3D, species: string): void {
-  const barred = species === RED_BELLIED;
-  const cache = barred ? barredCache : flickerCache;
+  const crested = species === PILEATED;
+  // The Pileated is built like the Red-bellied Woodpecker: the same
+  // eight columns of feather, the same reshaped head and the same fold.
+  const barred = species === RED_BELLIED || crested;
+  const cache = crested ? pileatedCache : barred ? barredCache : flickerCache;
   const extension = { value: 0, barred };
   extensions.set(model, extension);
   for (const name of ["wing_L_1", "wing_R_1"]) {
@@ -221,7 +248,8 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
     if (barred) {
       // The bill inherits the head scale. Preserve both its dimensions
       // and the distance from the hinge to the front of the face.
-      bill.scale.set(1.05, 1.04, 1.83).divideScalar(headSize);
+      if (crested) bill.scale.set(1.2, 1.3, 1.95).divideScalar(headSize);
+      else bill.scale.set(1.05, 1.04, 1.83).divideScalar(headSize);
       bill.position.z = faceFront - (faceFront - bill.position.z) / headSize;
     } else bill.scale.set(0.99, 0.83, 1.72);
   }
@@ -236,20 +264,27 @@ export function shapeWoodpecker(model: Object3D, species: string): void {
   if (tail && !barred) tail.scale.z = 0.9;
   if (barred) {
     for (const part of model.getObjectByName("body")?.children ?? []) {
-      if (part instanceof Mesh) part.scale.set(0.94, 0.965, 1);
+      if (!(part instanceof Mesh)) continue;
+      // The Pileated is the longest and leanest of them.
+      if (crested) part.scale.set(0.9, 0.92, 1.06);
+      else part.scale.set(0.94, 0.965, 1);
     }
   }
   model.traverse((mesh) => {
     if (!(mesh instanceof Mesh)) return;
     const name = mesh.material.name;
-    const profile = barred && ["crown", "cheek", "throat", "mark_forehead", "mark_nape"].includes(name);
-    if (!profile && !mesh.geometry.hasAttribute("uv")) return;
+    // The marks each species falls back on follow its head's new shape.
+    const marks = crested ? ["mark_eyestripe", "mark_eyebrow", "mark_moustache"] : ["mark_forehead", "mark_nape"];
+    const profile = barred && ["crown", "cheek", "throat", ...marks].includes(name);
+    const eye = crested && (name === "eye" || name === "glint");
+    if (!profile && !eye && !mesh.geometry.hasAttribute("uv")) return;
     const body = ["back", "breast", "belly"].includes(name);
     const wing = ["wing", "wingtip", "wingedge"].includes(name);
-    if (!profile && !body && !wing && name !== "tail" && name !== "tailtip") return;
+    if (!profile && !eye && !body && !wing && name !== "tail" && name !== "tailtip") return;
     let geometry = cache.get(mesh.geometry);
     if (!geometry) {
-      if (profile) geometry = shapeHead(mesh.geometry);
+      if (eye) geometry = smallEyes(mesh.geometry);
+      else if (profile) geometry = shapeHead(mesh.geometry);
       else if (body) {
         geometry = wrapBreast(mesh.geometry, true);
         if (barred) taperNeck(geometry);
