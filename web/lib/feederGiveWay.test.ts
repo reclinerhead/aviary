@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  HEADING_SPAN,
   LAND_FIRST_S,
   SHIFT_S,
   SHIFT_WAIT_S,
   TOUCH_S,
   VEER_CLEAR,
+  VEER_TURN_RATE,
   arrivalProgress,
   giveWay,
   halfTurn,
   landingShare,
   landingTurn,
   veerBack,
+  veerHeading,
   veerLeft,
 } from "./feederGiveWay";
 
@@ -50,8 +51,8 @@ describe("giveWay", () => {
     const plan = giveWay(0.5, 2.9);
     expect(plan.kind).toBe("veer");
     if (plan.kind !== "veer") return;
-    // The bend begins just ahead of the bird and is over before the perch.
-    expect(plan.from).toBeCloseTo(arrivalProgress(0.5 / 2.9) + HEADING_SPAN, 10);
+    // The bend begins where the bird is and is over before the perch.
+    expect(plan.from).toBeCloseTo(arrivalProgress(0.5 / 2.9), 10);
     expect(plan.to).toBeGreaterThan(plan.from);
     expect(plan.to).toBeLessThan(1);
     expect(1 - plan.to).toBeCloseTo((1 - arrivalProgress(0.5 / 2.9)) * VEER_CLEAR, 10);
@@ -84,14 +85,31 @@ describe("giveWay", () => {
     }
   });
 
-  it("always has room for the bend", () => {
-    for (const durationS of [2.7, 3.2, 5.7]) {
+  it("always has time for the bend, however long the flight", () => {
+    /** The share of its flight time gone when a bird is at `u` of its path. */
+    const timeAt = (u: number) => {
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (arrivalProgress(mid) < u) lo = mid;
+        else hi = mid;
+      }
+      return (lo + hi) / 2;
+    };
+    // An ordinary arrival, and a special visitor's long swoop.
+    for (const durationS of [2.7, 3.2, 5.2, 5.7]) {
       for (let tS = 0.01; tS < durationS; tS += 0.01) {
         const plan = giveWay(tS, durationS);
         if (plan.kind !== "veer") continue;
-        expect(plan.to).toBeGreaterThan(plan.from);
-        // A bird that bends has time to: the bend is over well before it lands.
-        expect(durationS - tS).toBeGreaterThan(LAND_FIRST_S);
+        const leftS = durationS - tS;
+        expect(leftS).toBeGreaterThan(LAND_FIRST_S);
+        // The bend takes a good half of the time the bird has left, and is
+        // over well before it lands.
+        const bendS = (timeAt(plan.to) - timeAt(plan.from)) * durationS;
+        expect(bendS).toBeGreaterThan(leftS * 0.55);
+        expect(bendS).toBeGreaterThan(0.7);
+        expect((1 - timeAt(plan.to)) * durationS).toBeGreaterThan(leftS * 0.3);
       }
     }
   });
@@ -135,13 +153,18 @@ describe("a bent flight", () => {
     x: (1 - u) * (1 - u) * from.x + 2 * (1 - u) * u * ctrl.x + u * u * to.x,
     y: (1 - u) * (1 - u) * from.y + 2 * (1 - u) * u * ctrl.y + u * u * to.y,
   });
-  const plan = giveWay(1.2, 2.9);
-  if (plan.kind !== "veer") throw new Error("expected a veer");
-  const bent = (u: number) => {
+  const veer = (tS: number, durationS: number) => {
+    const plan = giveWay(tS, durationS);
+    if (plan.kind !== "veer") throw new Error("expected a veer");
+    return plan;
+  };
+  const bentBy = (plan: { from: number; to: number }) => (u: number) => {
     const p = curve(u, shelf);
     const k = veerBack(u, plan.from, plan.to);
     return { x: p.x + (cage.x - shelf.x) * k, y: p.y + (cage.y - shelf.y) * k };
   };
+  const plan = veer(1.2, 2.9);
+  const bent = bentBy(plan);
 
   it("is the flight to the cage until the bend begins", () => {
     for (let u = 0; u <= plan.from; u += 0.01) {
@@ -159,17 +182,19 @@ describe("a bent flight", () => {
     expect(bent(1).y).toBeCloseTo(shelf.y, 10);
   });
 
+  /** How far a bird on path `at` moves in one frame of sixty a second. */
+  const step = (at: (u: number) => { x: number; y: number }, tS: number, durationS: number) => {
+    const a = at(arrivalProgress(tS / durationS));
+    const b = at(arrivalProgress((tS + 1 / 60) / durationS));
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  };
+
   it("never jumps: frame by frame it moves about as far as an ordinary arrival", () => {
-    // The flight at 60 frames a second, from the moment the woodpecker is heard.
+    // The flight from the moment the woodpecker is heard.
     const durationS = 2.9;
-    const step = (at: (u: number) => { x: number; y: number }, tS: number) => {
-      const a = at(arrivalProgress(tS / durationS));
-      const b = at(arrivalProgress((tS + 1 / 60) / durationS));
-      return Math.hypot(b.x - a.x, b.y - a.y);
-    };
-    const plain = step((u) => curve(u, cage), 1.2);
+    const plain = step((u) => curve(u, cage), 1.2, durationS);
     let most = 0;
-    for (let tS = 1.2; tS < durationS; tS += 1 / 60) most = Math.max(most, step(bent, tS));
+    for (let tS = 1.2; tS < durationS; tS += 1 / 60) most = Math.max(most, step(bent, tS, durationS));
     // Never much faster than it was already flying.
     expect(most).toBeLessThan(plain * 2);
     // Before #908 the landing place moved at a stroke, and the bird went
@@ -180,10 +205,55 @@ describe("a bent flight", () => {
     expect(most).toBeLessThan(jumped / 10);
   });
 
+  it("never darts either, whenever the woodpecker is heard and however long the flight", () => {
+    for (const durationS of [2.7, 3.2, 5.2, 5.7]) {
+      for (let heardS = 0.1; durationS - heardS > LAND_FIRST_S; heardS += 0.1) {
+        const path = bentBy(veer(heardS, durationS));
+        // No faster through the bend than it was flying when it began, or
+        // than the flutter down from the cage is at its quickest.
+        const was = step((u) => curve(u, cage), heardS, durationS);
+        let most = 0;
+        for (let tS = heardS; tS < durationS; tS += 1 / 60) most = Math.max(most, step(path, tS, durationS));
+        expect(most).toBeLessThan(Math.max(was * 1.05, 0.12));
+      }
+    }
+  });
+
   it("moves the whole landing place only at the perch", () => {
     expect(landingShare(0)).toBe(0);
     expect(landingShare(0.5)).toBe(0.25);
     expect(landingShare(1)).toBe(1);
+  });
+});
+
+describe("veerHeading", () => {
+  it("comes round to a level path's heading in a fraction of a second", () => {
+    let heading = 0.4;
+    for (let i = 0; i < 18; i++) heading = veerHeading(heading, 1.4, 1, 1 / 60);
+    // Three tenths of a second: nearly all the way.
+    expect(1.4 - heading).toBeLessThan(1 * Math.exp(-VEER_TURN_RATE * 0.3) * 1.2);
+    expect(heading).toBeLessThan(1.4);
+  });
+
+  it("holds its heading where the path drops straight down", () => {
+    expect(veerHeading(0.4, 2.9, 0, 1 / 60)).toBeCloseTo(0.4, 12);
+    // Dropping steeply, it barely turns however far round the path's heading is.
+    expect(Math.abs(veerHeading(0.4, 2.9, 0.3, 1 / 60) - 0.4)).toBeLessThan(0.02);
+  });
+
+  it("never turns further in a frame than the path's heading is from its own", () => {
+    for (const dt of [1 / 120, 1 / 60, 1 / 20, 0.5]) {
+      const to = veerHeading(0.4, 1.4, 1, dt);
+      expect(to).toBeGreaterThan(0.4);
+      expect(to).toBeLessThanOrEqual(1.4);
+    }
+  });
+
+  it("turns the short way round", () => {
+    const to = veerHeading(3, -3, 1, 1 / 60);
+    // From 3 to -3 the short way is on past half a turn, not back through zero.
+    expect(to).toBeGreaterThan(3);
+    expect(Math.abs(to)).toBeLessThanOrEqual(Math.PI);
   });
 });
 

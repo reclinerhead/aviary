@@ -87,7 +87,6 @@ import {
 } from "@/lib/feederCritter";
 import { fleePeek, peekPlace, peekPose, planPeek, type PeekEdge, type PeekPlan } from "@/lib/feederPeek";
 import {
-  HEADING_SPAN,
   SHIFT_S,
   SHIFT_WAIT_S,
   arrivalProgress,
@@ -95,6 +94,7 @@ import {
   halfTurn,
   landingTurn,
   veerBack,
+  veerHeading,
   veerLeft,
 } from "@/lib/feederGiveWay";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
@@ -419,8 +419,9 @@ type Flight = {
   toFromEye?: THREE.Vector3;
   /** An arrival that lost the suet cage on its way in (#908) and is
    * bending over to a shelf perch: how far back its first landing place is
-   * from `to`, and the stretch of the path (0 to 1) the bend takes. */
-  veer?: { back: THREE.Vector3; from: number; to: number };
+   * from `to`, the stretch of the path (0 to 1) the bend takes, and the
+   * bird's heading, which comes round to a bent path's by degrees. */
+  veer?: { back: THREE.Vector3; from: number; to: number; heading: number };
   /** An arrival's turn from its heading round to the way its perch faces,
    * radians (#908, `landingTurn()`). */
   turn?: number;
@@ -593,6 +594,10 @@ function bezier(f: Flight, u: number, out: THREE.Vector3): THREE.Vector3 {
   );
 }
 
+/** A bird in the air heads the way its path runs from this far behind it
+ * to this far ahead (of the whole path, 0 to 1). */
+const HEADING_SPAN = 0.02;
+
 /** Where a flight has got to at `u` of its path. One bending away from the
  * suet cage (#908) is still partly on the path it set out on. */
 function flightAt(f: Flight, u: number, out: THREE.Vector3): THREE.Vector3 {
@@ -664,6 +669,7 @@ export class FeederStage {
   private peeker: Peeker | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private course = { heading: 0, climb: 0, level: 1 };
   private tmpColor = new THREE.Color();
   /** The clear sky for the hour, and the weather over it (#737). */
   private clearSky: Sky | null = null;
@@ -1172,13 +1178,19 @@ export class FeederStage {
     if (a.phase === "arriving" && a.flight) {
       const f = a.flight;
       const plan = giveWay(a.t, f.durationS);
-      if (plan.kind !== "land") {
+      if (plan.kind === "veer") {
+        // In the air, its landing place moves over little by little, and
+        // its heading comes round from the one it has now.
+        const heading = this.courseAt(f, plan.from).heading;
         const back = f.to.clone().sub(to);
         f.to.copy(to);
-        // In the air, its landing place moves over little by little. A bird
-        // that has not taken off sets out for the shelf from the start.
-        if (plan.kind === "veer") f.veer = { back, from: plan.from, to: plan.to };
-        else f.ctrl.sub(back);
+        f.veer = { back, from: plan.from, to: plan.to, heading };
+        return;
+      }
+      if (plan.kind === "aim") {
+        // Not yet taken off: it sets out for the shelf from the start.
+        f.ctrl.add(to).sub(f.to);
+        f.to.copy(to);
         return;
       }
       // It lands on the cage, and its wait there starts when it does.
@@ -2069,6 +2081,20 @@ export class FeederStage {
     this.renderer.dispose();
   }
 
+  /** Which way a flight runs at `u` of its path: its heading over the
+   * ground, its climb (the rise in a unit of path), and how much of its
+   * run is over the ground (1) and how much is climb or drop (0). The
+   * answer is one object, written afresh by each call. */
+  private courseAt(f: Flight, u: number): { heading: number; climb: number; level: number } {
+    const ahead = flightAt(f, Math.min(1, u + HEADING_SPAN), this.tmp);
+    const behind = flightAt(f, Math.max(0, u - HEADING_SPAN), this.tmp2);
+    const run = Math.max(0.001, ahead.distanceTo(behind));
+    this.course.heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
+    this.course.climb = (ahead.y - behind.y) / run;
+    this.course.level = Math.hypot(ahead.x - behind.x, ahead.z - behind.z) / run;
+    return this.course;
+  }
+
   /** The far end of a flight to or from `perch`, and the point the path
    * bends through beside the perch. Birds come and go at every angle to
    * the viewer: across the screen from either side, small out of the
@@ -2155,10 +2181,14 @@ export class FeederStage {
       // pass lasts long enough to see (#848).
       const u = arriving ? arrivalProgress(raw) : Math.pow(raw, f.toFromEye ? 1.7 : 2.2);
       flightAt(f, u, a.root.position);
-      const ahead = flightAt(f, Math.min(1, u + HEADING_SPAN), this.tmp);
-      const behind = flightAt(f, Math.max(0, u - HEADING_SPAN), this.tmp2);
-      const heading = Math.atan2(ahead.x - behind.x, ahead.z - behind.z);
-      const climb = (ahead.y - behind.y) / Math.max(0.001, ahead.distanceTo(behind));
+      const course = this.courseAt(f, u);
+      const climb = course.climb;
+      let heading = course.heading;
+      if (f.veer) {
+        // A bent path may drop steeply for a moment, where its heading
+        // swings about: the bird's own comes round to it by degrees (#908).
+        heading = f.veer.heading = veerHeading(f.veer.heading, heading, course.level, dt);
+      }
       if (arriving) {
         // A swooping bird holds its line longer before it flares to land.
         const flareFrom = a.swoop ? 0.72 : 0.5;

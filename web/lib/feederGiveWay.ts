@@ -30,10 +30,9 @@ export const TOUCH_S = 0.3;
 /** A bend is over with this share of the rest of the path still to fly,
  * so the bird comes in to its shelf perch on a settled line. */
 export const VEER_CLEAR = 0.1;
-/** A bird in the air heads the way its path runs from this far behind it
- * to this far ahead (of the whole path, 0 to 1). A bend begins that far
- * ahead of the bird, so the bird turns into it instead of twitching. */
-export const HEADING_SPAN = 0.02;
+/** How fast a bird on a bent flight comes round to the way its path runs,
+ * a second, where the path runs level. */
+export const VEER_TURN_RATE = 12;
 /** How hard an arrival brakes into its perch. */
 const BRAKE = 2.4;
 
@@ -49,7 +48,8 @@ export type GiveWay =
   /** Not yet taken off: it sets out for the shelf instead. */
   | { kind: "aim" }
   /** Well out: its path bends over to the shelf between these two points
-   * of it (each 0 to 1, as `arrivalProgress()` counts). */
+   * of it (each 0 to 1, as `arrivalProgress()` counts), from where the
+   * bird is now. */
   | { kind: "veer"; from: number; to: number }
   /** Nearly there: it lands on the cage, holds it this long, then flutters
    * down as a bird already on the cage does. */
@@ -64,9 +64,8 @@ export function giveWay(tS: number, durationS: number): GiveWay {
   if (tS <= 0) return { kind: "aim" };
   const leftS = Math.max(0, durationS - tS);
   if (leftS <= LAND_FIRST_S) return { kind: "land", holdS: Math.max(TOUCH_S, SHIFT_WAIT_S - leftS) };
-  const at = arrivalProgress(tS / durationS);
-  const to = 1 - (1 - at) * VEER_CLEAR;
-  return { kind: "veer", from: Math.min(at + HEADING_SPAN, to), to };
+  const from = arrivalProgress(tS / durationS);
+  return { kind: "veer", from, to: 1 - (1 - from) * VEER_CLEAR };
 }
 
 /** How much of its first landing place is left in a veering bird's path at
@@ -92,6 +91,18 @@ export function landingShare(u: number): number {
  * new perch, it leaves the bird on its first path until the bend begins. */
 export function veerBack(u: number, from: number, to: number): number {
   return veerLeft(u, from, to) * landingShare(u);
+}
+
+/** The heading of a bird on a bent flight this frame, radians: the one it
+ * `held`, brought round toward the way its `path` runs over the ground.
+ * `level` is how much of the path's run is over the ground (1) and how
+ * much is climb or drop (0). A bent path can drop almost straight down
+ * for a moment, and then which way it runs over the ground says little
+ * and swings about: the bird keeps the heading it has, and comes round as
+ * fast as the path runs level again. */
+export function veerHeading(held: number, path: number, level: number, dt: number): number {
+  const k = clamp01(level);
+  return halfTurn(held + halfTurn(path - held) * clamp01(dt * VEER_TURN_RATE * k * k * k));
 }
 
 /** An angle brought to within half a turn of zero, radians. */
