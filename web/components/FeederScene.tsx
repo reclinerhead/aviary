@@ -33,6 +33,7 @@ import {
   ARRIVAL_FADE_MS,
   ARRIVAL_SHOW_MS,
   FILL_LEVEL,
+  FOCUS_WIDE_ASPECT,
   chatNext,
   chatOpens,
   chatPauseMs,
@@ -76,7 +77,15 @@ import {
   type FeederStep,
   type Overhead,
 } from "@/lib/feeder";
-import { flyoverClipAt, flyoverDue, flyoverPan, type FlyPlan } from "@/lib/feederFlyover";
+import {
+  SWOOP_AGAIN_CHANCE,
+  canSwoop,
+  flyoverClipAt,
+  flyoverDue,
+  flyoverPan,
+  swoopDue,
+  type FlyPlan,
+} from "@/lib/feederFlyover";
 import { dayOfYear, skyAt, skyAtHour } from "@/lib/feederSky";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
@@ -140,6 +149,9 @@ export type FeederSceneProps = {
   groundDemo?: boolean;
   /** The demo's cast is birds that fly over and a few others (?flyover=1, #803). */
   flyoverDemo?: boolean;
+  /** Every pass that can come close past the camera does (?swoop=1, #905),
+   * rather than one now and then. */
+  swoopDemo?: boolean;
   /** Seconds of empty live feeder before a squirrel comes (?squirrel=, #826);
    * null is the usual wait. A shorter wait also shortens the gap between two. */
   critterS?: number | null;
@@ -396,6 +408,7 @@ export function FeederScene({
   chatDemo = false,
   groundDemo = false,
   flyoverDemo = false,
+  swoopDemo = false,
   critterS = null,
   critterKind = null,
   peekS = null,
@@ -538,6 +551,8 @@ export function FeederScene({
      * between a bird going over and its head coming in. */
     let peekedAt = 0;
     let peekTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When a bird last came down close past the camera (#905), ms. */
+    let swoopedAt = 0;
     const covered = () => cardRef.current !== null || busyRef.current;
     let dark = false;
     /** Night in the light on screen: a replay's own hour, or `dark` (#901). */
@@ -618,12 +633,14 @@ export function FeederScene({
           if (debug) console.info("[feeder] sound clink", level.toFixed(2));
         },
         onFlownOver: (sci) => {
-          // A special visitor that flies over (#759, #803) crosses twice:
-          // its replay is about it alone, and one pass is soon over.
+          // A special visitor that flies over (#759, #803) crosses again,
+          // twice: its replay is about it alone, and one pass is soon over.
           if (mode === "replay" && special?.event.species_sci === sci && specialPasses < 2) {
             specialPasses++;
             const o = replayedOver.get(sci);
-            if (o) flyOver(o, specialPasses * 7919);
+            // Its second crossing is the close one (#905), if it flies one;
+            // the one after keeps to the far sky.
+            if (o) flyOver(o, specialPasses * 7919, specialPasses === 1 && !covered());
           }
         },
         onGone: (sci, overhead, plumage) => {
@@ -731,8 +748,11 @@ export function FeederScene({
     /** A bird passing over (#803): across the sky, with its clip panned
      * along with it. Live, a species flies at most once a minute and a
      * half, and only when it was heard just now; in a replay it always
-     * flies. `seed` varies a pass flown again. */
-    function flyOver(o: Overhead, seed?: number) {
+     * flies. `seed` varies a pass flown again. Now and then a bird that
+     * soars, or a flock, comes down close past the camera instead (#905):
+     * `close` says whether this one does, for the caller that knows;
+     * otherwise it is by chance (`swoopDue`). */
+    function flyOver(o: Overhead, seed?: number, close?: boolean) {
       const sci = o.species_sci;
       if (mode === "live") {
         if (seed === undefined && !flyoverDue(lastPass.get(sci), o.ts, Math.floor(Date.now() / 1000))) return;
@@ -743,7 +763,23 @@ export function FeederScene({
       // A bird overhead is something to watch: no replay starts under it.
       quietSince = Date.now();
       const at = mode === "replay" ? replayedAt.get(sci) : undefined;
-      const plan = stage.flyover(o, at === undefined ? "" : clockText(at), seed);
+      const kind = flyKind(sci);
+      const swoop =
+        kind !== null &&
+        canSwoop(kind) &&
+        (close ??
+          (swoopDemo ||
+            swoopDue({ kind, nowMs: Date.now(), lastMs: swoopedAt, covered: covered(), roll: Math.random() })));
+      if (swoop) swoopedAt = Date.now();
+      // With a bird's card standing at the right of a wide screen, it
+      // keeps to the left of the picture.
+      const wide = view.clientWidth / Math.max(1, view.clientHeight) >= FOCUS_WIDE_ASPECT;
+      const plan = stage.flyover(
+        o,
+        at === undefined ? "" : clockText(at),
+        seed,
+        swoop ? { swoop: true, side: cardRef.current !== null && wide ? -1 : undefined } : {},
+      );
       if (plan) void soundPass(o, plan);
     }
 
@@ -936,7 +972,8 @@ export function FeederScene({
         const over = stage.pickFlyover(x, y);
         return over ? { sci: over.species_sci, common: over.species_common, over } : null;
       },
-      flyAgain: (o) => flyOver(o, Math.floor(Math.random() * 1e9)),
+      // Asked for again, it comes close as often as not (#905).
+      flyAgain: (o) => flyOver(o, Math.floor(Math.random() * 1e9), swoopDemo || Math.random() < SWOOP_AGAIN_CHANCE),
       focus: (sci) => stage.setFocus(sci),
       singBest: (sci, press) => void singBest(sci, press),
       touching: (x, y) => stage.touching(x, y) !== null,
@@ -1875,7 +1912,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, critterS, critterKind, peekS, peekEdge, debug]);
+  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, swoopDemo, critterS, critterKind, peekS, peekEdge, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.

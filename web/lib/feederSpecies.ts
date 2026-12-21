@@ -369,6 +369,13 @@ export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.spec
 export type FlyShape = "hawk" | "falcon" | "owl" | "goose" | "crane" | "heron";
 export type FlyStyle = "soar" | "dash" | "glide" | "skein" | "line" | "flap" | "dart";
 
+/** How a soaring bird carries itself (#905): a buteo circles on wings
+ * held a little up, an eagle's are flat as a plank, a vulture's are in a
+ * deep V and it teeters, a harrier rocks low on a V, an osprey's are
+ * crooked like a gull's, and a hawk of the woods flaps, flaps and glides.
+ * The numbers are in lib/feederFlyover.ts (`MANNERS`). */
+export type SoarManner = "buteo" | "eagle" | "vulture" | "harrier" | "osprey" | "accipiter";
+
 export type FlyKind = {
   shape: FlyShape;
   style: FlyStyle;
@@ -377,6 +384,8 @@ export type FlyKind = {
   /** How many fly together: the fewest and the most. */
   flock: readonly [number, number];
   neck?: Region;
+  /** A soaring bird's own way of doing it; a buteo's when it names none. */
+  manner?: SoarManner;
 };
 
 const fly = (
@@ -387,20 +396,22 @@ const fly = (
   neck?: Region,
 ): FlyKind => ({ shape, style, span, flock, ...(neck ? { neck } : {}) });
 
+const soar = (span: number, manner: SoarManner): FlyKind => ({ ...fly("hawk", "soar", span), manner });
+
 const SWALLOWS = ["Hirundo", "Tachycineta", "Petrochelidon", "Stelgidopteryx", "Riparia", "Progne"];
 const SHOREBIRDS = ["Charadrius", "Tringa", "Calidris", "Actitis", "Limosa", "Numenius", "Pluvialis", "Bartramia", "Gallinago", "Scolopax"];
 
 const FLY_KINDS: Readonly<Record<string, FlyKind>> = {
   // Birds of prey.
-  Buteo: fly("hawk", "soar", 2.4),
-  Haliaeetus: fly("hawk", "soar", 3.0),
-  Aquila: fly("hawk", "soar", 3.0),
-  Pandion: fly("hawk", "soar", 2.6),
-  Circus: fly("hawk", "soar", 2.3),
-  Cathartes: fly("hawk", "soar", 3.0),
-  Coragyps: fly("hawk", "soar", 2.8),
-  Accipiter: fly("hawk", "soar", 1.7),
-  Astur: fly("hawk", "soar", 1.9),
+  Buteo: soar(2.4, "buteo"),
+  Haliaeetus: soar(3.0, "eagle"),
+  Aquila: soar(3.0, "eagle"),
+  Pandion: soar(2.6, "osprey"),
+  Circus: soar(2.3, "harrier"),
+  Cathartes: soar(3.0, "vulture"),
+  Coragyps: soar(2.8, "eagle"),
+  Accipiter: soar(1.7, "accipiter"),
+  Astur: soar(1.9, "accipiter"),
   Falco: fly("falcon", "dash", 1.4),
   // Owls.
   Strix: fly("owl", "glide", 2.1),
