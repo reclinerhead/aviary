@@ -755,6 +755,7 @@ describe("alternate plumage", () => {
     { bird: "Dryobates pubescens", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Dryobates villosus", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Haemorhous mexicanus", forms: ["Male Red", "Male Yellow", "Female"], perch: 0 },
+    { bird: "Passer domesticus", forms: ["Male", "Male Breeding", "Female"], perch: 0 },
     { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
   ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
     expect(plumageChoices(bird)).toEqual(forms);
@@ -791,6 +792,24 @@ describe("alternate plumage", () => {
     expect(female.marks?.forehead).toBeUndefined();
     expect(female.marks?.rump).toBeUndefined();
     expect(female.colors).toMatchObject({ cheek: "#b19d86", throat: "#cbbda9", breast: "#d3c4ae" });
+  });
+
+  it("distinguishes the House Sparrow forms even without textures", () => {
+    const bird = "Passer domesticus";
+    const male = speciesLook(bird);
+    const breeding = speciesLook(bird, "Male Breeding");
+    const female = speciesLook(bird, "Female");
+    expect(plumageWeights(bird)).toEqual([1, 1, 2]);
+    expect(male).toEqual(speciesLook(bird, "Male"));
+    expect(male.marks?.bib).toBeUndefined();
+    expect(breeding.marks?.bib).toBe(breeding.colors.throat);
+    expect(breeding.colors.beak).not.toBe(male.colors.beak);
+    expect(female.marks?.nape).toBeUndefined();
+    expect(female.marks?.eyebrow).toBe("#edce99");
+    for (const look of [male, breeding, female]) {
+      expect(look.size).toBe(1);
+      expect(look.marks?.wingbars).toBeUndefined();
+    }
   });
 
   it("keeps a Junco's dark eye feathers and white tail edges in both fallback looks", () => {

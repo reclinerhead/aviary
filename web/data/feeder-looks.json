@@ -3990,32 +3990,29 @@
       "model": "google/gemini-4-carbon",
       "generated": "2026-12-18",
       "basis": "portrait+description+notes+photos",
-      "plumage": "adult male",
+      "plumage": "adult male, nonbreeding",
       "crest": false,
       "size": 1.0,
       "colors": {
-        "back": "#7a5338",
-        "breast": "#c8c2b6",
-        "belly": "#d2cdc2",
-        "crown": "#706f6d",
-        "cheek": "#dfdcd4",
-        "throat": "#1c1b1e",
-        "eye": "#1c1b1e",
-        "beak": "#dbb03b",
-        "crest": "#706f6d",
-        "wing": "#8c4a27",
+        "back": "#866042",
+        "breast": "#d0c5b5",
+        "belly": "#e6decf",
+        "crown": "#958877",
+        "cheek": "#e4d8c2",
+        "throat": "#24201f",
+        "eye": "#191619",
+        "beak": "#655c53",
+        "crest": "#958877",
+        "wing": "#925731",
         "wingtip": "#473529",
         "tail": "#544134",
         "tailtip": "#45352a",
-        "leg": "#9c7458"
+        "leg": "#af7962"
       },
       "marks": {
-        "eyestripe": "#1c1b1e",
-        "eyering": "#1c1b1e",
-        "eyebrow": "#8b4a26",
-        "nape": "#7d3420",
-        "bib": "#1c1b1e",
-        "wingbars": "#f3f1ea"
+        "eyestripe": "#302625",
+        "eyebrow": "#a56a3f",
+        "nape": "#90482b"
       }
     },
     {
