@@ -177,10 +177,14 @@ export const THERMOMETER_URL = "/models/thermometer.glb";
 /** The modelled yard and its seasons (#918), fetched together. */
 export const YARD_MODEL_URL = "/models/yard.glb";
 export const YARD_SEASONS_URL = "/models/yard-seasons.json";
-/** Whether the page draws the modelled yard without being asked. Off until
- * its two files are in the repo and have been looked at in the scene;
- * `?yard=1` asks for it meanwhile. */
-export const YARD_MODEL_ON = false;
+/** Whether the page draws the modelled yard without being asked. On since
+ * its two files came (#920) and were looked at in the scene; `?yard=0`
+ * shows the built-in yard, which is also what stands if they do not load. */
+export const YARD_MODEL_ON = true;
+/** How long the first frame waits for the modelled yard, in ms, so that the
+ * yard does not change before the viewer's eyes. Past it the built-in yard
+ * is drawn and the modelled one takes its place when it comes. */
+export const YARD_WAIT_MS = 2000;
 /** The birds that fly over (#803): tools/blender/flier.py's shapes. */
 export const FLIER_MODEL_URLS: Record<FlyShape, string> = Object.fromEntries(
   FLY_SHAPES.map((shape) => [shape, `/models/flier-${shape}.glb`]),
@@ -898,11 +902,11 @@ export class FeederStage {
    * table shows that the model lacks) throws and leaves the built-in yard
    * standing. */
   async loadYard(modelUrl: string = YARD_MODEL_URL, seasonsUrl: string = YARD_SEASONS_URL): Promise<void> {
-    const answer = await fetch(seasonsUrl);
+    // Asked for together: the first frame waits on the pair (YARD_WAIT_MS).
+    const [answer, gltf] = await Promise.all([fetch(seasonsUrl), new GLTFLoader().loadAsync(modelUrl)]);
     if (!answer.ok) throw new Error(`yard seasons: ${answer.status}`);
     const table = seasonsFrom(await answer.json());
     if (!table) throw new Error("yard seasons: not a usable table");
-    const gltf = await new GLTFLoader().loadAsync(modelUrl);
     if (this.disposed) return;
     const root = gltf.scene.getObjectByName("yard");
     if (!root) throw new Error("yard model: no node named yard");

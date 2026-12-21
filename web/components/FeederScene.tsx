@@ -115,7 +115,7 @@ import { PEEK_AFTER_EXIT_S, peekDue, type PeekEdge } from "@/lib/feederPeek";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
 import { FeederTour } from "./FeederTour";
-import { FeederStage, YARD_MODEL_ON, type Song } from "./feederStage";
+import { FeederStage, YARD_MODEL_ON, YARD_WAIT_MS, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
   title: string;
@@ -140,7 +140,8 @@ export type FeederSceneProps = {
   /** Show the yard, and reckon the sun, for this day of the year instead
    * of today (?day=, ?season=, #918); null follows the calendar. */
   yardDay?: number | null;
-  /** Draw the modelled yard in place of the built-in one (?yard=1, #918). */
+  /** Draw the modelled yard (?yard=1) or the built-in one (?yard=0) whatever
+   * `YARD_MODEL_ON` says (#918). Left out, the switch decides. */
   yardModel?: boolean;
   /** Made-up weather instead of the real conditions (?wx=); null is real. */
   wx: WeatherSample | null;
@@ -409,7 +410,7 @@ export function FeederScene({
   bed,
   hour,
   yardDay = null,
-  yardModel = false,
+  yardModel = YARD_MODEL_ON,
   wx,
   temp,
   windMph = null,
@@ -1897,9 +1898,9 @@ export function FeederScene({
 
     // The scene is whole without its thermometer, so it never waits on it.
     stage.loadThermometer().catch((err) => console.debug("[feeder] thermometer", err));
-    // The modelled yard (#918), where it is asked for. Without it, or if it
-    // does not load whole, the built-in yard stands.
-    if (YARD_MODEL_ON || yardModel) stage.loadYard().catch((err) => console.debug("[feeder] yard", err));
+    // The modelled yard (#918, #920). If it does not load whole, the built-in
+    // yard stands. The first frame waits for it, but not for long.
+    const yard = yardModel ? stage.loadYard().catch((err) => console.debug("[feeder] yard", err)) : Promise.resolve();
     // Nor on the ground birds' models (#794): a turkey walks in when its own has come.
     stage.loadGroundBirds().catch((err) => console.debug("[feeder] ground birds", err));
     // Nor on the birds that fly over (#803).
@@ -1908,6 +1909,7 @@ export function FeederScene({
     stage.loadCritters().catch((err) => console.debug("[feeder] critters", err));
     stage
       .load()
+      .then(() => Promise.race([yard, new Promise((done) => setTimeout(done, YARD_WAIT_MS))]))
       .then(() => {
         if (dead) return;
         setLoaded(true);

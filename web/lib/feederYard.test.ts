@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { Mesh, Object3D } from "three";
@@ -331,12 +331,12 @@ describe("the season's light", () => {
 
 // The modelled yard (#918) is two files that must agree: every material in
 // yard.glb needs a colour from yard-seasons.json, and every part the table
-// shows must be a node of the model (or the feeder's own snow). Checked
-// here once the files are in the repo; until then there is nothing to hold.
+// shows must be a node of the model (or the feeder's own snow). The page
+// draws this pair by default (#920, #921), so the pair must be here.
 const modelPath = join(__dirname, "../public/models/yard.glb");
 const seasonsPath = join(__dirname, "../public/models/yard-seasons.json");
 
-describe.skipIf(!existsSync(modelPath) && !existsSync(seasonsPath))("the modelled yard", () => {
+describe("the modelled yard", () => {
   it("has a table that checks, and a model whose names the table knows", async () => {
     const table = seasonsFrom(JSON.parse(readFileSync(seasonsPath, "utf8")));
     expect(table).not.toBeNull();
