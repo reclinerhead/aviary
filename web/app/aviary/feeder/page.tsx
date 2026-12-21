@@ -36,6 +36,9 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //                              ground (#794, #799)
 //   ?flyover=1                 with ?demo=1: hawks, geese, a heron, swallows and
 //                              more cross the sky over the feeder (#803)
+//   ?swoop=1                   every pass that can come down close past the
+//                              camera does (#905), rather than one now and
+//                              then: ?demo=1&flyover=1&swoop=1
 //   ?squirrel=<seconds>        how long the live feeder must be empty before a
 //                              squirrel comes to try the post (#826); 120 by
 //                              default. ?demo=quiet&squirrel=5 shows one soon.
@@ -127,6 +130,7 @@ export default async function FeederPage({
       chatDemo={chat}
       groundDemo={one("ground") === "1"}
       flyoverDemo={one("flyover") === "1"}
+      swoopDemo={one("swoop") === "1"}
       critterS={one("squirrel") === undefined ? null : numberIn(one("squirrel"), CRITTER_IDLE_S, 1, 3600)}
       critterKind={critterKindIn(one("critter"))}
       peekS={one("peek") === undefined ? null : numberIn(one("peek"), 20, 1, 3600)}

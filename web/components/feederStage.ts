@@ -72,7 +72,7 @@ import {
   type TapTarget,
 } from "@/lib/feeder";
 import type { Sky } from "@/lib/feederSky";
-import { flyoverPose, planFlyover, type FlyPlan } from "@/lib/feederFlyover";
+import { flyoverPose, planFlyover, swoopStage, type FlyPlan } from "@/lib/feederFlyover";
 import {
   CRITTER_MODEL_URLS,
   CRITTER_MOUTH,
@@ -385,6 +385,8 @@ type Pass = {
   label: HTMLDivElement;
   /** Its name has been shown: the label fades once the leader is gone. */
   seen: boolean;
+  /** A swoop's own share of the front light (#905), or null. */
+  front: { value: THREE.Color } | null;
 };
 
 type Parts = {
@@ -534,6 +536,10 @@ const PEEK_HEAD_YAW = 0.7;
 
 /** How far a bird passing over (#803) is tipped toward the viewer, radians. */
 const SHOW_TILT = 0.4;
+/** How far back a hand is drawn with the wings half closed (#905), radians. */
+const HAND_SWEEP = 0.75;
+/** How much of that tip a bird sweeping past the lens gives up (#905). */
+const SWOOP_LESS_TILT = 0.6;
 
 /** A bird's name on screen: under it on a shelf, over a ground bird's head,
  * under a bird passing over. */
@@ -590,7 +596,7 @@ export class FeederStage {
   private flierModels = new Map<FlyShape, THREE.Object3D>();
   /** Birds passing over (#803), and those heard before their model came. */
   private passes: Pass[] = [];
-  private flyWaiting: { bird: Overhead; caption: string; seed: number }[] = [];
+  private flyWaiting: { bird: Overhead; caption: string; seed: number; opts: { swoop?: boolean; side?: 1 | -1 } }[] = [];
   /** Ground birds asked for before their model came: they walk in when it does. */
   private waiting: { bird: FeederBird; caption: string }[] = [];
   /** The squirrel's model (#826), and the squirrel at the feeder, if one is. */
@@ -822,7 +828,7 @@ export class FeederStage {
         this.flierModels.set(shape, gltf.scene.getObjectByName("bird") ?? gltf.scene);
         const due = this.flyWaiting.filter((w) => flyKind(w.bird.species_sci)?.shape === shape);
         this.flyWaiting = this.flyWaiting.filter((w) => !due.includes(w));
-        for (const w of due) this.flyover(w.bird, w.caption, w.seed);
+        for (const w of due) this.flyover(w.bird, w.caption, w.seed, w.opts);
       }),
     );
   }
@@ -1446,15 +1452,23 @@ export class FeederStage {
    * or with its flock, and is gone. Nothing on the feeder moves for it, and
    * the camera stays where it is. Returns the pass's plan, for its sound,
    * or null when its model has not come yet (it flies when it does). */
-  flyover(bird: Overhead, caption = "", seed = hash(`${bird.species_sci}|${bird.ts}`)): FlyPlan | null {
+  flyover(
+    bird: Overhead,
+    caption = "",
+    seed = hash(`${bird.species_sci}|${bird.ts}`),
+    /** The close pass (#905), for a bird that can fly one; `side` keeps it
+     * to the left (-1) or right of the picture. */
+    opts: { swoop?: boolean; side?: 1 | -1 } = {},
+  ): FlyPlan | null {
     const kind = flyKind(bird.species_sci);
     if (!kind) return null;
     const source = this.flierModels.get(kind.shape);
     if (!source) {
-      this.flyWaiting.push({ bird, caption, seed });
+      this.flyWaiting.push({ bird, caption, seed, opts });
       return null;
     }
     const rnd = rand01(seed);
+    const xs = this.layout.perches.map((p) => p.x);
     const plan = planFlyover(
       kind,
       {
@@ -1463,20 +1477,33 @@ export class FeederStage {
         halfH: this.frame.halfH,
         aspect: this.aspect,
         tanHalfFov: Math.tan(THREE.MathUtils.degToRad(FOV / 2)),
+        // The shelves as buildFeeder() cuts them, and the top row of perches.
+        feeder: {
+          halfW: (Math.max(...xs) - Math.min(...xs) + 1.5) / 2,
+          top: Math.max(...this.layout.perches.map((p) => p.y)),
+        },
       },
       rnd,
+      undefined,
+      opts,
     );
     const look = speciesLook(bird.species_sci);
+    // A bird that comes close (#905) is lit as it comes by the lamp that
+    // lights the birds at the feeder, which one far off never is.
+    const rim: Rim = plan.swoop
+      ? { color: this.rim.color, strength: this.rim.strength, front: { value: new THREE.Color(0, 0, 0) } }
+      : this.farRim;
     const birds: Flier[] = plan.mates.map(() => {
       const model = source.clone(true);
-      const materials = dressBird(model, look.colors, this.farRim);
+      const materials = dressBird(model, look.colors, rim);
       // The long neck is painted from the region the species names.
       const neck = materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
       const from = (kind.neck && look.colors[kind.neck]) || look.colors.back;
       if (neck && from) neck.color.set(from);
       model.traverse((o) => {
-        // Far beyond the sun's shadow box, and high in the air.
-        o.castShadow = false;
+        // Far beyond the sun's shadow box, and high in the air. One that
+        // comes down past the feeder throws its shadow over it as it goes.
+        o.castShadow = plan.swoop !== null;
         o.receiveShadow = false;
         // Painted after the yard and before the thermometer, which paints
         // over whatever was drawn before it (see loadThermometer): a bird
@@ -1507,7 +1534,7 @@ export class FeederStage {
     label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
     // Heard again before the last pass is out of sight: that one goes on.
-    this.passes.push({ bird, plan, t: 0, birds, label, seen: false });
+    this.passes.push({ bird, plan, t: 0, birds, label, seen: false, front: rim.front ?? null });
     return plan;
   }
 
@@ -1792,11 +1819,19 @@ export class FeederStage {
         this.endPass(pass);
         continue;
       }
+      // The front light reaches a bird coming close as it comes (#905):
+      // none of it in the far sky, all of it by the time it is beside the
+      // feeder.
+      if (pass.front) {
+        const near = Math.min(1, Math.max(0, swoopStage(pass.plan, pass.t)));
+        pass.front.value.copy(this.rim.front!.value).multiplyScalar(near * near);
+      }
       pass.birds.forEach((f, i) => {
-        const pose = flyoverPose(pass.plan, i, pass.t);
+        const pose = flyoverPose(pass.plan, i, pass.t, this.camera.position);
         f.root.visible = pose !== null;
         if (!pose) return;
         f.root.position.set(pose.x, pose.y, pose.z);
+        f.root.scale.setScalar(pass.plan.span * pose.size);
         // Seen side on from the ground, a wing is a line. A bird over the
         // yard is shown tipped toward the viewer, the wing nearer them
         // raised, so its spread wings and its underside are seen: the
@@ -1804,16 +1839,24 @@ export class FeederStage {
         const cx = this.camera.position.x - pose.x;
         const cz = this.camera.position.z - pose.z;
         const near = (Math.cos(pose.heading) * cx - Math.sin(pose.heading) * cz) / Math.max(0.001, Math.hypot(cx, cz));
+        // One sweeping past the lens (#905) is already banked over for
+        // the viewer, and needs less of the tip.
+        const by = Math.min(1, Math.max(0, swoopStage(pass.plan, pass.t - pass.plan.mates[i].lag) - 1));
+        const tilt = SHOW_TILT * (1 - SWOOP_LESS_TILT * by);
         // Yaw to its heading, then the nose up or down, then the bank.
-        f.root.rotation.set(-pose.pitch, pose.heading, pose.bank + SHOW_TILT * near, "YXZ");
-        f.head.rotation.set(0, -pose.bank * 0.4, 0);
+        // (One rolling for the viewer itself has no need of it either.)
+        f.root.rotation.set(-pose.pitch, pose.heading, pose.bank + tilt * near * pose.tip, "YXZ");
+        // The head keeps level through a bank, and a soaring bird's looks
+        // down and about (#905).
+        f.head.rotation.set(pose.lookDown, -pose.bank * 0.4 + pose.lookYaw, 0);
         f.tail.scale.set(1 + pose.fan * 0.45, 1, 1);
-        f.tail.rotation.x = -pose.pitch * 0.5;
+        f.tail.rotation.set(-pose.pitch * 0.5, 0, pose.twist);
         const [l1, l2, r1, r2] = f.wings;
         l1.rotation.z = pose.arm;
-        l2.rotation.z = pose.hand;
         r1.rotation.z = -pose.arm;
-        r2.rotation.z = -pose.hand;
+        // The hands, drawn back when it comes down fast.
+        l2.rotation.set(0, pose.sweep * HAND_SWEEP, pose.hand);
+        r2.rotation.set(0, -pose.sweep * HAND_SWEEP, -pose.hand);
       });
     }
   }
@@ -1827,10 +1870,13 @@ export class FeederStage {
         continue;
       }
       const p = lead.root.position;
+      // One that comes close (#905) leaves by a top corner: its name goes
+      // with it, not left behind under where it went out.
+      const gone = pass.plan.swoop !== null && Math.abs(this.tmp.copy(p).project(this.camera).y) > 1;
       this.tmp.set(p.x, p.y - pass.plan.span * 0.28, p.z).project(this.camera);
       const x = (this.tmp.x * 0.5 + 0.5) * this.width;
       const y = (-this.tmp.y * 0.5 + 0.5) * this.height;
-      const inside = x > this.width * 0.04 && x < this.width * 0.96 && y > 0 && y < this.height;
+      const inside = !gone && x > this.width * 0.04 && x < this.width * 0.96 && y > 0 && y < this.height;
       if (inside) pass.seen = true;
       pass.label.style.opacity = inside ? "1" : "0";
       pass.label.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,0)`;
