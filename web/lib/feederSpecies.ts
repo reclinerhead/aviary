@@ -109,6 +109,7 @@ export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
 export const DOWNY = "Dryobates pubescens";
 export const FLICKER = "Colaptes auratus";
+export const HAIRY = "Dryobates villosus";
 export const JUNCO = "Junco hyemalis";
 export const PILEATED = "Dryocopus pileatus";
 export const RED_BELLIED = "Melanerpes carolinus";

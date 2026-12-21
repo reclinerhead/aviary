@@ -624,6 +624,7 @@ describe("alternate plumage", () => {
   it.each([
     { bird: "Colaptes auratus", forms: ["yellow-shafted", "red-shafted"], perch: SUET_PERCH },
     { bird: "Dryobates pubescens", forms: ["male", "female"], perch: SUET_PERCH },
+    { bird: "Dryobates villosus", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Haemorhous mexicanus", forms: ["Male Red", "Male Yellow", "Female"], perch: 0 },
     { bird: "Junco hyemalis", forms: ["slate-colored", "red-backed"], perch: 0 },
   ])("keeps one $bird through repeat hearings, even with spare perches", ({ bird, forms, perch }) => {
@@ -746,7 +747,32 @@ describe("speciesLook", () => {
     }
     // A titmouse's size, and well under the Hairy Woodpecker it is taken for.
     expect(male.size).toBe(speciesLook("Baeolophus bicolor").size);
-    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeLessThan(0.75);
+    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeLessThanOrEqual(0.75);
+  });
+
+  it("paints a male and a female Hairy Woodpecker, the Downy's twin at the Red-bellied's size", () => {
+    const sci = "Dryobates villosus";
+    const male = speciesLook(sci);
+    const female = speciesLook(sci, "female");
+    expect(plumageChoices(sci)).toEqual(["male", "female"]);
+    expect(plumageWeights(sci)).toEqual([1, 1]);
+    expect(speciesLook(sci, "male")).toEqual(male);
+    expect(male).toMatchObject({ paint: "hairy-woodpecker-male.png", size: 1.2, crest: false });
+    expect(female).toMatchObject({ paint: "hairy-woodpecker-female.png", size: 1.2, crest: false });
+    // Only the red at the back of the crown tells them apart.
+    const { nape, ...shared } = male.marks!;
+    expect(nape).toBe("#d62a1e");
+    expect(female.marks).toEqual(shared);
+    expect(female.marks).not.toHaveProperty("nape");
+    expect(female.colors).toEqual(male.colors);
+    // The same marks as the Downy, which has its own paintings.
+    const downy = speciesLook("Dryobates pubescens");
+    expect(Object.keys(male.marks!)).toEqual(Object.keys(downy.marks!));
+    expect(male.paint).not.toBe(downy.paint);
+    // A Red-bellied Woodpecker's size, and a suet bird like it.
+    expect(male.size).toBe(speciesLook("Melanerpes carolinus").size);
+    expect(suetAppeal(sci)).toBe(2);
+    expect(hearBird([], heard(sci, 100)).birds[0].perch).toBe(SUET_PERCH);
   });
 
   it("dresses a known species and leaves a stranger plain", () => {

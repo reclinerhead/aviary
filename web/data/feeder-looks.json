@@ -2284,13 +2284,13 @@
     {
       "species_sci": "Dryobates villosus",
       "species_common": "Hairy Woodpecker",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
-      "plumage": "adult male, breeding",
+      "plumage": "adult male",
       "crest": false,
-      "size": 1.25,
+      "size": 1.2,
       "colors": {
         "back": "#1c1b1e",
         "breast": "#f3f1ea",
@@ -2299,13 +2299,13 @@
         "cheek": "#f3f1ea",
         "throat": "#f3f1ea",
         "eye": "#1c1b1e",
-        "beak": "#3a3a3e",
+        "beak": "#4b4f59",
         "crest": "#1c1b1e",
         "wing": "#1c1b1e",
         "wingtip": "#1c1b1e",
         "tail": "#1c1b1e",
         "tailtip": "#1c1b1e",
-        "leg": "#5a5a5e"
+        "leg": "#667079"
       },
       "marks": {
         "eyestripe": "#1c1b1e",

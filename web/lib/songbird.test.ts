@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { DOWNY, FLICKER, JUNCO, PILEATED, RED_BELLIED } from "./feederSpecies";
+import { DOWNY, FLICKER, HAIRY, JUNCO, PILEATED, RED_BELLIED, speciesLook } from "./feederSpecies";
 import { woodpeckerFold, woodpeckerPose, wingExtension } from "./woodpecker";
-import { Group, Mesh, Object3D, Vector3 } from "three";
+import { Box3, Group, Mesh, Object3D, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "./songbird";
 
@@ -204,6 +204,7 @@ describe("painted woodpeckers", () => {
     { species: RED_BELLIED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
     { species: PILEATED, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
     { species: DOWNY, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
+    { species: HAIRY, shafts: [80, 80, 80, 112, 112, 144, 144, 144, 144] },
   ])("maps both faces of each primary on $species and keeps other copies folded", async ({ species, shafts }) => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
@@ -341,7 +342,7 @@ describe("painted woodpeckers", () => {
     const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
     const downy = cloneBird(scene, DOWNY);
     const barred = cloneBird(scene, RED_BELLIED);
-    const hairy = cloneBird(scene, "Dryobates villosus");
+    const jay = cloneBird(scene, "Cyanocitta cristata");
     const part = (bird: Object3D, name: string) => bird.getObjectByName(name) as Mesh;
 
     // The same reshaped head, breast and feathers, from the same cache.
@@ -354,7 +355,7 @@ describe("painted woodpeckers", () => {
     for (const region of ["crown", "cheek", "throat"]) {
       const mesh = head.children.find((m) => m instanceof Mesh && m.material.name === region) as Mesh;
       expect(mesh.geometry).not.toBe(part(scene, mesh.name).geometry);
-      expect(part(hairy, mesh.name).geometry).toBe(part(scene, mesh.name).geometry);
+      expect(part(jay, mesh.name).geometry).toBe(part(scene, mesh.name).geometry);
     }
 
     // A bill about a third the length of its head, hinged where the
@@ -380,8 +381,71 @@ describe("painted woodpeckers", () => {
 
     // It stands like the Red-bellied but dips as far as any songbird.
     expect(woodpeckerPose(DOWNY)).toEqual({ ...woodpeckerPose(RED_BELLIED), peck: 0 });
-    expect(woodpeckerPose("Dryobates villosus")).toBeUndefined();
+    expect(woodpeckerPose("Cyanocitta cristata")).toBeUndefined();
     scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
     expect(() => cloneBird(scene, DOWNY)).not.toThrow();
+  });
+
+  it("builds the Hairy Woodpecker like the Downy, with a bill almost as long as its head", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const hairy = cloneBird(scene, HAIRY);
+    const downy = cloneBird(scene, DOWNY);
+    const barred = cloneBird(scene, RED_BELLIED);
+    const part = (bird: Object3D, name: string) => bird.getObjectByName(name) as Mesh;
+
+    // The same reshaped head, breast and feathers as the other two, from
+    // the same cache.
+    const head = hairy.getObjectByName("head")!;
+    expect(head.scale.toArray()).toEqual(downy.getObjectByName("head")!.scale.toArray());
+    hairy.traverse((mesh) => {
+      if (!(mesh instanceof Mesh)) return;
+      expect(mesh.geometry, mesh.name).toBe(part(downy, mesh.name).geometry);
+      expect(mesh.geometry, mesh.name).toBe(part(barred, mesh.name).geometry);
+    });
+
+    // The bill is the field mark: more than twice the length of the
+    // Downy's and longer than the Red-bellied's, on the same head. The
+    // mesh's nape sits inside the neck, so two thirds of that distance
+    // shows as almost the length of the head.
+    const face = head.localToWorld(new Vector3(0, 0.08, 0.305));
+    const nape = head.localToWorld(new Vector3(0, 0.08, -0.11));
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = part(hairy, name);
+      expect(bill.geometry.name).toBe("paintedBill");
+      expect(bill.scale.toArray()).toEqual(new Vector3(1.14, 1.2, 1.9).divideScalar(0.9).toArray());
+      expect(bill.position.toArray()).toEqual(part(downy, name).position.toArray());
+      const length = bill.geometry.boundingBox!.max.z;
+      const shown = (mesh: Mesh) => mesh.localToWorld(new Vector3(0, 0, length)).distanceTo(face);
+      expect(shown(bill)).toBeCloseTo((length * 1.9 - 0.03) * 1.03, 6);
+      expect(shown(bill) / face.distanceTo(nape)).toBeGreaterThan(0.6);
+      expect(shown(bill) / face.distanceTo(nape)).toBeLessThan(0.75);
+      expect(shown(bill)).toBeGreaterThan(2 * shown(part(downy, name)));
+      expect(shown(bill)).toBeGreaterThan(shown(part(barred, name)));
+    }
+    expect(hairy.getObjectByName("tail")!.scale.z).toBe(1);
+
+    // Bill tip to tail tip as drawn, it is half as long again as the Downy
+    // and as long as the Red-bellied, as in life.
+    const drawn = (bird: Object3D, species: string) => {
+      bird.updateWorldMatrix(true, true);
+      const box = new Box3();
+      bird.traverse((mesh) => {
+        if (!(mesh instanceof Mesh)) return;
+        mesh.geometry.computeBoundingBox();
+        box.union(mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld));
+      });
+      return (box.max.z - box.min.z) * speciesLook(species).size!;
+    };
+    const length = drawn(hairy, HAIRY);
+    expect(length / drawn(downy, DOWNY)).toBeGreaterThan(1.45);
+    expect(length / drawn(downy, DOWNY)).toBeLessThan(1.55);
+    expect(length / drawn(barred, RED_BELLIED)).toBeGreaterThan(0.98);
+    expect(length / drawn(barred, RED_BELLIED)).toBeLessThan(1.03);
+
+    // It stands like the Red-bellied and dips a little less to the seed.
+    expect(woodpeckerPose(HAIRY)).toEqual({ ...woodpeckerPose(RED_BELLIED), peck: -0.3 });
+    scene.traverse((m) => { if (m instanceof Mesh) m.geometry.deleteAttribute("uv"); });
+    expect(() => cloneBird(scene, HAIRY)).not.toThrow();
   });
 });
