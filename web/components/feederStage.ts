@@ -98,6 +98,7 @@ import {
   veerHeading,
   veerLeft,
 } from "@/lib/feederGiveWay";
+import { YardWind } from "./feederYardWind";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
   FIREFLY_MAX,
@@ -337,6 +338,7 @@ const LYING_GROUND = 40;
  * table colours them by, the parts a table may show and hide, and the
  * table it wears. */
 type Yard = {
+  wind?: YardWind;
   group: THREE.Object3D;
   materials: Map<string, THREE.MeshLambertMaterial>;
   parts: Map<string, THREE.Object3D[]>;
@@ -771,6 +773,7 @@ export class FeederStage {
   private flutterPose: FlutterPose = { dx: 0, pitch: 0, yaw: 0, roll: 0 };
   private butterflyPose: ButterflyPose = { x: 0, y: 0, z: 0, yaw: 0, flap: 0, gone: false };
   private fireflyGlow = { glow: 0, lift: 0 };
+  private readonly reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private thermo: {
     root: THREE.Object3D;
     /** The two arms that hold it to the post. */
@@ -871,6 +874,7 @@ export class FeederStage {
   private applyYard(): void {
     const yard = this.yard;
     const look = yardOn(yard.table, this.yardDay);
+    if (yard.wind) yard.wind.snowy = look.show.has("fir_snow") || look.show.has("branch_snow");
     for (const [name, material] of yard.materials) {
       const hex = look.colors[name];
       if (hex) material.color.set(hex);
@@ -924,6 +928,7 @@ export class FeederStage {
       if (name !== FEEDER_SNOW && !parts.has(name)) throw new Error(`yard model: no part named "${name}"`);
     }
     root.updateMatrixWorld(true);
+    const wind = new YardWind();
     const box = new THREE.Box3();
     for (const mesh of meshes) {
       const from = mesh.material as THREE.Material;
@@ -935,6 +940,7 @@ export class FeederStage {
         material.name = from.name;
         materials.set(from.name, material);
       }
+      wind.bind(mesh.geometry, material);
       mesh.material = material;
       from.dispose();
       mesh.castShadow = false;
@@ -946,7 +952,7 @@ export class FeederStage {
     this.scene.remove(old.group);
     old.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     for (const material of old.materials.values()) material.dispose();
-    this.yard = { group: root, materials, parts, table, switching };
+    this.yard = { group: root, materials, parts, table, switching, wind };
     this.scene.add(root);
     this.applyYard();
   }
@@ -2963,6 +2969,7 @@ export class FeederStage {
     // The wind comes in gusts: two slow swells, never on a beat.
     const swell = 0.75 + 0.25 * Math.sin(this.clock * 0.31) + 0.18 * Math.sin(this.clock * 0.83 + 1.7);
     this.gust = w.wind * w.windAcross * swell;
+    this.yard.wind?.step(this.gust, dt, this.reducedMotion.matches);
     const cam = this.camera.position;
     const depth = Math.max(8, cam.z - 0.8 - FALL_BOX.back);
     for (const fall of [this.snow, this.rain]) {
