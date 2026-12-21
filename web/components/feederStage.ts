@@ -100,6 +100,15 @@ import {
 } from "@/lib/feederGiveWay";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
+  BUILT_IN_SEASONS,
+  FEEDER_SNOW,
+  SEASON_DAYS,
+  partsThatSwitch,
+  seasonsFrom,
+  yardOn,
+  type SeasonTable,
+} from "@/lib/feederYard";
+import {
   FAIR,
   cageBuffet,
   columnHeight,
@@ -146,6 +155,13 @@ export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
   duck: "/models/duck.glb",
 };
 export const THERMOMETER_URL = "/models/thermometer.glb";
+/** The modelled yard and its seasons (#918), fetched together. */
+export const YARD_MODEL_URL = "/models/yard.glb";
+export const YARD_SEASONS_URL = "/models/yard-seasons.json";
+/** Whether the page draws the modelled yard without being asked. Off until
+ * its two files are in the repo and have been looked at in the scene;
+ * `?yard=1` asks for it meanwhile. */
+export const YARD_MODEL_ON = false;
 /** The birds that fly over (#803): tools/blender/flier.py's shapes. */
 export const FLIER_MODEL_URLS: Record<FlyShape, string> = Object.fromEntries(
   FLY_SHAPES.map((shape) => [shape, `/models/flier-${shape}.glb`]),
@@ -289,6 +305,22 @@ const RAIN_FALL = 15;
 // (#743): where, its foot's height over that shelf, its size against the
 // model's, and how it is turned. Behind the plane the birds perch on, and
 // clear of the post's own width.
+/** The yard behind the feeder (#918): its materials by the names a season
+ * table colours them by, the parts a table may show and hide, and the
+ * table it wears. */
+type Yard = {
+  group: THREE.Object3D;
+  materials: Map<string, THREE.MeshLambertMaterial>;
+  parts: Map<string, THREE.Object3D[]>;
+  table: SeasonTable;
+  /** The parts the table shows in some season: the ones that come and go. */
+  switching: Set<string>;
+};
+
+// What of a modelled yard takes the birds' shadows: whatever reaches into
+// the sun's shadow box round the feeder. The far trees never do.
+const YARD_SHADOW_BOX = new THREE.Box3(new THREE.Vector3(-8, -1, -8), new THREE.Vector3(8, 10, 8));
+
 const THERMO_AT = { x: -0.43, up: 0.12, z: -0.14 };
 const THERMO_SIZE = 0.52;
 const THERMO_YAW = 0.3;
@@ -681,6 +713,13 @@ export class FeederStage {
   private tmpColor = new THREE.Color();
   /** The clear sky for the hour, and the weather over it (#737). */
   private clearSky: Sky | null = null;
+  /** The yard, and the day of the year it is shown on (#918). Winter until
+   * the page says: the yard as it was before it had seasons. */
+  private yard: Yard;
+  private yardDay: number = SEASON_DAYS.winter;
+  /** The snow that lies on the roof and on the cage, in the snowy part of
+   * the year. Rebuilt with the feeder. */
+  private feederSnow: THREE.Object3D[] = [];
   private weather: SceneWeather = FAIR;
   private snow: Fall;
   private rain: Fall;
@@ -748,7 +787,8 @@ export class FeederStage {
     this.disc.renderOrder = -1;
     this.scene.add(this.skyDome, this.disc);
 
-    this.scene.add(this.backdrop());
+    this.yard = this.builtInYard();
+    this.scene.add(this.yard.group);
     this.scene.add(this.feeder);
     // In the scene so that what hangs off it is drawn: the bird that looks
     // in at the lens (#850) goes wherever the camera does.
@@ -764,6 +804,98 @@ export class FeederStage {
   setSky(sky: Sky): void {
     this.clearSky = sky;
     this.light();
+  }
+
+  /** Show the yard as it is on a day of the year (lib/feederYard.ts): the
+   * season's colours, and its snow caps, blossom or fallen leaves. */
+  setYardDay(day: number): void {
+    if (day === this.yardDay) return;
+    this.yardDay = day;
+    this.applyYard();
+  }
+
+  /** Put the day's look on the yard, and on the feeder's own snow. */
+  private applyYard(): void {
+    const yard = this.yard;
+    const look = yardOn(yard.table, this.yardDay);
+    for (const [name, material] of yard.materials) {
+      const hex = look.colors[name];
+      if (hex) material.color.set(hex);
+    }
+    for (const [name, parts] of yard.parts) {
+      if (!yard.switching.has(name)) continue;
+      for (const part of parts) part.visible = look.show.has(name);
+    }
+    // A table that never speaks of the feeder's snow leaves it to the
+    // built-in seasons, so a model's table cannot lose it by oversight.
+    const snowy = yard.switching.has(FEEDER_SNOW)
+      ? look.show.has(FEEDER_SNOW)
+      : yardOn(BUILT_IN_SEASONS, this.yardDay).show.has(FEEDER_SNOW);
+    for (const part of this.feederSnow) part.visible = snowy;
+  }
+
+  /** Fetch the modelled yard and its seasons (#918) and draw it in place
+   * of the built-in one. The scene never waits on it, and anything short
+   * of a whole, usable pair (yesterday's files, a failed fetch, a table
+   * that does not check, a material the table gives no colour, a part the
+   * table shows that the model lacks) throws and leaves the built-in yard
+   * standing. */
+  async loadYard(modelUrl: string = YARD_MODEL_URL, seasonsUrl: string = YARD_SEASONS_URL): Promise<void> {
+    const answer = await fetch(seasonsUrl);
+    if (!answer.ok) throw new Error(`yard seasons: ${answer.status}`);
+    const table = seasonsFrom(await answer.json());
+    if (!table) throw new Error("yard seasons: not a usable table");
+    const gltf = await new GLTFLoader().loadAsync(modelUrl);
+    if (this.disposed) return;
+    const root = gltf.scene.getObjectByName("yard");
+    if (!root) throw new Error("yard model: no node named yard");
+    const colors = yardOn(table, this.yardDay).colors;
+    const materials = new Map<string, THREE.MeshLambertMaterial>();
+    const parts = new Map<string, THREE.Object3D[]>();
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      if (o !== root && o.name) parts.set(o.name, [...(parts.get(o.name) ?? []), o]);
+      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+    });
+    for (const mesh of meshes) {
+      const name = Array.isArray(mesh.material) ? "" : mesh.material.name;
+      if (!Object.prototype.hasOwnProperty.call(colors, name)) {
+        throw new Error(`yard model: the seasons give no colour for "${name}"`);
+      }
+    }
+    // A part the table shows and hides is one node of the model, found by
+    // its name (a parent hides its children with it). One the model lacks
+    // would be a season that never changes, so the pair is refused.
+    const switching = partsThatSwitch(table);
+    for (const name of switching) {
+      if (name !== FEEDER_SNOW && !parts.has(name)) throw new Error(`yard model: no part named "${name}"`);
+    }
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const mesh of meshes) {
+      const from = mesh.material as THREE.Material;
+      let material = materials.get(from.name);
+      if (!material) {
+        // Its own material, lit like everything else here: only the name
+        // is read off the file's, and the colour comes from the table.
+        material = this.flat(colors[from.name]);
+        material.name = from.name;
+        materials.set(from.name, material);
+      }
+      mesh.material = material;
+      from.dispose();
+      mesh.castShadow = false;
+      mesh.receiveShadow = box.setFromObject(mesh).intersectsBox(YARD_SHADOW_BOX);
+      // Painted first, like the yard it replaces (see loadThermometer).
+      mesh.renderOrder = -0.9;
+    }
+    const old = this.yard;
+    this.scene.remove(old.group);
+    old.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    for (const material of old.materials.values()) material.dispose();
+    this.yard = { group: root, materials, parts, table, switching };
+    this.scene.add(root);
+    this.applyYard();
   }
 
   /** The real weather (lib/feederWeather.ts): what falls, the wind, the
@@ -3078,6 +3210,7 @@ export class FeederStage {
         (mesh.material as THREE.Material | undefined)?.dispose();
       });
     }
+    this.feederSnow = [];
     const wood = "#7a5a3c";
     const dark = "#5c432c";
     const snow = "#f4f7fb";
@@ -3140,6 +3273,7 @@ export class FeederStage {
     roof.rotation.y = Math.PI / 4;
     const cap = add(new THREE.ConeGeometry(0.62, 0.33, 4), snow, 0, top + 0.93, -0.22);
     cap.rotation.y = Math.PI / 4;
+    this.feederSnow.push(cap);
     // The cage's parts hang in a group of their own, pivoted where the
     // chain meets the board, so the whole thing can swing (#768).
     const before = this.feeder.children.length;
@@ -3153,6 +3287,8 @@ export class FeederStage {
     pivot.rotation.z = this.swing.angle;
     this.cagePivot = pivot;
     this.feeder.traverse(behindBirds);
+    // The roof's snow and the cage's are new: in season, or not shown.
+    this.applyYard();
   }
 
   // --- The cage's swing (#768) and the seeds that fall (#767) ---------------
@@ -3771,15 +3907,33 @@ export class FeederStage {
     // The chain to the roof board, and the snow that has settled on top.
     const up = boardY - (y + half);
     add(new THREE.BoxGeometry(0.018, up, 0.018), "#3b3f44", x, y + half + up / 2, CAGE_Z);
-    add(new THREE.BoxGeometry(CAGE_SIZE * 0.8, 0.035, CAGE_THICK * 0.9), "#f4f7fb", x, y + half + 0.02, CAGE_Z);
+    this.feederSnow.push(
+      add(new THREE.BoxGeometry(CAGE_SIZE * 0.8, 0.035, CAGE_THICK * 0.9), "#f4f7fb", x, y + half + 0.02, CAGE_Z),
+    );
   }
 
-  /** Snow, a line of firs and a far ridge. Plain on purpose (the owner's
-   * own yard photo is a later phase), and seeded so it never reshuffles. */
-  private backdrop(): THREE.Group {
+  /** The yard the stage draws for itself: the ground, a line of firs and a
+   * far ridge. Plain on purpose, and seeded so it never reshuffles. Its
+   * materials are shared and named, so a season is a change of their
+   * colours (lib/feederYard.ts, `BUILT_IN_SEASONS`), and the firs' snow
+   * caps are the one part that comes and goes. A modelled yard takes its
+   * place when one is loaded (`loadYard`). */
+  private builtInYard(): Yard {
     const g = new THREE.Group();
     const rnd = rand01(725);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), this.flat("#eef3f8"));
+    const table = BUILT_IN_SEASONS;
+    const colors = yardOn(table, this.yardDay).colors;
+    const materials = new Map<string, THREE.MeshLambertMaterial>();
+    const wearing = (name: string): THREE.MeshLambertMaterial => {
+      let material = materials.get(name);
+      if (!material) {
+        material = this.flat(colors[name]);
+        material.name = name;
+        materials.set(name, material);
+      }
+      return material;
+    };
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), wearing("ground"));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, 0, -60);
     ground.receiveShadow = true;
@@ -3787,26 +3941,28 @@ export class FeederStage {
     for (let i = 0; i < 9; i++) {
       const hill = new THREE.Mesh(
         new THREE.ConeGeometry(14 + rnd() * 10, 5 + rnd() * 5, 5),
-        this.flat(i % 2 ? "#dfe8f1" : "#d3dfeb"),
+        wearing(i % 2 ? "ridge_a" : "ridge_b"),
       );
       hill.position.set(-70 + i * 17 + rnd() * 6, 1.5, -62 - rnd() * 10);
       g.add(hill);
     }
+    const caps: THREE.Object3D[] = [];
     for (let i = 0; i < 26; i++) {
       const h = 3.5 + rnd() * 4.5;
       const x = -46 + i * 3.7 + rnd() * 2;
       const z = -16 - rnd() * 22;
-      const fir = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 5), this.flat(rnd() < 0.5 ? "#2f5d4a" : "#3a6b55"));
+      const fir = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 5), wearing(rnd() < 0.5 ? "fir_a" : "fir_b"));
       fir.position.set(x, h / 2 + 0.3, z);
       g.add(fir);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.16, h * 0.42, 5), this.flat("#f4f7fb"));
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.16, h * 0.42, 5), wearing("snow"));
       cap.position.set(x, h * 0.84 + 0.3, z);
       g.add(cap);
+      caps.push(cap);
     }
     // The yard is painted first, so the thermometer can be painted on it
     // and under everything else (see loadThermometer).
     for (const o of g.children) o.renderOrder = -0.9;
-    return g;
+    return { group: g, materials, parts: new Map([["fir_snow", caps]]), table, switching: partsThatSwitch(table) };
   }
 }
 
