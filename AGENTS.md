@@ -11,11 +11,12 @@ The primary Codex or Claude Code chat is the Aviary Coordinator. Own the plan, d
 
 ## Specialists
 
-Use Medium reasoning effort for the Coordinator, Web Developer and QA Engineer, and High for the Bird Artist. When delegating to a general subagent, set the matching effort explicitly if supported.
+Use Medium reasoning effort for the Coordinator, Web Developer and QA Engineer, and High for the Bird Artist and Animator. When delegating to a general subagent, set the matching effort explicitly if supported.
 
 | Agent | Responsibility |
 | --- | --- |
-| [Bird Artist](.codex/agents/bird_artist.toml) (`bird_artist`) | Models, plumage, movement, reference notes, visual comparisons and downloadable species cards |
+| [Bird Artist](.codex/agents/bird_artist.toml) (`bird_artist`) | Painted plumage, feathers, markings, plumage variants, Looks notes, visual comparisons and downloadable species cards |
+| [Animator](.codex/agents/animator.toml) (`animator`) | 3D models, species shape, poses, flight and movement of birds and animals, Moves notes and motion previews |
 | [Web Developer](.codex/agents/web_developer.toml) (`web_developer`) | Site behavior, Species and Feeder controls, playback, accessibility and responsive layouts |
 | [QA Engineer](.codex/agents/qa_engineer.toml) (`qa_engineer`) | Independent review, regression tests, browser checks and mobile performance |
 
@@ -23,7 +24,7 @@ Use these project roles when available. If a client only supports general subage
 
 ## Working together
 
-- Before refining a bird, check its pending Looks and Moves notes and references as described in the Bird Artist role. Include a shareable Species card with each new bird refinement. Preserve the lightweight style and test for iPhone and iPad layouts.
+- Before refining a bird, check its pending Looks and Moves notes and references as described in the Bird Artist and Animator roles. Painting goes to the Bird Artist, and shape and movement go to the Animator. Include a shareable Species card with each new bird refinement. Preserve the lightweight style and test for iPhone and iPad layouts.
 - Read [CLAUDE.md](CLAUDE.md) for shared repository rules and [TechnicalGuide.md](TechnicalGuide.md) for the system overview. Follow the relevant component guide in `docs/guide/` and update it with changes. Use the agreed issue as the scope, or start local work from the user's request if there is no issue yet.
 - In Claude Code, follow the issue, branch naming and publishing conventions in CLAUDE.md and the user’s Claude instructions.
 
