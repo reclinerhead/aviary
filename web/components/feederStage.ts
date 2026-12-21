@@ -100,6 +100,24 @@ import {
 } from "@/lib/feederGiveWay";
 import { GROUND_SEED_BACK_S, groundScatter, nearestSeed, type GroundSeed } from "@/lib/feederGroundSeed";
 import {
+  FIREFLY_MAX,
+  FLUTTER,
+  LEAF_MAX,
+  PETAL_MAX,
+  STILL_AIR,
+  airOn,
+  butterflyAt,
+  butterflyDue,
+  butterflyPlan,
+  fireflyAt,
+  flutterAt,
+  type Air,
+  type ButterflyPlan,
+  type ButterflyPose,
+  type FlutterKind,
+  type FlutterPose,
+} from "@/lib/feederAir";
+import {
   BUILT_IN_SEASONS,
   FEEDER_SNOW,
   SEASON_DAYS,
@@ -300,6 +318,19 @@ const RAIN_MAX = 900;
 const FALL_BOX = { w: 28, h: 16, back: -14 };
 const SNOW_FALL = 1.25;
 const RAIN_FALL = 15;
+// What drifts in the other seasons (#921) lives in the same box. Petals and
+// leaves are shapes, not specks, so none comes nearer the viewer than just
+// in front of the feeder, or nearer the camera than this.
+const AIR_NEAR_Z = 0.8;
+const AIR_CLEAR_OF_CAMERA = 5;
+// And none is so far back as the far snow: they would be specks there.
+// Their box is narrower than the snow's for the same reason: fewer of
+// them, kept where they are seen.
+const AIR_BACK = -9;
+const AIR_BOX = { w: 22, h: 16 };
+/** Leaves that lie on the ground by the post in fall, beside the ones on
+ * the feeder. */
+const LYING_GROUND = 40;
 // The thermometer (#737) hangs beside the post, above the top shelf, which
 // is the one birds take first and so the one the camera is most often on
 // (#743): where, its foot's height over that shelf, its size against the
@@ -724,6 +755,24 @@ export class FeederStage {
   private snow: Fall;
   private rain: Fall;
   private gust = 0;
+  /** What is in the air besides the weather (#921): how much of each the
+   * day, the light and the weather call for, and what is drawn of it. */
+  private air: Air = STILL_AIR;
+  private petals: Flutter;
+  private leaves: Flutter;
+  private fireflies: Fireflies;
+  private butterflies: Butterfly[] = [];
+  private butterflySeed = Math.floor(Date.now() / 1000) % 100000;
+  /** Seconds since the last butterfly came, and whether one has yet. */
+  private butterflySince = 0;
+  private butterflyCame = false;
+  /** The leaves lying on the feeder and the ground, and how many there
+   * are when all of them are down. Rebuilt with the feeder. */
+  private lyingLeaves: THREE.InstancedMesh | null = null;
+  private lyingMax = 0;
+  private flutterPose: FlutterPose = { dx: 0, pitch: 0, yaw: 0, roll: 0 };
+  private butterflyPose: ButterflyPose = { x: 0, y: 0, z: 0, yaw: 0, flap: 0, gone: false };
+  private fireflyGlow = { glow: 0, lift: 0 };
   private thermo: {
     root: THREE.Object3D;
     /** The two arms that hold it to the post. */
@@ -798,6 +847,10 @@ export class FeederStage {
     this.snow = makeFall("snow", small ? SNOW_MAX / 2 : SNOW_MAX);
     this.rain = makeFall("rain", small ? RAIN_MAX / 2 : RAIN_MAX);
     this.scene.add(this.snow.object, this.rain.object);
+    this.petals = makeFlutter("petals", small ? PETAL_MAX / 2 : PETAL_MAX);
+    this.leaves = makeFlutter("leaves", small ? LEAF_MAX / 2 : LEAF_MAX);
+    this.fireflies = makeFireflies(small ? FIREFLY_MAX / 2 : FIREFLY_MAX);
+    this.scene.add(this.petals.mesh, this.leaves.mesh, this.fireflies.points);
   }
 
   /** Light the scene for a time of day (lib/feederSky.ts). */
@@ -812,6 +865,7 @@ export class FeederStage {
     if (day === this.yardDay) return;
     this.yardDay = day;
     this.applyYard();
+    this.refreshAir();
   }
 
   /** Put the day's look on the yard, and on the feeder's own snow. */
@@ -938,6 +992,12 @@ export class FeederStage {
     // What falls takes the day's colour: white by day, blue-grey by night.
     (this.snow.object.material as THREE.PointsMaterial).color.set(sky.fillSky).lerp(WHITE, 0.55);
     (this.rain.object.material as THREE.LineBasicMaterial).color.set(sky.fillSky).lerp(WHITE, 0.25);
+    // So do the petals and the leaves in the air (#921), a good deal
+    // dimmer by night: they are colours, where the snow is white.
+    const lit = 0.45 + 0.55 * Math.min(1, Math.max(0, (sky.elevation + 0.3) / 0.5));
+    for (const fl of [this.petals, this.leaves]) {
+      (fl.mesh.material as THREE.MeshBasicMaterial).color.set(sky.fillSky).lerp(WHITE, 0.55).multiplyScalar(lit);
+    }
     (this.scene.background as THREE.Color).set(sky.skyLow);
 
     const top = new THREE.Color(sky.skyTop);
@@ -959,6 +1019,7 @@ export class FeederStage {
     disc.color.set(sky.discColor);
     // Under cloud the disc fades into the sky behind it.
     disc.color.lerp(this.tmpColor.set(sky.skyLow), 1 - discThrough(this.weather));
+    this.refreshAir();
   }
 
   /** Fetch the model. Birds asked for before this resolves are not drawn. */
@@ -2246,6 +2307,7 @@ export class FeederStage {
     this.movePeeker(dt);
     this.spotlight(dt);
     this.fallAndBlow(dt);
+    this.driftAir(dt);
     this.placeThermometer(dt);
     this.renderer.render(this.scene, this.camera);
     this.placeLabels(dt);
@@ -2261,6 +2323,10 @@ export class FeederStage {
     this.clearCritter();
     this.clearPeek();
     (this.snow.object.material as THREE.PointsMaterial).map?.dispose();
+    const glow = this.fireflies.points.material as THREE.PointsMaterial;
+    glow.map?.dispose();
+    glow.dispose();
+    this.fireflies.points.geometry.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (o === this.snow.object || o === this.rain.object) {
@@ -2946,6 +3012,169 @@ export class FeederStage {
     }
   }
 
+  // --- What is in the air in the other seasons (#921) -----------------------
+
+  /** What the day, the light and the weather put in the air
+   * (lib/feederAir.ts). The leaves that lie are simply there or not; the
+   * rest ease toward their levels in `driftAir`. */
+  private refreshAir(): void {
+    this.air = this.clearSky ? airOn(this.yardDay, this.clearSky, this.weather) : STILL_AIR;
+    const lying = this.lyingLeaves;
+    if (lying) {
+      lying.count = Math.round(this.lyingMax * this.air.lying);
+      lying.visible = lying.count > 0;
+    }
+  }
+
+  /** Move the petals, the leaves, the butterflies and the fireflies. Like
+   * what falls, each kind eases toward its level, so a change is a fade. */
+  private driftAir(dt: number): void {
+    const cam = this.camera.position;
+    const near = Math.min(AIR_NEAR_Z, cam.z - AIR_CLEAR_OF_CAMERA);
+    const depth = Math.max(4, near - AIR_BACK);
+    const x0 = cam.x - AIR_BOX.w / 2;
+    const y0 = cam.y - AIR_BOX.h / 2;
+    const o = this.tmpObject;
+    for (const fl of [this.petals, this.leaves]) {
+      const want = this.air[fl.kind];
+      fl.level = Math.abs(want - fl.level) < 0.002 ? want : approach(fl.level, want, 0.4, dt);
+      const n = Math.floor(fl.count * fl.level);
+      fl.mesh.visible = n > 0;
+      if (n === 0) continue;
+      const f = FLUTTER[fl.kind];
+      fl.x += (this.gust * f.blow * dt) / AIR_BOX.w;
+      fl.y += (f.fall * (1 + this.weather.wind * 0.5) * dt) / AIR_BOX.h;
+      const at = fl.at;
+      for (let i = 0; i < n; i++) {
+        const k = i * FLUTTER_STRIDE;
+        const pace = at[k + 3];
+        const pose = flutterAt(fl.kind, this.clock, pace, at[k + 4], this.flutterPose);
+        const u = at[k] + fl.x * pace;
+        const v = at[k + 1] - fl.y * pace;
+        o.position.set(
+          x0 + (u - Math.floor(u)) * AIR_BOX.w + pose.dx,
+          y0 + (v - Math.floor(v)) * AIR_BOX.h,
+          AIR_BACK + at[k + 2] * depth,
+        );
+        o.rotation.set(pose.pitch, pose.yaw, pose.roll);
+        o.scale.setScalar(f.size * at[k + 5]);
+        o.updateMatrix();
+        fl.mesh.setMatrixAt(i, o.matrix);
+      }
+      fl.mesh.count = n;
+      fl.mesh.instanceMatrix.needsUpdate = true;
+    }
+    this.flyButterflies(dt);
+    this.blinkFireflies(dt);
+  }
+
+  /** Butterflies come one at a time from a side, wander across behind the
+   * feeder and leave by the other (lib/feederAir.ts). When the air turns
+   * against them (rain, dusk, a wind) the ones out hurry on their way. */
+  private flyButterflies(dt: number): void {
+    const level = this.air.butterflies;
+    this.butterflySince += dt;
+    if (level <= 0.05 && this.butterflies.length === 0) this.butterflyCame = false;
+    if (butterflyDue(level, this.butterflies.length, this.butterflySince, this.butterflyCame)) {
+      this.butterflySince = 0;
+      this.butterflyCame = true;
+      const b = makeButterfly(butterflyPlan(++this.butterflySeed));
+      this.scene.add(b.root);
+      this.butterflies.push(b);
+    }
+    for (const b of [...this.butterflies]) {
+      b.t += dt * (level <= 0.05 ? 2.5 : 1);
+      const p = butterflyAt(b.plan, b.t, this.butterflyPose);
+      if (p.gone) {
+        this.dropButterfly(b);
+        continue;
+      }
+      b.root.position.set(p.x, p.y, p.z);
+      // Nose a little up, as they fly.
+      b.root.rotation.set(-0.3, p.yaw, 0, "YXZ");
+      b.wings[0].rotation.z = p.flap;
+      b.wings[1].rotation.z = -p.flap;
+    }
+  }
+
+  private dropButterfly(b: Butterfly): void {
+    this.scene.remove(b.root);
+    b.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
+    });
+    this.butterflies = this.butterflies.filter((other) => other !== b);
+  }
+
+  /** Each firefly keeps near its own spot, wandering a little, and lights
+   * on its own beat, rising as it does. */
+  private blinkFireflies(dt: number): void {
+    const ff = this.fireflies;
+    const want = this.air.fireflies;
+    ff.level = Math.abs(want - ff.level) < 0.002 ? want : approach(ff.level, want, 0.5, dt);
+    const n = Math.round(ff.count * ff.level);
+    ff.points.visible = n > 0;
+    if (n === 0) return;
+    const t = this.clock;
+    const home = ff.home;
+    for (let i = 0; i < n; i++) {
+      const k = i * FIREFLY_STRIDE;
+      const g = fireflyAt(t, home[k + 3], home[k + 4], this.fireflyGlow);
+      const own = home[k + 5];
+      ff.positions[i * 3] = home[k] + 0.5 * Math.sin(0.23 * t + own);
+      ff.positions[i * 3 + 1] = home[k + 1] + 0.2 * Math.sin(0.31 * t + own * 1.7) + g.lift;
+      ff.positions[i * 3 + 2] = home[k + 2] + 0.4 * Math.sin(0.19 * t + own * 2.3);
+      // Added to what is behind it: black is no light at all.
+      ff.colors[i * 3] = FIREFLY_LIGHT.r * g.glow;
+      ff.colors[i * 3 + 1] = FIREFLY_LIGHT.g * g.glow;
+      ff.colors[i * 3 + 2] = FIREFLY_LIGHT.b * g.glow;
+    }
+    const geometry = ff.points.geometry;
+    geometry.setDrawRange(0, n);
+    (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    (geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /** The leaves that lie in fall: one on each spot of the shelves and the
+   * roof board where snow would gather, which are the spots clear of the
+   * birds' feet and seed, and a scatter on the ground by the post. Shuffled,
+   * so they come a few at a time all over, never shelf by shelf. */
+  private layLeaves(): void {
+    const rnd = rand01(921);
+    // Smaller ones on the feeder: its shelves are narrow.
+    const spots = this.drifts.map((d) => ({ x: d.x, y: d.y + 0.006, z: d.z, size: 0.7 }));
+    for (let i = 0; i < LYING_GROUND; i++) {
+      const x = (rnd() - 0.5) * 9;
+      const z = -2.8 + rnd() * 4.2;
+      // Not where the post stands.
+      if (Math.abs(x) < 0.3 && Math.abs(z + 0.22) < 0.3) continue;
+      spots.push({ x, y: 0.012, z, size: 1 });
+    }
+    for (let i = spots.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [spots[i], spots[j]] = [spots[j], spots[i]];
+    }
+    const mesh = new THREE.InstancedMesh(flutterShape("leaves"), lyingMaterial(), Math.max(1, spots.length));
+    const o = this.tmpObject;
+    spots.forEach((s, i) => {
+      o.position.set(s.x, s.y, s.z);
+      o.rotation.set((rnd() - 0.5) * 0.25, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.25);
+      o.scale.setScalar(FLUTTER.leaves.size * s.size * (0.85 + rnd() * 0.4));
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+      mesh.setColorAt(i, this.tmpColor.set(LEAF_COLORS[Math.floor(rnd() * LEAF_COLORS.length)]));
+    });
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    behindBirds(mesh);
+    this.feeder.add(mesh);
+    this.lyingLeaves = mesh;
+    this.lyingMax = spots.length;
+    this.refreshAir();
+  }
+
   /** Hang the thermometer over the top shelf, wherever this screen's
    * shape has put it. */
   private hangThermometer(): void {
@@ -3554,6 +3783,7 @@ export class FeederStage {
     this.feeder.add(mesh);
     this.driftMesh = mesh;
     this.driftSnow(0);
+    this.layLeaves();
   }
 
   /** Snow already down when the page opens on a snowy day. */
@@ -3967,6 +4197,200 @@ export class FeederStage {
 }
 
 const WHITE = new THREE.Color("#ffffff");
+
+// --- What is in the air in the other seasons (#921) --------------------------
+
+/** Petals or leaves in the air: one instanced mesh of them. */
+type Flutter = {
+  kind: FlutterKind;
+  mesh: THREE.InstancedMesh;
+  count: number;
+  /** Each one's place in the box (x, y, z as 0 to 1), its own pace, its
+   * place in its swing, and its size beside the others. */
+  at: Float32Array;
+  /** How far the whole lot has blown and fallen, in boxes. */
+  x: number;
+  y: number;
+  /** How much of it is showing, 0 to 1. */
+  level: number;
+};
+const FLUTTER_STRIDE = 6;
+const PETAL_COLORS = ["#f7c6d9", "#fbe3ec", "#ffffff", "#f2a9c4"];
+const LEAF_COLORS = ["#c8452c", "#e07b2a", "#e3a92f", "#a8632a", "#d9c04a", "#b5532a"];
+
+/** One petal or leaf, a unit long: two flat faces folded along its spine,
+ * so the light catches each side differently as it turns. A leaf is
+ * narrow and nearly flat, a petal broad and cupped. */
+function flutterShape(kind: FlutterKind): THREE.BufferGeometry {
+  const wide = kind === "petals" ? 0.76 : 0.52;
+  const mid = kind === "petals" ? 0.1 : -0.06;
+  const fold = kind === "petals" ? 0.16 : 0.09;
+  const base = [0, 0, -0.5];
+  const tip = [0, 0, 0.5];
+  const left = [-wide / 2, fold, mid];
+  const right = [wide / 2, fold, mid];
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array([...base, ...tip, ...right, ...base, ...left, ...tip]), 3),
+  );
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** A leaf lying on the feeder or the ground: lit like everything else,
+ * its colour its own. */
+function lyingMaterial(): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({ color: "#ffffff", flatShading: true, side: THREE.DoubleSide });
+}
+
+/** One in the air. A petal or a leaf is thin and the light comes through
+ * it, so it is never the grey of a shaded wall: like the snow it takes the
+ * day's colour whole (see `light`), whichever way it is turned. */
+function flutterMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ color: "#ffffff", side: THREE.DoubleSide });
+}
+
+function makeFlutter(kind: FlutterKind, most: number): Flutter {
+  const count = Math.max(1, Math.floor(most));
+  const rnd = rand01(kind === "petals" ? 9211 : 9212);
+  const at = new Float32Array(count * FLUTTER_STRIDE);
+  const mesh = new THREE.InstancedMesh(flutterShape(kind), flutterMaterial(), count);
+  const colors = kind === "petals" ? PETAL_COLORS : LEAF_COLORS;
+  const color = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const k = i * FLUTTER_STRIDE;
+    at[k] = rnd();
+    at[k + 1] = rnd();
+    at[k + 2] = rnd();
+    at[k + 3] = 0.75 + rnd() * 0.5;
+    at[k + 4] = rnd();
+    at[k + 5] = 0.8 + rnd() * 0.45;
+    mesh.setColorAt(i, color.set(colors[Math.floor(rnd() * colors.length)]));
+  }
+  // The box follows the camera; there is nothing to cull.
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.count = 0;
+  return { kind, mesh, count, at, x: 0, y: 0, level: 0 };
+}
+
+/** The fireflies: points of light added to what is behind them. */
+type Fireflies = {
+  points: THREE.Points;
+  count: number;
+  /** Each one's own spot (x, y, z), the seconds between its flashes, where
+   * in that beat it started, and its own wander. */
+  home: Float32Array;
+  positions: Float32Array;
+  colors: Float32Array;
+  level: number;
+};
+const FIREFLY_STRIDE = 6;
+const FIREFLY_LIGHT = new THREE.Color("#d9ff5c");
+
+function makeFireflies(most: number): Fireflies {
+  const count = Math.max(1, Math.floor(most));
+  const rnd = rand01(9213);
+  const home = new Float32Array(count * FIREFLY_STRIDE);
+  for (let i = 0; i < count; i++) {
+    const k = i * FIREFLY_STRIDE;
+    // Low over the yard, from just behind the feeder back to the firs.
+    home[k] = (rnd() - 0.5) * 22;
+    home[k + 1] = 0.3 + rnd() * 2.1;
+    home[k + 2] = -1.4 - rnd() * 13;
+    home[k + 3] = 2.6 + rnd() * 2.6;
+    home[k + 4] = rnd();
+    home[k + 5] = rnd() * 6.283;
+  }
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const points = new THREE.Points(
+    geometry,
+    new THREE.PointsMaterial({
+      size: 0.6,
+      map: flakeTexture(),
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  points.frustumCulled = false;
+  points.visible = false;
+  return { points, count, home, positions, colors, level: 0 };
+}
+
+/** One butterfly: a body and two wings hinged along it. */
+type Butterfly = { plan: ButterflyPlan; t: number; root: THREE.Group; wings: [THREE.Mesh, THREE.Mesh] };
+
+/** Wing and wing-edge colours: orange with a dark edge, yellow, white. */
+const BUTTERFLY_COLORS: [string, string][] = [
+  ["#e8842a", "#2b1d14"],
+  ["#f0d648", "#b89a2e"],
+  ["#f4f1e6", "#9a968a"],
+];
+
+/** A wing lying flat, hinged along z at x = 0 and reaching out to +x (or
+ * to -x, mirrored): a fore wing and a hind wing, each with an outer
+ * margin that takes the edge colour. */
+function wingShape(side: 1 | -1): THREE.BufferGeometry {
+  type P = [number, number, number];
+  const at = (p: P): P => [p[0] * side, p[1], p[2]];
+  const part = (a: P, b: P, t: number): P => [a[0] + (b[0] - a[0]) * t, 0, a[2] + (b[2] - a[2]) * t];
+  // Fore wing: A and D on the hinge, B and C out at the tip.
+  const A: P = [0, 0, 0.11];
+  const B: P = [0.3, 0, 0.2];
+  const C: P = [0.25, 0, 0];
+  const D: P = [0, 0, 0];
+  // Hind wing: D and F on the hinge, G and E out.
+  const G: P = [0.22, 0, -0.02];
+  const E: P = [0.14, 0, -0.2];
+  const F: P = [0, 0, -0.1];
+  const Bi = part(A, B, 0.72);
+  const Ci = part(D, C, 0.72);
+  const Gi = part(D, G, 0.7);
+  const Ei = part(F, E, 0.7);
+  const inner: P[] = [A, Bi, Ci, A, Ci, D, D, Gi, Ei, D, Ei, F];
+  const outer: P[] = [Bi, B, C, Bi, C, Ci, Gi, G, E, Gi, E, Ei];
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array([...inner, ...outer].flatMap(at)), 3),
+  );
+  geometry.addGroup(0, inner.length, 0);
+  geometry.addGroup(inner.length, outer.length, 1);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function makeButterfly(plan: ButterflyPlan): Butterfly {
+  const [wing, edge] = BUTTERFLY_COLORS[plan.kind];
+  // A wing is thin and the light comes through it: lit like the rest, but
+  // never duller than half its own colour, whichever way it is turned.
+  const flat = (color: string) =>
+    new THREE.MeshLambertMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.5,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+  const root = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.26), flat("#2a211b"));
+  body.position.z = 0.02;
+  const wings: [THREE.Mesh, THREE.Mesh] = [
+    new THREE.Mesh(wingShape(1), [flat(wing), flat(edge)]),
+    new THREE.Mesh(wingShape(-1), [flat(wing), flat(edge)]),
+  ];
+  root.add(body, ...wings);
+  root.scale.setScalar(plan.size);
+  return { plan, t: 0, root, wings };
+}
 
 /** Everything of one kind that is falling. */
 type Fall = {

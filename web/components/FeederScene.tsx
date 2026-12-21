@@ -87,7 +87,7 @@ import {
   type FlyPlan,
 } from "@/lib/feederFlyover";
 import { dayOfYear, skyAtHour } from "@/lib/feederSky";
-import { BUILT_IN_SEASONS, FEEDER_SNOW, madeUpTempF, yardOn } from "@/lib/feederYard";
+import { BUILT_IN_SEASONS, FEEDER_SNOW, madeUpTempF, seasonSky, yardOn } from "@/lib/feederYard";
 import { bestOrder, chooseClip, clipFault, type ClipFault } from "@/lib/feederNoise";
 import { CLINK_GAP_MS, clinkLevel, rainLevel } from "@/lib/feederAmbient";
 import { playClink, playDrip, playTick, Rain } from "./feederAmbient";
@@ -1574,10 +1574,12 @@ export function FeederScene({
       const then = shownTs !== null ? new Date(shownTs * 1000) : null;
       const shown = then ? skyAtHour(hourOf(then), yardDay ?? dayOfYear(then)) : sky;
       shownDark = shown.night;
-      stage.setSky(shown);
       // The yard follows the calendar (#918): today's for the live feeder,
-      // and a replay's own day, as it has its own hour.
-      stage.setYardDay(yardDay ?? dayOfYear(then ?? now));
+      // and a replay's own day, as it has its own hour. The light takes
+      // that day's tint (#921), which in winter is none.
+      const day = yardDay ?? dayOfYear(then ?? now);
+      stage.setSky(seasonSky(shown, day));
+      stage.setYardDay(day);
     };
     light();
 
