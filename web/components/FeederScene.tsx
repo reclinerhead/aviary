@@ -11,7 +11,7 @@
 // publishes, and the page works the same against yesterday's listener.
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 // The browser build, for the reason lib/mqtt.browser.d.ts records.
 import mqtt from "mqtt/dist/mqtt.esm";
 import {
@@ -49,7 +49,13 @@ import {
   specialVisits,
   type SpecialVisit,
   busyPeriods,
+  olderCursor,
+  pageOf,
+  RECORD_PAGE,
+  RECORD_PAGES_MAX,
   replayCues,
+  SPELLS_PER_PAGE,
+  spellsPerPage,
   type BusyPeriod,
   SINGER_STAGGER_MS,
   SUET_PERCH,
@@ -247,6 +253,25 @@ const DEMO_CAST: [string, string][] = [
   ["Spinus tristis", "American Goldfinch"],
   ["Melanerpes carolinus", "Red-bellied Woodpecker"],
   ["Zenaida macroura", "Mourning Dove"],
+];
+
+/** The demo's earlier visits: how many hours ago each busy spell began and
+ * how many visits it had, oldest first. */
+const DEMO_SPELLS: [number, number][] = [
+  [22.6, 4],
+  [20.8, 9],
+  [19.0, 7],
+  [17.4, 5],
+  [15.1, 10],
+  [13.5, 3],
+  [12.2, 8],
+  [10.6, 6],
+  [9.3, 12],
+  [7.9, 4],
+  [6.4, 9],
+  [5.2, 7],
+  [3.1, 11],
+  [1.4, 5],
 ];
 
 /** The flyovers' demo (#803): one of each way of crossing the sky, with a
@@ -450,6 +475,14 @@ export function FeederScene({
   const [featured, setFeatured] = useState<SpecialVisit | null>(null);
   const [visitsToday, setVisitsToday] = useState(0);
   const [picking, setPicking] = useState(false);
+  /** Which page of the busy spells the panel shows (#899), from 0, and how
+   * many tiles the screen has room for on one. The page is kept while the
+   * panel is closed: someone working through the morning is where they were. */
+  const [spellPage, setSpellPage] = useState(0);
+  const [spellsPer, setSpellsPer] = useState(SPELLS_PER_PAGE);
+  const roomRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const tilesRef = useRef<HTMLDivElement>(null);
   // Nothing looks in at the camera over the tour or the list of earlier
   // visits (#850); one that is, ducks out. (A card does the same through
   // the stage's focus.)
@@ -1629,15 +1662,13 @@ export function FeederScene({
             : flyoverDemo
               ? FLY_CAST
               : DEMO_CAST;
-      // A made-up morning to replay: three busy spells earlier today.
+      // A made-up day to replay: busy spells from yesterday up to an hour
+      // ago, enough of them to turn the pages of the panel (#899).
       const nowS = Math.floor(Date.now() / 1000);
       const earlier: BirdEvent[] = [];
-      [
-        [-5.2 * 3600, 7],
-        [-3.1 * 3600, 11],
-        [-1.4 * 3600, 5],
-      ].forEach(([from, visits], k) => {
-        for (let v = 0; v < visits; v++) earlier.push(demoEvent(k * 3 + v * 2, nowS + from + v * 140));
+      DEMO_SPELLS.forEach(([hoursAgo, visits], k) => {
+        const from = nowS - hoursAgo * 3600;
+        for (let v = 0; v < visits; v++) earlier.push(demoEvent(k * 3 + v * 2, Math.floor(from + v * 140)));
       });
       // Two made-up special visitors (#759): an owl heard once in the small
       // hours, and a bird heard for the first time this morning.
@@ -1672,18 +1703,40 @@ export function FeederScene({
 
     let showcaseTimer: ReturnType<typeof setInterval> | null = null;
 
+    /** The rest of the last day's record (#899). The route gives at most
+     * `RECORD_PAGE` detections at a time, newest first, and a busy day has
+     * more than that, which used to cost the panel its morning. The older
+     * pages are read one after another behind the scene, each adding its
+     * tiles as it lands, back to a day ago. */
+    async function readOlder(since: number, from: number) {
+      let before: number | null = from;
+      for (let page = 1; page < RECORD_PAGES_MAX && before !== null; page++) {
+        const res = await fetch(`/aviary/recent?since=${since}&before=${before}&limit=${RECORD_PAGE}`, {
+          cache: "no-store",
+        });
+        if (dead || !res.ok) return;
+        const body = (await res.json()) as { events?: unknown[] };
+        if (dead) return;
+        const sent = Array.isArray(body.events) ? body.events : [];
+        const rows = sent.map(audioEventFrom).filter((e): e is BirdEvent => e?.kind === "detection");
+        remember(rows);
+        before = olderCursor(rows, before, sent.length);
+      }
+    }
+
     function runLive() {
-      // The last day's record, asked for once: it opens the scene on
-      // whoever is already here, and it is what the tiles are cut from.
+      // The last day's record: its newest page opens the scene on whoever
+      // is already here, and the whole of it is what the tiles are cut from.
       const since = Math.floor(Date.now() / 1000) - 86400;
-      fetch(`/aviary/recent?since=${since}&limit=200`, { cache: "no-store" })
+      fetch(`/aviary/recent?since=${since}&limit=${RECORD_PAGE}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : { events: [] }))
         .then((body: { events?: unknown[] }) => {
           if (dead) return;
-          const rows = (Array.isArray(body.events) ? body.events : [])
-            .map(audioEventFrom)
-            .filter((e): e is BirdEvent => e?.kind === "detection");
+          const sent = Array.isArray(body.events) ? body.events : [];
+          const rows = sent.map(audioEventFrom).filter((e): e is BirdEvent => e?.kind === "detection");
           remember(rows);
+          const older = olderCursor(rows, null, sent.length);
+          if (older !== null) readOlder(since, older).catch(() => {});
           if (rows.length) {
             const newest = rows.reduce((a, b) => (b.ts > a.ts ? b : a));
             setLast((prev) =>
@@ -1953,6 +2006,34 @@ export function FeederScene({
 
   const tourMark: TourMark = tour === null ? null : TOUR_STEPS[tour].mark;
 
+  // How many busy spells make a page (#899): as many rows of tiles as the
+  // panel has room for without scrolling. Measured when the panel opens and
+  // when its room changes, and not on turning a page, so a page holds the
+  // same tiles each time it is turned to.
+  const noSpells = periods.length === 0;
+  const specialTiles = specials.length;
+  useLayoutEffect(() => {
+    const room = roomRef.current;
+    if (!picking || !room) return;
+    const fit = () => {
+      const sheet = panelRef.current;
+      const tiles = tilesRef.current;
+      const list = tiles?.firstElementChild;
+      const tile = list?.firstElementChild;
+      if (!sheet || !tiles || !list || !(tile instanceof HTMLElement)) return;
+      const grid = getComputedStyle(list);
+      const gap = parseFloat(grid.rowGap) || 0;
+      // Everything in the panel that is not a busy spell's tile.
+      const rest = sheet.scrollHeight - tiles.offsetHeight;
+      const rows = (room.clientHeight - rest + gap) / (tile.offsetHeight + gap);
+      setSpellsPer(spellsPerPage(grid.gridTemplateColumns.split(" ").length, rows));
+    };
+    fit();
+    const watcher = new ResizeObserver(fit);
+    watcher.observe(room);
+    return () => watcher.disconnect();
+  }, [picking, noSpells, specialTiles, tourMark]);
+
   // The bird step: a cardinal flies in and its card opens; it flies off
   // again when the step is left, however it is left.
   useEffect(() => {
@@ -2007,6 +2088,16 @@ export function FeederScene({
   const glow = (mark: TourMark) => (tourMark === mark ? "feeder-tour-glow" : "");
   // Not while the earlier visits are open: those are what the step is about.
   const pointing = tourMark === "watch" && !picking;
+  // The busy spells on show, and the two buttons that turn the page (#899).
+  // At either end a button stays where it is, dimmed, and does nothing.
+  const spells = pageOf(periods, spellPage, spellsPer);
+  const spellPages = Array.from({ length: spells.pages }, (_, i) => pageOf(periods, i, spellsPer).items);
+  const turn =
+    "min-h-12 flex-1 cursor-pointer rounded-md bg-white/15 px-3 font-mono text-base tracking-wide whitespace-nowrap text-white hover:bg-white/25 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-white/15 sm:flex-none sm:px-5 sm:text-lg";
+  function turnSpells(by: 1 | -1) {
+    const to = spells.page + by;
+    if (to >= 0 && to < spells.pages) setSpellPage(to);
+  }
   const arrow = (
     <span
       aria-hidden
@@ -2165,8 +2256,16 @@ export function FeederScene({
       )}
 
       {picking && (
+        // The room the panel may take, from under the top buttons down to
+        // the two big ones. The panel sits at the bottom of it and grows
+        // upward; a tap beside or above the panel still reaches the scene.
+        <div
+          ref={roomRef}
+          className={`pointer-events-none absolute inset-x-3 bottom-20 flex flex-col justify-end ${tourMark === "earlier" ? "top-[17rem] sm:top-[14rem]" : "top-20"}`}
+        >
         <section
-          className={`${panel} absolute inset-x-3 bottom-20 mx-auto ${tourMark === "earlier" ? "max-h-[calc(100%-22rem)] sm:max-h-[calc(100%-19rem)]" : "max-h-[calc(100%-10rem)]"} max-w-3xl overflow-y-auto p-4 sm:p-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]`}
+          ref={panelRef}
+          className={`${panel} pointer-events-auto mx-auto max-h-full w-full max-w-3xl overflow-y-auto p-4 sm:p-5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]`}
           aria-label="Earlier visits"
         >
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -2212,35 +2311,78 @@ export function FeederScene({
               </ul>
             </div>
           )}
-          {specials.length > 0 && periods.length > 0 && (
-            <h3 className="mb-1 font-display text-xl sm:text-2xl">Busy spells</h3>
-          )}
           {periods.length === 0 ? (
             <p className="font-mono text-base sm:text-lg">{specials.length > 0 ? "No busy spells in the last day yet." : "No visits in the last day yet."}</p>
           ) : (
             <>
-              <p className="mb-3 font-mono text-base text-white/80">Pick a busy spell to watch it again.</p>
-              <ul className="grid auto-rows-fr gap-3 sm:grid-cols-2">
-                {periods.map((p) => (
-                  <li key={p.start} className="flex">
+              {/* The last day's busy spells, a page at a time (#899): the
+                  newest first, and "Earlier" turns back through the day. */}
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:min-h-12">
+                <h3 className="font-display text-xl sm:text-2xl">Busy spells</h3>
+                {spells.pages > 1 && (
+                  <nav aria-label="More busy spells" className="flex w-full items-center gap-2 sm:w-auto sm:gap-3">
                     <button
                       type="button"
-                      onClick={() => watch(p)}
-                      className="flex min-h-24 w-full cursor-pointer flex-col items-start gap-1 rounded-md bg-white/12 p-4 text-left hover:bg-white/20"
+                      onClick={() => turnSpells(-1)}
+                      aria-disabled={spells.page === 0}
+                      className={turn}
                     >
-                      <span className="font-display text-xl sm:text-2xl">{periodTitle(p, now)}</span>
-                      <span className="font-mono text-base">
-                        {p.events.length} {p.events.length === 1 ? "visit" : "visits"}, {p.species.length}{" "}
-                        {p.species.length === 1 ? "kind of bird" : "kinds of bird"}
-                      </span>
-                      <span className="font-mono text-sm text-white/80">{periodBirds(p)}</span>
+                      <span aria-hidden>← </span>Later
                     </button>
-                  </li>
+                    <p className="shrink-0 px-1 text-center font-mono text-base" aria-live="polite">
+                      <span className="max-sm:sr-only">Page </span>
+                      {spells.page + 1} of {spells.pages}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => turnSpells(1)}
+                      aria-disabled={spells.page === spells.pages - 1}
+                      className={turn}
+                    >
+                      Earlier<span aria-hidden> →</span>
+                    </button>
+                  </nav>
+                )}
+              </div>
+              <p className="mb-3 font-mono text-base text-white/80">Pick a busy spell to watch it again.</p>
+              {/* Every page is laid out, one over another, and only the one
+                  turned to is seen: the panel is as tall as its tallest page
+                  and every tile as tall as the tallest tile of the day, so
+                  the buttons above stay where they are from page to page.
+                  A short last page keeps its empty places for the same
+                  reason. */}
+              <div ref={tilesRef} className="grid">
+                {spellPages.map((items, i) => (
+                  <ul
+                    key={i}
+                    className={`col-start-1 row-start-1 grid auto-rows-fr gap-3 sm:grid-cols-2 ${i === spells.page ? "" : "invisible"}`}
+                    aria-hidden={i !== spells.page}
+                  >
+                    {items.map((p) => (
+                      <li key={p.start} className="flex">
+                        <button
+                          type="button"
+                          onClick={() => watch(p)}
+                          className="flex min-h-24 w-full cursor-pointer flex-col items-start gap-1 rounded-md bg-white/12 p-4 text-left hover:bg-white/20"
+                        >
+                          <span className="font-display text-xl sm:text-2xl">{periodTitle(p, now)}</span>
+                          <span className="font-mono text-base">
+                            {p.events.length} {p.events.length === 1 ? "visit" : "visits"}, {p.species.length}{" "}
+                            {p.species.length === 1 ? "kind of bird" : "kinds of bird"}
+                          </span>
+                          <span className="font-mono text-sm text-white/80">{periodBirds(p)}</span>
+                        </button>
+                      </li>
+                    ))}
+                    {spells.pages > 1 &&
+                      Array.from({ length: spellsPer - items.length }, (_, k) => <li key={`empty-${k}`} aria-hidden />)}
+                  </ul>
                 ))}
-              </ul>
+              </div>
             </>
           )}
         </section>
+        </div>
       )}
 
       {debug && clipNote && (

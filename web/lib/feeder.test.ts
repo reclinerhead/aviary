@@ -18,7 +18,13 @@ import {
   BUSY_DEFAULTS,
   REPLAY_DEFAULTS,
   busyPeriods,
+  olderCursor,
+  pageOf,
+  RECORD_PAGE,
   replayCues,
+  SPELL_ROWS_MAX,
+  SPELLS_PER_PAGE,
+  spellsPerPage,
   CLIP_RETRY_MS,
   ENVELOPE_FRAME_S,
   PERCHES,
@@ -247,11 +253,20 @@ describe("busyPeriods", () => {
     expect(periods.reduce((n, p) => n + p.events.length, 0)).toBe(40);
   });
 
-  it("offers only the most recent few", () => {
+  it("offers every busy spell of the record, back to the first (#899)", () => {
     const day = Array.from({ length: 10 }, (_, k) => [at(k * 100), at(k * 100 + 1), at(k * 100 + 2)]).flat();
     const periods = busyPeriods(day);
-    expect(periods).toHaveLength(BUSY_DEFAULTS.max);
+    expect(periods).toHaveLength(10);
     expect(periods[0].start).toBe(at(900).ts);
+    expect(periods[9].start).toBe(at(0).ts);
+  });
+
+  it("offers only the most recent few when told how many", () => {
+    const day = Array.from({ length: 10 }, (_, k) => [at(k * 100), at(k * 100 + 1), at(k * 100 + 2)]).flat();
+    const periods = busyPeriods(day, { max: 6 });
+    expect(periods).toHaveLength(6);
+    expect(periods[0].start).toBe(at(900).ts);
+    expect(periods[5].start).toBe(at(400).ts);
   });
 
   it("says who came, most visits first", () => {
@@ -265,6 +280,77 @@ describe("busyPeriods", () => {
 
   it("is empty for an empty record", () => {
     expect(busyPeriods([])).toEqual([]);
+  });
+});
+
+describe("the busy spells, a page at a time (#899)", () => {
+  const day = Array.from({ length: 13 }, (_, i) => i);
+
+  it("cuts the list into pages, the newest first", () => {
+    expect(pageOf(day, 0, 6)).toEqual({ items: [0, 1, 2, 3, 4, 5], page: 0, pages: 3 });
+    expect(pageOf(day, 1, 6)).toEqual({ items: [6, 7, 8, 9, 10, 11], page: 1, pages: 3 });
+    expect(pageOf(day, 2, 6)).toEqual({ items: [12], page: 2, pages: 3 });
+  });
+
+  it("holds the page inside the list", () => {
+    expect(pageOf(day, 7, 6).page).toBe(2);
+    expect(pageOf(day, -1, 6).page).toBe(0);
+    expect(pageOf(day, Number.NaN, 6).page).toBe(0);
+    // The list got shorter under the reader: the last page there still is.
+    expect(pageOf(day.slice(0, 5), 2, 6)).toEqual({ items: [0, 1, 2, 3, 4], page: 0, pages: 1 });
+  });
+
+  it("is one empty page for an empty list", () => {
+    expect(pageOf([], 0, 6)).toEqual({ items: [], page: 0, pages: 1 });
+  });
+
+  it("never divides by a page of nothing", () => {
+    expect(pageOf(day, 0, 0).items).toEqual([0]);
+  });
+
+  it("fills the rows there is room for, and never fewer tiles than before", () => {
+    expect(spellsPerPage(2, 3)).toBe(6);
+    expect(spellsPerPage(2, 4.9)).toBe(8);
+    expect(spellsPerPage(2, 5)).toBe(10);
+    // A short screen, or special visitors taking the room: still six.
+    expect(spellsPerPage(2, 1.2)).toBe(SPELLS_PER_PAGE);
+    expect(spellsPerPage(2, -3)).toBe(SPELLS_PER_PAGE);
+    // A panel that could not be measured.
+    expect(spellsPerPage(2, Number.NaN)).toBe(SPELLS_PER_PAGE);
+    expect(spellsPerPage(2, Infinity)).toBe(SPELLS_PER_PAGE);
+    // A very tall one: no more rows than the ceiling.
+    expect(spellsPerPage(2, 40)).toBe(2 * SPELL_ROWS_MAX);
+  });
+
+  it("gives a phone's one column its six tiles, whatever fits", () => {
+    expect(spellsPerPage(1, 2)).toBe(SPELLS_PER_PAGE);
+    expect(spellsPerPage(1, 5)).toBe(SPELLS_PER_PAGE);
+    expect(spellsPerPage(1, 40)).toBe(SPELLS_PER_PAGE);
+  });
+});
+
+describe("reading the record back a page at a time (#899)", () => {
+  const page = (newest: number, n: number) => Array.from({ length: n }, (_, i) => ({ ts: newest - i * 10 }));
+
+  it("stops at a page that came back short", () => {
+    expect(olderCursor(page(5000, RECORD_PAGE - 1), null)).toBeNull();
+    expect(olderCursor([], null)).toBeNull();
+  });
+
+  it("asks next from the oldest row of a full page", () => {
+    expect(olderCursor(page(5000, RECORD_PAGE), null)).toBe(5000 - (RECORD_PAGE - 1) * 10);
+    expect(olderCursor(page(5000, 4), 6000, 4, 4)).toBe(4970);
+  });
+
+  it("goes by how many rows were sent, not how many were kept", () => {
+    // A full page with a row this page could not read: there is still more.
+    expect(olderCursor(page(5000, 3), null, 4, 4)).toBe(4980);
+    expect(olderCursor([], null, 4, 4)).toBeNull();
+  });
+
+  it("stops when a page gets no further back than the last", () => {
+    const stuck = Array.from({ length: 4 }, () => ({ ts: 4970 }));
+    expect(olderCursor(stuck, 4970, 4, 4)).toBeNull();
   });
 });
 

@@ -205,11 +205,13 @@ export type BusyOptions = {
   maxSpanS: number;
   /** Fewer visits than this is not "busy". */
   minVisits: number;
-  /** How many periods to offer. */
+  /** At most this many periods are offered, the newest ones. */
   max: number;
 };
 
-export const BUSY_DEFAULTS: BusyOptions = { gapS: 15 * 60, maxSpanS: 45 * 60, minVisits: 3, max: 6 };
+// No limit on how many (#899): the panel shows them a page at a time, so
+// every busy spell of the record is offered, back to its first.
+export const BUSY_DEFAULTS: BusyOptions = { gapS: 15 * 60, maxSpanS: 45 * 60, minVisits: 3, max: Infinity };
 
 /** The record (any order) as busy periods, newest first. On a day too slow
  * to have any, the smaller gatherings are offered instead: something to
@@ -246,6 +248,71 @@ export function busyPeriods(
         ),
       };
     });
+}
+
+// --- Earlier visits, a page at a time (#899) ---------------------------------
+//
+// The panel offers every busy spell of the last day, which is more tiles
+// than fit on a screen: it shows a page of them, newest first, and two
+// buttons turn the page back through the day.
+
+/** A page never holds fewer tiles than this: what the panel showed before
+ * it had pages. */
+export const SPELLS_PER_PAGE = 6;
+/** A tall screen shows up to this many rows of tiles on a page. */
+export const SPELL_ROWS_MAX = 5;
+
+/** How many tiles make a page: as many rows as there is room for, in
+ * however many columns the tiles stand in, and never fewer than
+ * `SPELLS_PER_PAGE`. A phone's single column gets that many and scrolls.
+ * A measurement that came to nothing (a panel not laid out yet) is the
+ * same as no room. */
+export function spellsPerPage(columns: number, rows: number): number {
+  if (!Number.isFinite(columns) || !Number.isFinite(rows)) return SPELLS_PER_PAGE;
+  const fit = Math.max(1, Math.floor(columns)) * Math.min(SPELL_ROWS_MAX, Math.max(1, Math.floor(rows)));
+  return Math.max(SPELLS_PER_PAGE, fit);
+}
+
+export type Paged<T> = {
+  items: T[];
+  /** The page shown, from 0. */
+  page: number;
+  /** How many pages there are, at least one. */
+  pages: number;
+};
+
+/** One page of a list. A page the list no longer reaches is its last one,
+ * so a list that shrinks under the reader never shows an empty page. */
+export function pageOf<T>(items: readonly T[], page: number, per: number): Paged<T> {
+  const size = Math.max(1, Math.floor(per));
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const at = Math.min(pages - 1, Math.max(0, Math.floor(page) || 0));
+  return { items: items.slice(at * size, (at + 1) * size), page: at, pages };
+}
+
+/** The record is fetched newest first, at most this many detections at a
+ * time (the route's own ceiling)... */
+export const RECORD_PAGE = 200;
+/** ...and at most this many times: a dawn chorus in May is thousands of
+ * detections, and the scene is not held up reading all of them. */
+export const RECORD_PAGES_MAX = 15;
+
+/** Where the next, older page of the record starts, or null when the page
+ * just read was the last: it came back short, or it got no further back
+ * than the one before it. `got` is how many rows the route sent, which is
+ * what says whether it had more to send, whatever became of them here. The
+ * route's `before` is an inclusive ceiling, so the oldest row is asked for
+ * again and dropped as a duplicate, and two detections in the same second
+ * are never split across pages. */
+export function olderCursor(
+  page: readonly { ts: number }[],
+  before: number | null,
+  got: number = page.length,
+  limit: number = RECORD_PAGE,
+): number | null {
+  if (got < limit || page.length === 0) return null;
+  const oldest = page.reduce((min, e) => Math.min(min, e.ts), Infinity);
+  return before !== null && oldest >= before ? null : oldest;
 }
 
 /** One visit of a replay, and when it enters, ms from the replay's start. */
