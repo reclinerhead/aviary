@@ -98,6 +98,39 @@ describe("House Finch", () => {
   });
 });
 
+describe("House Sparrow", () => {
+  it("shares the finch's paint layout while keeping its own silhouette and joints", async () => {
+    const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));
+    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+    const sparrow = cloneBird(scene, "Passer domesticus");
+    const finch = cloneBird(scene, "Haemorhous mexicanus");
+    const breast = (bird: Object3D) => bird.getObjectByName("body")!.children.find(
+      (part) => part instanceof Mesh && part.material.name === "breast",
+    ) as Mesh;
+    expect(breast(sparrow).geometry).toBe(breast(finch).geometry);
+    expect(breast(sparrow).scale.y).toBeGreaterThan(breast(finch).scale.y);
+    expect(sparrow.getObjectByName("head")!.scale.y).toBeLessThan(1);
+    for (const side of ["L", "R"]) {
+      const wing = "wing_" + side + "_1";
+      expect(sparrow.getObjectByName(wing)!.userData.slimFold).toBe(true);
+      expect(sparrow.getObjectByName(wing)!.position.y).toBeGreaterThan(finch.getObjectByName(wing)!.position.y);
+      const foot = (bird: Object3D) => new Box3().setFromObject(bird.getObjectByName("leg_" + side)!);
+      expect(foot(sparrow)).toEqual(foot(scene));
+    }
+    for (const name of ["beak_upper", "beak_lower"]) {
+      const bill = sparrow.getObjectByName(name) as Mesh;
+      const other = finch.getObjectByName(name) as Mesh;
+      expect(bill.geometry).toBe(other.geometry);
+      expect(bill.geometry.name).toBe("paintedBill");
+      expect(bill.scale.y).toBeGreaterThan(1);
+      expect(bill.scale.z).toBeLessThan(1);
+      expect(bill.position).toEqual(scene.getObjectByName(name)!.position);
+      bill.rotation.x = 0.2;
+      expect(other.rotation.x).toBeCloseTo(0);
+    }
+  });
+});
+
 describe("Dark-eyed Junco", () => {
   it("reshapes only the Junco's profile and preserves the painted triangles", async () => {
     const bytes = readFileSync(join(__dirname, "../public/models/songbird.glb"));

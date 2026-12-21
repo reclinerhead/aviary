@@ -159,6 +159,55 @@
     }
   },
   "Melanerpes carolinus": "red-bellied-woodpecker.png",
+  "Passer domesticus": {
+    "forms": {
+      "Male": {
+        "paint": "house-sparrow-male.png",
+        "weight": 1
+      },
+      "Male Breeding": {
+        "paint": "house-sparrow-breeding.png",
+        "weight": 1,
+        "colors": {
+          "back": "#7e4929",
+          "breast": "#dad7d3",
+          "belly": "#eae6de",
+          "crown": "#929092",
+          "cheek": "#f3ece0",
+          "throat": "#19171c",
+          "beak": "#24232a",
+          "crest": "#929092",
+          "wing": "#984623"
+        },
+        "marks": {
+          "eyestripe": "#19171c",
+          "eyebrow": "#8b3c21",
+          "nape": "#83311e",
+          "bib": "#19171c"
+        }
+      },
+      "Female": {
+        "paint": "house-sparrow-female.png",
+        "weight": 2,
+        "colors": {
+          "back": "#93714e",
+          "breast": "#d6c9b3",
+          "belly": "#e5dac4",
+          "crown": "#917557",
+          "cheek": "#c7ae90",
+          "throat": "#e7d8bc",
+          "beak": "#947250",
+          "crest": "#917557",
+          "wing": "#97714a"
+        },
+        "marks": {
+          "eyestripe": "#634931",
+          "eyebrow": "#edce99",
+          "nape": null
+        }
+      }
+    }
+  },
   "Poecile atricapillus": "black-capped-chickadee.png",
   "Sitta carolinensis": "white-breasted-nuthatch.png"
 }

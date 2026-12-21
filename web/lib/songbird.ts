@@ -119,6 +119,7 @@ function pileatedCrest() {
 }
 
 const HOUSE_FINCH = "Haemorhous mexicanus";
+const HOUSE_SPARROW = "Passer domesticus";
 let tuft: BufferGeometry | undefined;
 let plume: BufferGeometry | undefined;
 
@@ -148,7 +149,7 @@ function paintBill(mesh: Mesh, curve: boolean) {
   mesh.geometry = g;
 }
 
-const finchBodies = new WeakMap<BufferGeometry, BufferGeometry>();
+const wrappedBodies = new WeakMap<BufferGeometry, BufferGeometry>();
 const finchTails = new WeakMap<BufferGeometry, BufferGeometry>();
 
 // Extend the outer vanes just past the middle pair for the finch's
@@ -176,6 +177,27 @@ function shapeFinchTail(model: Object3D) {
   }
 }
 
+// A low crown and a full breast that reaches the chin. Cover the upper
+// legs with the belly, leaving the toes planted on the perch.
+function shapeHouseSparrow(model: Object3D) {
+  for (const part of model.getObjectByName("body")?.children ?? []) {
+    if (part.name === "wing_L_1" || part.name === "wing_R_1") part.position.y += 0.052;
+    if (!(part instanceof Mesh)) continue;
+    part.scale.set(1, 1.16, 1.07);
+    part.position.z += 0.017;
+  }
+  const head = model.getObjectByName("head");
+  if (!head) return;
+  head.position.y -= 0.006;
+  head.position.z -= 0.047;
+  head.scale.set(1, 0.96, 0.98);
+  for (const part of head.children) {
+    if (part.name === "beak_upper" || part.name === "beak_lower") part.scale.set(1.36, 1.4, 0.9);
+    // Seat the catchlights in the domes so the far one stays behind the face.
+    if (part instanceof Mesh && part.material.name === "glint") part.scale.set(0.98, 0.99, 0.99);
+  }
+}
+
 /** A quick lift and flash of the white outer tail feathers at rest. */
 export function juncoFlick(species: string, time: number): number {
   if (species !== JUNCO) return 0;
@@ -191,22 +213,23 @@ export function cloneBird(source: Object3D, species: string): Object3D {
   if (woodpecker) shapeWoodpecker(model, species);
   if (species === HOUSE_FINCH) shapeFinchTail(model);
   if (species === CHICKADEE) shapeChickadee(model);
-  if (species === JUNCO || woodpecker || species === HOUSE_FINCH) {
+  const wrapped = species === HOUSE_FINCH || species === HOUSE_SPARROW;
+  if (species === JUNCO || woodpecker || wrapped) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);
       if (species === HOUSE_FINCH) bill?.scale.set(1.46, 1.60, 0.84);
       if (bill instanceof Mesh) paintBill(bill, species === FLICKER);
     }
   }
-  if (species === JUNCO || species === HOUSE_FINCH) {
+  if (species === JUNCO || wrapped) {
     for (const part of model.getObjectByName("body")?.children ?? []) {
       if (part.name === "wing_L_1" || part.name === "wing_R_1") part.userData.slimFold = true;
       if (!(part instanceof Mesh)) continue;
       part.scale.y = 1.10;
-      if (species === HOUSE_FINCH && part.geometry.hasAttribute("uv") && ["back", "breast", "belly"].includes(part.material.name)) {
+      if (wrapped && part.geometry.hasAttribute("uv") && ["back", "breast", "belly"].includes(part.material.name)) {
         const geometry: BufferGeometry = part.geometry;
-        const mapped = finchBodies.get(geometry) ?? wrapBreast(geometry, false);
-        finchBodies.set(geometry, mapped);
+        const mapped = wrappedBodies.get(geometry) ?? wrapBreast(geometry, false);
+        wrappedBodies.set(geometry, mapped);
         part.geometry = mapped;
       }
     }
@@ -216,6 +239,7 @@ export function cloneBird(source: Object3D, species: string): Object3D {
       head.position.z -= 0.012;
       head.scale.set(1.08, 1.12, 1.02);
     }
+    if (species === HOUSE_SPARROW) shapeHouseSparrow(model);
     if (species === JUNCO) shapeJunco(model);
   }
   if (species === "Cardinalis cardinalis") {
