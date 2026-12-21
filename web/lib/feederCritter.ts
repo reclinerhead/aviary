@@ -203,13 +203,41 @@ function rand01(seed: number): () => number {
 export const CRITTER_BUSY_GAP_S = 600;
 export const CRITTER_BUSY_MEAN_S = 300;
 
-/** Should a squirrel come now? Only to the live feeder, by day, and never
- * while a bird on the ground (a turkey, a pheasant, a duck) is there: it
- * keeps clear of them (#838). With nobody at the feeder it comes once no
- * bird has been for `idleS`, and not again within `gapS` of the last one
- * leaving. With birds there it comes now and then: `busyGapS` after the
- * last, then with a chance each tick (`roll`, 0 to 1, over `tickS`
- * seconds) that makes the wait `CRITTER_BUSY_MEAN_S` on average. */
+/** A replay gets a visit too (#901), about every other one, so a station
+ * whose feeder is watched mostly through its replays still sees them. The
+ * animal comes between these shares of the way through the replay's
+ * arrivals, while its birds are there, but not in its first seconds, and
+ * not within `REPLAY_CRITTER_GAP_S` of the last one running off. */
+export const REPLAY_CRITTER_CHANCE = 0.5;
+export const REPLAY_CRITTER_FROM = 0.15;
+export const REPLAY_CRITTER_TO = 0.75;
+export const REPLAY_CRITTER_MIN_MS = 3000;
+export const REPLAY_CRITTER_GAP_S = 60;
+
+/** When in a replay an animal comes, ms from the replay's start, or null
+ * for a replay without one. `spanMs` is how long the replay's arrivals take
+ * (its last cue); `rnd` is 0 to 1 each call. */
+export function replayCritterAt(
+  rnd: () => number,
+  spanMs: number,
+  chance: number = REPLAY_CRITTER_CHANCE,
+): number | null {
+  if (rnd() >= chance) return null;
+  const share = REPLAY_CRITTER_FROM + rnd() * (REPLAY_CRITTER_TO - REPLAY_CRITTER_FROM);
+  return Math.round(Math.max(REPLAY_CRITTER_MIN_MS, spanMs * share));
+}
+
+/** Should a squirrel come now? By day, and never while a bird on the ground
+ * (a turkey, a pheasant, a duck) is there: it keeps clear of them (#838).
+ * To the live feeder with nobody at it, it comes once no bird has been for
+ * `idleS`, and not again within `gapS` of the last one leaving. With birds
+ * there it comes now and then: `busyGapS` after the last, then with a
+ * chance each tick (`roll`, 0 to 1, over `tickS` seconds) that makes the
+ * wait `CRITTER_BUSY_MEAN_S` on average. To a replay (#901) it comes at the
+ * moment picked for it when the replay began (`replayAtMs`, on `nowMs`'s
+ * clock; null for a replay that gets none, or whose animal has come), held
+ * back while any of the above is in its way or the last one left within
+ * `replayGapS`. In a replay `dark` is the hour the replay shows. */
 export function critterDue(o: {
   nowMs: number;
   quietSinceMs: number;
@@ -224,9 +252,15 @@ export function critterDue(o: {
   busyGapS?: number;
   roll?: number;
   tickS?: number;
+  replayAtMs?: number | null;
+  replayGapS?: number;
 }): boolean {
-  if (!o.live || o.dark || o.visiting || (o.groundBirds ?? 0) > 0) return false;
+  if (o.dark || o.visiting || (o.groundBirds ?? 0) > 0) return false;
   const since = o.nowMs - o.lastGoneMs;
+  if (!o.live) {
+    if (o.replayAtMs == null || o.nowMs < o.replayAtMs) return false;
+    return since >= (o.replayGapS ?? REPLAY_CRITTER_GAP_S) * 1000;
+  }
   if (o.birds > 0) {
     if (since < (o.busyGapS ?? CRITTER_BUSY_GAP_S) * 1000) return false;
     return (o.roll ?? 1) < (o.tickS ?? 1) / CRITTER_BUSY_MEAN_S;

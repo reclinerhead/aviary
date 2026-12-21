@@ -13,6 +13,11 @@ import {
   CRITTER_IDLE_S,
   CRITTER_MODEL_URLS,
   CRITTER_REACH,
+  REPLAY_CRITTER_CHANCE,
+  REPLAY_CRITTER_FROM,
+  REPLAY_CRITTER_GAP_S,
+  REPLAY_CRITTER_MIN_MS,
+  REPLAY_CRITTER_TO,
   beatAt,
   critterCast,
   critterDue,
@@ -22,6 +27,7 @@ import {
   critterPose,
   planFlee,
   planVisit,
+  replayCritterAt,
   topOfClimb,
   type PostGeometry,
 } from "./feederCritter";
@@ -45,8 +51,7 @@ describe("critterDue", () => {
     expect(critterDue({ ...quiet, quietSinceMs: quiet.nowMs - (CRITTER_IDLE_S - 1) * 1000 })).toBe(false);
   });
 
-  it("never comes to a replay, at night, with a ground bird there, or twice at once", () => {
-    expect(critterDue({ ...quiet, live: false })).toBe(false);
+  it("never comes at night, with a ground bird there, or twice at once", () => {
     expect(critterDue({ ...quiet, dark: true })).toBe(false);
     expect(critterDue({ ...quiet, groundBirds: 1 })).toBe(false);
     expect(critterDue({ ...quiet, birds: 1, groundBirds: 1, roll: 0 })).toBe(false);
@@ -75,6 +80,82 @@ describe("critterDue", () => {
     const soon = { ...quiet, quietSinceMs: quiet.nowMs - 6000 };
     expect(critterDue(soon)).toBe(false);
     expect(critterDue({ ...soon, idleS: 5, gapS: 30 })).toBe(true);
+  });
+
+  describe("in a replay (#901)", () => {
+    // A replay under way, its birds on the stage, its animal picked for now.
+    const replay = { ...quiet, live: false, birds: 3, quietSinceMs: quiet.nowMs, replayAtMs: quiet.nowMs };
+
+    it("comes at the moment picked for it, not before", () => {
+      expect(critterDue(replay)).toBe(true);
+      expect(critterDue({ ...replay, replayAtMs: replay.nowMs + 1 })).toBe(false);
+      expect(critterDue({ ...replay, replayAtMs: replay.nowMs - 20_000 })).toBe(true);
+      // With its birds gone too: the replay waits for nobody.
+      expect(critterDue({ ...replay, birds: 0 })).toBe(true);
+    });
+
+    it("stays away from a replay that was given none, or has had its one", () => {
+      expect(critterDue({ ...replay, replayAtMs: null })).toBe(false);
+      expect(critterDue({ ...replay, replayAtMs: undefined })).toBe(false);
+      // The live feeder's rules do not let one in by another door.
+      expect(critterDue({ ...quiet, live: false })).toBe(false);
+      expect(critterDue({ ...quiet, live: false, birds: 3, roll: 0 })).toBe(false);
+    });
+
+    it("is held back by the dark, a ground bird, or one already here", () => {
+      expect(critterDue({ ...replay, dark: true })).toBe(false);
+      expect(critterDue({ ...replay, groundBirds: 1 })).toBe(false);
+      expect(critterDue({ ...replay, visiting: true })).toBe(false);
+    });
+
+    it("leaves a short gap after the last one, live or replayed", () => {
+      expect(REPLAY_CRITTER_GAP_S).toBeLessThan(CRITTER_GAP_S);
+      expect(critterDue({ ...replay, lastGoneMs: replay.nowMs - (REPLAY_CRITTER_GAP_S - 1) * 1000 })).toBe(false);
+      expect(critterDue({ ...replay, lastGoneMs: replay.nowMs - REPLAY_CRITTER_GAP_S * 1000 })).toBe(true);
+      expect(critterDue({ ...replay, lastGoneMs: replay.nowMs - 1000, replayGapS: 0 })).toBe(true);
+    });
+  });
+});
+
+describe("replayCritterAt (#901)", () => {
+  /** The same numbers every time: the roll, then where in the replay. */
+  const dealt = (...values: number[]) => {
+    let i = 0;
+    return () => values[i++ % values.length];
+  };
+
+  it("gives about every other replay a visit", () => {
+    expect(replayCritterAt(dealt(REPLAY_CRITTER_CHANCE - 0.01, 0.5), 60_000)).not.toBeNull();
+    expect(replayCritterAt(dealt(REPLAY_CRITTER_CHANCE, 0.5), 60_000)).toBeNull();
+    let seed = 20261221;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    let came = 0;
+    for (let i = 0; i < 1000; i++) if (replayCritterAt(rnd, 60_000) !== null) came++;
+    expect(came).toBeGreaterThan(400);
+    expect(came).toBeLessThan(600);
+  });
+
+  it("picks a moment while the replay's birds are arriving", () => {
+    for (const where of [0, 0.25, 0.5, 0.75, 0.999]) {
+      const at = replayCritterAt(dealt(0, where), 100_000)!;
+      expect(at).toBeGreaterThanOrEqual(100_000 * REPLAY_CRITTER_FROM);
+      expect(at).toBeLessThanOrEqual(100_000 * REPLAY_CRITTER_TO);
+    }
+    expect(replayCritterAt(dealt(0, 0), 100_000)).toBeLessThan(replayCritterAt(dealt(0, 0.9), 100_000)!);
+  });
+
+  it("lets the first birds land in a replay of a few seconds", () => {
+    expect(replayCritterAt(dealt(0, 0), 600)).toBe(REPLAY_CRITTER_MIN_MS);
+    expect(replayCritterAt(dealt(0, 0.999), 4000)).toBe(REPLAY_CRITTER_MIN_MS);
+    expect(replayCritterAt(dealt(0, 0), 0)).toBe(REPLAY_CRITTER_MIN_MS);
+  });
+
+  it("can be made certain, or never, for review", () => {
+    expect(replayCritterAt(dealt(0.999, 0.5), 60_000, 1)).not.toBeNull();
+    expect(replayCritterAt(dealt(0, 0.5), 60_000, 0)).toBeNull();
   });
 });
 

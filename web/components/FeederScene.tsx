@@ -95,8 +95,10 @@ import {
   CRITTER_BUSY_GAP_S,
   CRITTER_GAP_S,
   CRITTER_IDLE_S,
+  REPLAY_CRITTER_GAP_S,
   critterCast,
   critterDue,
+  replayCritterAt,
   type CritterKind,
 } from "@/lib/feederCritter";
 import { PEEK_AFTER_EXIT_S, peekDue, type PeekEdge } from "@/lib/feederPeek";
@@ -529,12 +531,17 @@ export function FeederScene({
     /** When the last squirrel ran off (#826), ms, and whether one is here. */
     let critterGoneAt = 0;
     let critterWas = false;
+    /** When the replay on show gets its squirrel or chipmunk (#901), ms, or
+     * null: it gets none, it has had it, or the feeder is live. */
+    let replayCritterDue: number | null = null;
     /** When a bird last looked in at the camera (#850), ms, and the wait
      * between a bird going over and its head coming in. */
     let peekedAt = 0;
     let peekTimer: ReturnType<typeof setTimeout> | undefined;
     const covered = () => cardRef.current !== null || busyRef.current;
     let dark = false;
+    /** Night in the light on screen: a replay's own hour, or `dark` (#901). */
+    let shownDark = false;
     /** The last day's detections, by key: what the tiles are cut from. */
     const record = new Map<string, BirdEvent>();
     let offered: BusyPeriod[] = [];
@@ -844,6 +851,10 @@ export function FeederScene({
       replayTimers.forEach(clearTimeout);
       replayTimers = [];
       clearStage();
+      // An animal that came to the replay (#901) goes with its birds. A
+      // replay that ran out waited for it, so this is a viewer leaving early.
+      stage.clearCritter();
+      replayCritterDue = null;
       replayed = [];
       replayedAt.clear();
       mode = "live";
@@ -868,7 +879,9 @@ export function FeederScene({
     function replay(period: BusyPeriod, visit?: SpecialVisit) {
       replayTimers.forEach(clearTimeout);
       clearStage();
-      // The squirrel is live only: it is not part of what is replayed.
+      // A squirrel that is here belongs to what was on show, the live
+      // feeder or another replay: it goes with it. This replay may get its
+      // own (#901).
       stage.clearCritter();
       replayed = [];
       replayedAt.clear();
@@ -885,6 +898,16 @@ export function FeederScene({
       light();
       const cues = replayCues(period);
       cuesLeft = cues.length;
+      // About every other busy spell has a squirrel or a chipmunk wander in
+      // while its birds are arriving (#901), so a station watched mostly
+      // through its replays sees them too. A special visitor's replay is
+      // left to its bird. `?squirrel=` puts one in every replay, that soon.
+      const critterAt = visit
+        ? null
+        : critterS !== null
+          ? critterS * 1000
+          : replayCritterAt(Math.random, cues.length ? cues[cues.length - 1].atMs : 0);
+      replayCritterDue = critterAt === null ? null : Date.now() + critterAt;
       replayTimers = cues.map((cue) =>
         setTimeout(() => {
           if (dead || mode !== "replay") return;
@@ -1499,7 +1522,9 @@ export function FeederScene({
       setNight(sky.night);
       // A review hour (?hour=) still wins over an ordinary replay's.
       const shownTs = special ? special.event.ts : hour === null ? replayLitTs : null;
-      stage.setSky(shownTs !== null ? skyAt(new Date(shownTs * 1000)) : sky);
+      const shown = shownTs !== null ? skyAt(new Date(shownTs * 1000)) : sky;
+      shownDark = shown.night;
+      stage.setSky(shown);
     };
     light();
 
@@ -1564,8 +1589,9 @@ export function FeederScene({
           replayed = left.birds;
           show(left);
         }
-        // The last bird of the replay has gone: back to the feeder itself.
-        if (cuesLeft === 0 && replayed.length === 0 && stage.flying === 0) goLive();
+        // The last bird of the replay has gone: back to the feeder itself,
+        // once a squirrel that came to it has finished too (#901).
+        if (cuesLeft === 0 && replayed.length === 0 && stage.flying === 0 && !stage.critterVisiting) goLive();
       } else if (
         live.length === 0 &&
         !dark &&
@@ -1576,14 +1602,18 @@ export function FeederScene({
       ) {
         // Nobody for a good while: show the most recent busy spell.
         replay(offered[0]);
-      } else if (
+      }
+      // Asked after the above, so it is asked of whichever is now on show.
+      const inReplay = mode === "replay";
+      if (
         critterDue({
           nowMs: Date.now(),
           quietSinceMs: quietSince,
           lastGoneMs: critterGoneAt,
-          live: mode === "live",
-          birds: live.length,
-          dark,
+          live: !inReplay,
+          birds: inReplay ? replayed.length : live.length,
+          // A replay goes by the hour it shows (#858), not the viewer's.
+          dark: inReplay ? shownDark : dark,
           visiting: stage.critterVisiting,
           groundBirds: stage.groundBirds,
           idleS: critterS ?? CRITTER_IDLE_S,
@@ -1592,14 +1622,20 @@ export function FeederScene({
           busyGapS: critterS === null ? CRITTER_BUSY_GAP_S : Math.max(30, critterS),
           roll: critterS === null ? Math.random() : 0,
           tickS: TICK_S,
+          replayAtMs: replayCritterDue,
+          replayGapS: critterS === null ? REPLAY_CRITTER_GAP_S : 0,
         })
       ) {
         // By day a squirrel tries its luck at the post (#826): in a quiet
         // spell, and now and then with birds there too (#838). Or a
         // chipmunk comes for the spilled seed, or the two together (#851).
+        // A replay has its one at the moment picked for it (#901).
+        let came = false;
         for (const call of critterCast(Math.random, stage.critterKinds, critterKind)) {
-          stage.critterVisit(Math.floor(Math.random() * 2 ** 31), call.kind, call.from, call.afterS);
+          if (stage.critterVisit(Math.floor(Math.random() * 2 ** 31), call.kind, call.from, call.afterS)) came = true;
         }
+        // Its models still on their way: a replay asks again next tick.
+        if (came) replayCritterDue = null;
         noted();
       }
       // A bird heard again while it sings a filler drops it for the new song.

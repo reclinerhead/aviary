@@ -38,7 +38,9 @@ import { CRITTER_IDLE_S } from "@/lib/feederCritter";
 //                              more cross the sky over the feeder (#803)
 //   ?squirrel=<seconds>        how long the live feeder must be empty before a
 //                              squirrel comes to try the post (#826); 120 by
-//                              default. ?demo=quiet&squirrel=5 shows one soon
+//                              default. ?demo=quiet&squirrel=5 shows one soon.
+//                              It also puts one in every replay, that many
+//                              seconds in (#901)
 //   ?critter=<kind>            which animal comes when one is due (#851):
 //                              squirrel, chipmunk or both. Otherwise either,
 //                              and now and then the two together
