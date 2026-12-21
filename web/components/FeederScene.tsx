@@ -2029,8 +2029,11 @@ export function FeederScene({
       setSpellsPer(spellsPerPage(grid.gridTemplateColumns.split(" ").length, rows));
     };
     fit();
+    // The room changes with the window, and the tiles with what is on them:
+    // a longer list of birds on a spell that has just been read in.
     const watcher = new ResizeObserver(fit);
     watcher.observe(room);
+    if (tilesRef.current) watcher.observe(tilesRef.current);
     return () => watcher.disconnect();
   }, [picking, noSpells, specialTiles, tourMark]);
 
@@ -2093,7 +2096,7 @@ export function FeederScene({
   const spells = pageOf(periods, spellPage, spellsPer);
   const spellPages = Array.from({ length: spells.pages }, (_, i) => pageOf(periods, i, spellsPer).items);
   const turn =
-    "min-h-12 flex-1 cursor-pointer rounded-md bg-white/15 px-3 font-mono text-base tracking-wide whitespace-nowrap text-white hover:bg-white/25 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-white/15 sm:flex-none sm:px-5 sm:text-lg";
+    "min-h-12 flex-1 cursor-pointer rounded-md bg-white/15 px-3 font-mono text-base tracking-wide text-white hover:bg-white/25 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-white/15 sm:flex-none sm:px-5 sm:text-lg";
   function turnSpells(by: 1 | -1) {
     const to = spells.page + by;
     if (to >= 0 && to < spells.pages) setSpellPage(to);
@@ -2317,7 +2320,7 @@ export function FeederScene({
             <>
               {/* The last day's busy spells, a page at a time (#899): the
                   newest first, and "Earlier" turns back through the day. */}
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:min-h-12">
+              <div className="relative mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:min-h-12">
                 <h3 className="font-display text-xl sm:text-2xl">Busy spells</h3>
                 {spells.pages > 1 && (
                   <nav aria-label="More busy spells" className="flex w-full items-center gap-2 sm:w-auto sm:gap-3">
@@ -2329,9 +2332,13 @@ export function FeederScene({
                     >
                       <span aria-hidden>← </span>Later
                     </button>
-                    <p className="shrink-0 px-1 text-center font-mono text-base" aria-live="polite">
-                      <span className="max-sm:sr-only">Page </span>
-                      {spells.page + 1} of {spells.pages}
+                    {/* On a phone the count sits on the heading's line, so
+                        the two buttons share the whole row between them. */}
+                    <p
+                      className="shrink-0 font-mono text-base max-sm:absolute max-sm:top-0.5 max-sm:right-0 sm:px-1"
+                      aria-live="polite"
+                    >
+                      Page {spells.page + 1} of {spells.pages}
                     </p>
                     <button
                       type="button"
@@ -2359,13 +2366,19 @@ export function FeederScene({
                     aria-hidden={i !== spells.page}
                   >
                     {items.map((p) => (
-                      <li key={p.start} className="flex">
+                      <li key={p.start} className="@container flex">
                         <button
                           type="button"
                           onClick={() => watch(p)}
                           className="flex min-h-24 w-full cursor-pointer flex-col items-start gap-1 rounded-md bg-white/12 p-4 text-left hover:bg-white/20"
                         >
-                          <span className="font-display text-xl sm:text-2xl">{periodTitle(p, now)}</span>
+                          {/* Sized to the tile, so the longest title there is,
+                              "Yesterday, 11:36 AM to 12:15 PM", stays on one
+                              line: every tile is as tall as the tallest of the
+                              day, and one wrapped title costs every row. */}
+                          <span className="font-display text-xl sm:text-[length:clamp(1.25rem,calc((100cqi_-_2rem)*0.065),1.5rem)] sm:leading-8">
+                            {periodTitle(p, now)}
+                          </span>
                           <span className="font-mono text-base">
                             {p.events.length} {p.events.length === 1 ? "visit" : "visits"}, {p.species.length}{" "}
                             {p.species.length === 1 ? "kind of bird" : "kinds of bird"}
