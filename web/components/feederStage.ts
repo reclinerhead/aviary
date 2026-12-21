@@ -145,7 +145,7 @@ export const GROUND_MODEL_URLS: Record<GroundKind, string> = {
   duck: "/models/duck.glb",
 };
 export const THERMOMETER_URL = "/models/thermometer.glb";
-/** The birds that fly over (#803): tools/blender/flier.py's six shapes. */
+/** The birds that fly over (#803): tools/blender/flier.py's shapes. */
 export const FLIER_MODEL_URLS: Record<FlyShape, string> = Object.fromEntries(
   FLY_SHAPES.map((shape) => [shape, `/models/flier-${shape}.glb`]),
 ) as Record<FlyShape, string>;
@@ -1549,7 +1549,9 @@ export class FeederStage {
       undefined,
       opts,
     );
-    const look = speciesLook(bird.species_sci);
+    // A painted flier (#909) wears one of its forms for the pass, drawn from
+    // when it was heard: the same form however often the pass is watched.
+    const look = speciesLook(bird.species_sci, visitPlumage(bird.species_sci, bird.ts)?.primary);
     const birds: Flier[] = plan.mates.map(() => {
       const model = source.clone(true);
       // A bird that comes close (#905) is lit as it comes by the lamp that
@@ -1558,7 +1560,7 @@ export class FeederStage {
       const rim: Rim = plan.swoop
         ? { color: this.rim.color, strength: this.rim.strength, front: { value: new THREE.Color(0, 0, 0) } }
         : this.farRim;
-      const materials = dressBird(model, look.colors, rim);
+      const materials = dressBird(model, look.colors, rim, look.marks, plumageFor(look, this.plumages));
       // The long neck is painted from the region the species names.
       const neck = materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
       const from = (kind.neck && look.colors[kind.neck]) || look.colors.back;
@@ -3923,6 +3925,9 @@ export function dressBird(
   marks: Partial<Record<Mark, string>> = {},
   plumage?: THREE.Texture,
 ): THREE.Material[] {
+  // A model may say it is painted all over (#909: the accipiter, in its
+  // `bird` node's extras): its eyes, bill and feet are on the atlas too.
+  const whole = model.userData.paint === "whole";
   // Keep the original marks when the browser has cached a pre-UV model.
   if (plumage) {
     let hasUV = false;
@@ -3951,7 +3956,7 @@ export function dressBird(
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
       const customUV = ["cardinalCrest", "pileatedCrest", "paintedBill"].includes(mesh.geometry.name);
-      const map = from.map ?? (painted.has(name) || customUV ? plumage : null);
+      const map = from.map ?? (painted.has(name) || customUV || whole ? plumage : null);
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
         color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),

@@ -1,4 +1,30 @@
 {
+  "Accipiter cooperii": {
+    "forms": {
+      "adult": {
+        "paint": "coopers-hawk-adult.png",
+        "weight": 2
+      },
+      "immature": {
+        "paint": "coopers-hawk-immature.png",
+        "weight": 1,
+        "colors": {
+          "back": "#5a4636",
+          "breast": "#e6dccb",
+          "belly": "#f1ece0",
+          "crown": "#5c4532",
+          "cheek": "#8a6d52",
+          "throat": "#efe8da",
+          "eye": "#e2d473",
+          "wing": "#5e4a3a",
+          "wingtip": "#48392d",
+          "tail": "#8f8172",
+          "tailtip": "#40322a",
+          "leg": "#e3cc58"
+        }
+      }
+    }
+  },
   "Cardinalis cardinalis": {
     "companions": true,
     "forms": {

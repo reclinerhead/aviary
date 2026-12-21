@@ -3,7 +3,7 @@
     blender --background --python tools/blender/flier.py -- \
         --kind hawk --out web/public/models/flier-hawk.glb
 
-and the same for falcon, owl, goose, crane and heron.
+and the same for falcon, owl, goose, crane, heron and accipiter.
 
 A desk-machine tool like bird.py and gamebird.py, whose mesh builder it
 borrows: no box runs it, the exported models are committed, and a change to
@@ -13,11 +13,11 @@ These are the birds heard passing OVER the yard: a hawk circling, a skein
 of geese, a heron going home. None of them comes down to the feeder, so
 each model is built in flight, wings out and feet tucked (or trailing, for
 the crane and the heron), and is only ever seen from below and from a way
-off. Six shapes cover every bird the scene flies over
+off. Six plain shapes cover every bird the scene flies over
 (web/lib/feederSpecies.ts says which bird takes which):
 
     hawk     broad wings with fingered tips, a short fanned tail: the
-             buteos, eagles, the osprey and the accipiters
+             buteos, eagles, the osprey and most accipiters
     falcon   narrow, pointed, swept wings and a long tail: falcons, gulls,
              terns, swallows, swifts, the nighthawk, shorebirds
     owl      broad, rounded wings, a short tail and a big round head
@@ -25,6 +25,12 @@ off. Six shapes cover every bird the scene flies over
              swans, the loon
     crane    the goose's straight neck, longer, with legs trailing
     heron    the neck drawn back into an S and the legs trailing
+
+A seventh, `accipiter`, is a hawk of the woods drawn with more care (short
+round wings, a long tail, a head with a brow and a hooked bill) and painted
+from an atlas instead of dressed in flat colours. It has a file of its own,
+accipiter.py, which this script builds like the others; its row in KINDS is
+that file's summary of itself.
 
 The parts are RIGID, as the songbird's are, and the browser animates them
 (web/components/feederStage.ts):
@@ -61,6 +67,9 @@ try:
     import bpy
 except ImportError:  # the numbers below import without Blender, for the tests
     bpy = None
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import accipiter  # noqa: E402
 
 # The songbird's regions, and the plain colours they have before a species
 # recolours them: a brown bird of prey.
@@ -107,6 +116,7 @@ NECK_SIDES = 8
 #   tail        the tail's outline, (side, back) from its joint, and where
 #               its tip band starts
 #   legs        None, or how far behind the tail the trailing feet reach
+#               (0 for feet that show but are tucked under it)
 KINDS = {
     "hawk": {
         "body": [
@@ -263,7 +273,12 @@ KINDS = {
         "tail": ([(-0.025, 0.0), (-0.04, 0.055), (0.0, 0.065), (0.04, 0.055), (0.025, 0.0)], 0.045),
         "legs": 0.24,
     },
+    # Built by accipiter.py, from numbers of its own.
+    "accipiter": accipiter.KIND,
 }
+
+# The shapes with a file of their own: painted, so exported with their UVs.
+OWN = {"accipiter": accipiter}
 
 # The parts every flier has, by node name: the scene looks them up.
 PARTS = (
@@ -424,6 +439,9 @@ def tail_mesh(b, k):
 
 
 def build(kind):
+    if kind in OWN:
+        OWN[kind].build()
+        return None
     k = KINDS[kind]
     b = _mesh()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -460,7 +478,10 @@ def main():
     parser.add_argument("--out", required=True, help="where to write the .glb")
     args = parser.parse_args(argv)
     b = build(args.kind)
-    b.export(args.out, normals=False)
+    if b is None:
+        OWN[args.kind].export(args.out)
+    else:
+        b.export(args.out, normals=False)
     print(f"wrote {args.out}")
 
 
