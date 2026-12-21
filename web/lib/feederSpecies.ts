@@ -107,6 +107,7 @@ export type LookEntry = {
 /** Every entry in the table, in the file's order (by scientific name). */
 export const LOOK_ENTRIES: readonly LookEntry[] = table.species;
 
+export const DOWNY = "Dryobates pubescens";
 export const FLICKER = "Colaptes auratus";
 export const JUNCO = "Junco hyemalis";
 export const PILEATED = "Dryocopus pileatus";
