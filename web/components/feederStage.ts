@@ -50,6 +50,7 @@ import {
   LOOK_ZOOM_BACK_RATE,
   groundAt,
   isGround,
+  lerpAngle,
   nextPhase,
   nextSuetHold,
   OVERHEAD_EXIT_SHARE,
@@ -3955,13 +3956,6 @@ export function poseAtRest(model: THREE.Object3D, crest: boolean): void {
     if (!w1 || !w2) continue;
     poseWing(w1, w2, sign, 1, 0, 0, 0);
   }
-}
-
-function lerpAngle(a: number, b: number, t: number): number {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * t;
 }
 
 /** The soft front light's colour (#858): a little warm, like a porch lamp. */

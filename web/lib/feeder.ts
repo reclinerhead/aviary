@@ -480,6 +480,24 @@ export type BirdPhase = "arriving" | "perched" | "singing" | "leaving" | "gone";
 
 export type BirdSignal = "landed" | "sing" | "song_over" | "depart" | "departed";
 
+/** From facing `a` toward `b` the short way round, by `t` (radians).
+ *
+ * The answer is kept within half a turn of zero, so one facing can be
+ * compared with another as a number (#906). Left to run on, a bird whose
+ * landing turned it across its back came to rest a whole turn off its
+ * perch's facing: drawn the same, but read as facing the wrong way, so it
+ * hopped round for ever and never ate. */
+export function lerpAngle(a: number, b: number, t: number): number {
+  const turn = Math.PI * 2;
+  let d = (b - a) % turn;
+  if (d > Math.PI) d -= turn;
+  if (d < -Math.PI) d += turn;
+  let to = (a + d * t) % turn;
+  if (to > Math.PI) to -= turn;
+  if (to <= -Math.PI) to += turn;
+  return to;
+}
+
 /** The bird's state machine. A bird in the air cannot sing (the stage holds
  * the song until it lands), and nothing calls back a bird that is leaving. */
 export function nextPhase(phase: BirdPhase, signal: BirdSignal): BirdPhase {
