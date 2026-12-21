@@ -27,8 +27,8 @@ import { yardDayIn } from "@/lib/feederYard";
 //   ?season=<name>             show the yard, and reckon the sun, for winter, spring,
 //                              summer or fall (#918); ?day=<1-365> for any day of
 //                              the year. Otherwise the yard follows the calendar
-//   ?yard=1                    draw the modelled yard (public/models/yard.glb and
-//                              yard-seasons.json) in place of the built-in one
+//   ?yard=0                    draw the built-in yard in place of the modelled one
+//                              (public/models/yard.glb and yard-seasons.json)
 //   ?wx=<name>                 made-up weather instead of the real conditions: clear,
 //                              cloudy, snow, blizzard, rain, storm or fog
 //   ?temp=<degrees F>          show this temperature on the thermometer
@@ -131,7 +131,7 @@ export default async function FeederPage({
       bed={numberIn(one("bed"), 100, 0, 400) / 100}
       hour={hourIn(one("hour"))}
       yardDay={yardDayIn(one("day"), one("season"))}
-      yardModel={one("yard") === "1"}
+      yardModel={one("yard") === "1" ? true : one("yard") === "0" ? false : undefined}
       wx={weatherIn(one("wx"))}
       temp={tempIn(one("temp"))}
       windMph={windIn(one("wind"))}

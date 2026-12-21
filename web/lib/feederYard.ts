@@ -14,6 +14,8 @@
 // yard-seasons.json, checked by `seasonsFrom()`; its parts and materials
 // are found by the names that table uses.
 
+import type { Sky } from "./feederSky";
+
 export type SeasonName = "winter" | "spring" | "summer" | "fall";
 
 export const SEASON_NAMES: readonly SeasonName[] = ["winter", "spring", "summer", "fall"];
@@ -242,3 +244,62 @@ export const BUILT_IN_SEASONS: SeasonTable = seasonsFrom({
     },
   ],
 })!;
+
+// --- The season's light (#921) ------------------------------------------------
+//
+// The sky (lib/feederSky.ts) is one sky all year: its fill from below is
+// the bounce off snow, and its sun and haze know only the hour. This table
+// tints it by the season, on the same dial as the yard. Each colour is a
+// multiplier, channel by channel, so white is no change, and winter is all
+// white: the snowy yard is lit exactly as it was.
+//
+// - `bounce` tints the fill from below. Grass and fallen leaves send up
+//   less light than snow does, and a warmer one.
+// - `sun` tints the sun and the glow on a bird's edges, `haze` the low sky
+//   and the fog, `top` the high sky. These three belong to the day: they
+//   fade out through dusk, and the night is the same night all year.
+
+const NO_TINT = { sun: "#ffffff", haze: "#ffffff", top: "#ffffff", bounce: "#ffffff" };
+
+export const LIGHT_SEASONS: SeasonTable = seasonsFrom({
+  seasons: [
+    { name: "winter", from: 335, to: 64, colors: NO_TINT, show: [] },
+    { name: "thaw", from: 85, to: 92, colors: { ...NO_TINT, bounce: "#ece4cf" }, show: [] },
+    // Soft and new: a clean sun, a faintly green haze.
+    { name: "spring", from: 110, to: 151, colors: { sun: "#fffcf5", haze: "#f5fbf3", top: "#f3f8ff", bounce: "#dcecc9" }, show: [] },
+    // Lush and warm: a deeper sky over a warm haze.
+    { name: "summer", from: 171, to: 248, colors: { sun: "#fff7e8", haze: "#fbf6ea", top: "#e9f1ff", bounce: "#d0e2b9" }, show: [] },
+    // Golden.
+    { name: "fall", from: 274, to: 309, colors: { sun: "#ffedd0", haze: "#fff1de", top: "#f1f4fc", bounce: "#ead8ac" }, show: [] },
+    { name: "bare", from: 316, to: 324, colors: { sun: "#fff7ec", haze: "#fbf7f0", top: "#ffffff", bounce: "#e4d9bf" }, show: [] },
+  ],
+})!;
+
+/** `hex` with each channel multiplied by `tint`'s, `amount` of the way
+ * (0 leaves it alone). */
+function tintHex(hex: string, tint: string, amount: number): string {
+  let out = "#";
+  for (let i = 1; i < 7; i += 2) {
+    const k = 1 + (parseInt(tint.slice(i, i + 2), 16) / 255 - 1) * amount;
+    out += Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+/** A sky in the light of a day of the year. In winter it is the sky it
+ * was given, untouched. */
+export function seasonSky(sky: Sky, day: number): Sky {
+  const tint = yardOn(LIGHT_SEASONS, day).colors;
+  if (Object.values(tint).every((hex) => hex === "#ffffff")) return sky;
+  // All of it from golden hour up, none of it by blue dusk.
+  const byDay = Math.min(1, Math.max(0, (sky.elevation + 0.04) / 0.2));
+  return {
+    ...sky,
+    sunColor: tintHex(sky.sunColor, tint.sun, byDay),
+    rimColor: tintHex(sky.rimColor, tint.sun, byDay),
+    skyLow: tintHex(sky.skyLow, tint.haze, byDay),
+    fog: tintHex(sky.fog, tint.haze, byDay),
+    skyTop: tintHex(sky.skyTop, tint.top, byDay),
+    fillGround: tintHex(sky.fillGround, tint.bounce, 1),
+  };
+}

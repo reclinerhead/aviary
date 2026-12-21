@@ -1,16 +1,19 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { Mesh, Object3D } from "three";
 import { describe, expect, it } from "vitest";
+import { skyAtHour } from "./feederSky";
 import {
   BUILT_IN_SEASONS,
   FEEDER_SNOW,
+  LIGHT_SEASONS,
   SEASON_DAYS,
   SEASON_NAMES,
   madeUpTempF,
   partsThatSwitch,
   seasonIn,
+  seasonSky,
   seasonTempF,
   seasonsFrom,
   yardDayIn,
@@ -267,14 +270,73 @@ describe("ranges that touch, last a day, or leave a day between", () => {
   });
 });
 
+describe("the season's light", () => {
+  const hours = [0, 5.5, 7.5, 9, 13, 16.5, 18, 20.5, 23];
+
+  it("leaves winter's sky exactly as it was, at every hour", () => {
+    for (const day of [335, 350, 365, 1, 15, 40, 64]) {
+      for (const hour of hours) {
+        const sky = skyAtHour(hour, day);
+        expect(seasonSky(sky, day)).toBe(sky);
+      }
+    }
+  });
+
+  it("holds its looks on the same days as the built-in yard holds its own", () => {
+    const ranges = (t: typeof LIGHT_SEASONS) => t.seasons.map((s) => [s.name, s.from, s.to]);
+    expect(ranges(LIGHT_SEASONS)).toEqual(ranges(BUILT_IN_SEASONS));
+  });
+
+  it("gives a whole, valid sky on every day of the year", () => {
+    for (let day = 1; day <= 365; day++) {
+      for (const hour of [1, 8, 13, 19]) {
+        const sky = skyAtHour(hour, day);
+        const lit = seasonSky(sky, day);
+        expect(Object.keys(lit).sort()).toEqual(Object.keys(sky).sort());
+        for (const key of ["sunColor", "rimColor", "skyLow", "skyTop", "fog", "fillGround"] as const) {
+          expect(lit[key]).toMatch(/^#[0-9a-f]{6}$/);
+        }
+        expect(lit.elevation).toBe(sky.elevation);
+        expect(lit.light).toBe(sky.light);
+        expect(lit.sunStrength).toBe(sky.sunStrength);
+        expect(lit.fillStrength).toBe(sky.fillStrength);
+      }
+    }
+  });
+
+  it("warms the bounce off summer grass and gilds the fall sun, by day", () => {
+    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const summer = skyAtHour(13, SEASON_DAYS.summer);
+    const [r, g, b] = channels(seasonSky(summer, SEASON_DAYS.summer).fillGround);
+    const [r0, g0, b0] = channels(summer.fillGround);
+    // Less blue than snow's bounce, and not much dimmer.
+    expect(b / g).toBeLessThan(b0 / g0);
+    expect(r + g + b).toBeGreaterThan((r0 + g0 + b0) * 0.8);
+
+    const fall = skyAtHour(13, SEASON_DAYS.fall);
+    const [, , sunBlue] = channels(seasonSky(fall, SEASON_DAYS.fall).sunColor);
+    expect(sunBlue).toBeLessThan(channels(fall.sunColor)[2]);
+  });
+
+  it("leaves the night's sun, sky and fog alone, and tints only what comes up off the ground", () => {
+    const night = skyAtHour(23.5, SEASON_DAYS.fall);
+    const lit = seasonSky(night, SEASON_DAYS.fall);
+    expect(lit.sunColor).toBe(night.sunColor);
+    expect(lit.skyTop).toBe(night.skyTop);
+    expect(lit.skyLow).toBe(night.skyLow);
+    expect(lit.fog).toBe(night.fog);
+    expect(lit.fillGround).not.toBe(night.fillGround);
+  });
+});
+
 // The modelled yard (#918) is two files that must agree: every material in
 // yard.glb needs a colour from yard-seasons.json, and every part the table
-// shows must be a node of the model (or the feeder's own snow). Checked
-// here once the files are in the repo; until then there is nothing to hold.
+// shows must be a node of the model (or the feeder's own snow). The page
+// draws this pair by default (#920, #921), so the pair must be here.
 const modelPath = join(__dirname, "../public/models/yard.glb");
 const seasonsPath = join(__dirname, "../public/models/yard-seasons.json");
 
-describe.skipIf(!existsSync(modelPath) && !existsSync(seasonsPath))("the modelled yard", () => {
+describe("the modelled yard", () => {
   it("has a table that checks, and a model whose names the table knows", async () => {
     const table = seasonsFrom(JSON.parse(readFileSync(seasonsPath, "utf8")));
     expect(table).not.toBeNull();
