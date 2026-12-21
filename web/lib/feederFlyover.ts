@@ -281,7 +281,7 @@ export function flyoverDue(lastTs: number | undefined, ts: number, nowS: number)
 /** How many soaring passes have a roll in them, and how many of those
  * show both sides. */
 export const ROLL_CHANCE = 0.8;
-const ROLL_BOTH = 0.65;
+const ROLL_BOTH = 0.85;
 /** Seconds: rolling into it, held over, rolling from one side to the
  * other, and levelling out. */
 const ROLL_S = { in: 1, hold: 1.2, over: 1.6, out: 1.2 };
@@ -517,7 +517,8 @@ export function planFlyover(
 ): FlyPlan {
   const s = STYLES[kind.style];
   const soar = kind.style === "soar";
-  const swooping = !!opts.swoop && canSwoop(kind);
+  // (The camera's distance is needed first: see `SWOOP_CLEAR`.)
+  const swooping = !!opts.swoop && canSwoop(kind) && view.halfH / view.tanHalfFov >= SWOOP_CLEAR;
   const [few, most] = kind.flock;
   const n = count ?? few + Math.floor(rnd() * (most - few + 1));
   const drawn: 1 | -1 = rnd() < 0.5 ? 1 : -1;
@@ -900,13 +901,20 @@ const SWOOP_SPAN = 2.4;
 /** It leaves the picture this much nearer than its nearest point on the
  * camera's line. */
 const SWOOP_LAST = 0.55;
-/** How far in front of the perches it passes the feeder, scene units. */
-const SWOOP_BY_Z = 0.4;
+/** How far in front of the perches it passes the feeder, scene units:
+ * clear of the shelves' front edges, and of the wings of whoever follows. */
+const SWOOP_BY_Z = 0.7;
 /** Its nearest point is no further from the camera than this share of the
  * way to the feeder, so there is room in front of the feeder to turn in,
  * and no nearer the lens than this, scene units. */
 const SWOOP_ROOM = 0.62;
 const SWOOP_MIN = 1.6;
+/** With the camera nearer the feeder than this (a close-up of one bird)
+ * there is no room to come by at all: it keeps to the far sky. And if the
+ * camera closes in while it is on its way, its nearest point is never
+ * nearer the lens than `SWOOP_NEAREST`. */
+export const SWOOP_CLEAR = 3.5;
+const SWOOP_NEAREST = 0.7;
 /** Seconds for the whole way down, from the far sky to out of the picture,
  * the least and the most: a hawk comes down in a long glide, and geese are
  * already going fast. The three parts of the way (down to the feeder, on
@@ -1069,14 +1077,26 @@ function turnIn(a: Vec3, va: Vec3, b: Vec3, vb: Vec3, tau: number, h: number): V
   return hermite(a, reach(va, sa, TURN_HOLD.out), b, reach(vb, sb, TURN_HOLD.in), s, 1);
 }
 
+/** How much of its planned way past the lens there is room for, with the
+ * camera at `eye`: 1, and less if the camera has closed in on the feeder
+ * since the pass was planned. Its nearest point and its way out are drawn
+ * in toward the camera by this much, and the bird is drawn that much
+ * smaller, so it is the same in the picture and stays in front of the
+ * feeder. */
+function swoopFit(s: Swoop, eye: Vec3): number {
+  const room = Math.max(SWOOP_NEAREST, (eye.z - SWOOP_BY_Z) * SWOOP_ROOM);
+  return Math.min(1, room / s.near.ahead);
+}
+
 /** Where a swooping leader is `own` seconds into its pass. */
 function swoopAt(plan: FlyPlan, s: Swoop, own: number, eye: Vec3): Vec3 {
   if (own <= s.peelS) return leaderAt(plan, own / s.farS, 1);
   const k0 = s.from;
   const v0 = s.vel;
   const k1 = s.by;
-  const k2 = add(eye, s.near.across, s.near.up, s.near.ahead);
-  const k3 = add(eye, s.gone.across, s.gone.up, s.gone.ahead);
+  const fit = swoopFit(s, eye);
+  const k2 = add(eye, s.near.across * fit, s.near.up * fit, s.near.ahead * fit);
+  const k3 = add(eye, s.gone.across * fit, s.gone.up * fit, s.gone.ahead * fit);
   const [t1, t2, t3] = s.legs;
   // Through each point at a speed and heading between those of the parts
   // either side of it, and nearer the shorter part's: a long glide down
@@ -1141,7 +1161,7 @@ function swoopPose(plan: FlyPlan, s: Swoop, mate: FlyMate, t: number, eye: Vec3)
   const heading = Math.atan2(fx, fz);
   const stage = swoopStage(plan, own);
   // Drawn smaller as it comes, if the camera is too close for all of it.
-  const size = lerp(1, s.shrink, smooth(clamp01(stage)));
+  const size = lerp(1, s.shrink * swoopFit(s, eye), smooth(clamp01(stage)));
   // Beside the leader's path, to the right of the way it flies, and above.
   const x = here.x + (fz / flat) * mate.side * size;
   const z = here.z - (fx / flat) * mate.side * size;

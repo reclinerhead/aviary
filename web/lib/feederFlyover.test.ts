@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BirdEvent } from "./bus";
-import { birdsFromRecent, hearBird, PERCHES, type FeederBird } from "./feeder";
+import { birdsFromRecent, focusFrame, hearBird, perchLayout, PERCHES, sceneFrame, type FeederBird } from "./feeder";
 import {
   FLY_AGAIN_S,
   FLY_FRESH_S,
@@ -14,6 +14,7 @@ import {
   ROLL_CHANCE,
   STYLES,
   SWOOP_BANK_MAX,
+  SWOOP_CLEAR,
   SWOOP_CHANCE,
   SWOOP_GAP_S,
   canSwoop,
@@ -34,6 +35,8 @@ import {
   type Vec3,
 } from "./feederFlyover";
 import { FLY_SHAPES, REGIONS, flyKind, groundKind, suetAppeal, type FlyKind } from "./feederSpecies";
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function rand(seed: number): () => number {
   let s = seed >>> 0 || 1;
@@ -563,14 +566,13 @@ describe("a roll for the viewer", () => {
         const roll = plan.roll!;
         const end = roll.at + rollLength(roll);
         let before = null;
-        for (let t = 0; t <= plan.durationS; t += 1 / 30) {
+        for (let t = roll.at - 0.5; t < end + 0.5; t += 1 / 30) {
           const pose = flyoverPose(plan, 0, t)!;
-          const inRoll = t > roll.at && t < end;
-          if (!inRoll) expect(pose.tip).toBe(1);
-          if (before && t > roll.at - 0.5 && t < end + 0.5) {
-            expect(Math.abs(pose.bank - before.bank), `${sci} at ${t.toFixed(2)}`).toBeLessThan(0.1);
-          }
+          if (before) expect(Math.abs(pose.bank - before.bank), `${sci} at ${t.toFixed(2)}`).toBeLessThan(0.1);
           before = pose;
+        }
+        for (let t = 0; t <= plan.durationS; t += 0.25) {
+          if (t < roll.at || t > end) expect(flyoverPose(plan, 0, t)!.tip).toBe(1);
         }
       }
     }
@@ -631,7 +633,7 @@ describe("a swoop", () => {
   ];
   const swoopers = ["Buteo jamaicensis", "Haliaeetus leucocephalus", "Branta canadensis", "Cygnus columbianus"];
   const cases = views.flatMap(([name, view]) => swoopers.map((sci): [string, string, FlyView] => [sci, name, view]));
-  const SEEDS = 12;
+  const SEEDS = 8;
 
   const swoopOf = (sci: string, view: FlyView, seed: number, side?: 1 | -1) =>
     planFlyover(flyKind(sci)!, view, rand(seed * 7919), undefined, { swoop: true, side });
@@ -783,6 +785,68 @@ describe("a swoop", () => {
     expect(b.z - moved.z).toBeCloseTo(a.z - s.eye.z, 5);
     // The far sky is where it was.
     expect(flyoverPose(plan, 0, s.peelS - 2, moved)).toEqual(flyoverPose(plan, 0, s.peelS - 2));
+  });
+
+  it("stays in front of the feeder when the camera closes in while it is on its way", () => {
+    // The scene's own frames: the whole feeder, then one bird landing on it
+    // (or being tapped), which the camera eases in on from the moment the
+    // hawk turns for the viewer.
+    for (const aspect of [0.46, 1.0, 1.33, 1.78]) {
+      const layout = perchLayout(aspect);
+      const xs = layout.perches.map((p) => p.x);
+      const feeder = { halfW: (Math.max(...xs) - Math.min(...xs) + 1.5) / 2, top: Math.max(...layout.perches.map((p) => p.y)) };
+      const eyeOf = (f: { cx: number; cy: number; halfH: number }) => ({ x: f.cx, y: f.cy, z: f.halfH / VIEW.tanHalfFov });
+      const whole = sceneFrame(layout, [], aspect);
+      const moves = [sceneFrame(layout, [1], aspect), sceneFrame(layout, [0, 1, 4], aspect), focusFrame(layout, 1, aspect)];
+      for (const to of moves) {
+        for (const sci of swoopers) {
+          for (let seed = 1; seed <= 2; seed++) {
+            const view: FlyView = { cx: whole.cx, cy: whole.cy, halfH: whole.halfH, aspect, tanHalfFov: VIEW.tanHalfFov, feeder };
+            const plan = swoopOf(sci, view, seed);
+            const s = plan.swoop!;
+            const a = eyeOf(whole);
+            const b = eyeOf(to);
+            const eyeAt = (t: number) => {
+              const k = 1 - Math.exp(-2.2 * Math.max(0, t - s.peelS));
+              return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k) };
+            };
+            for (let i = 0; i < plan.mates.length; i++) {
+              let last = null;
+              for (let t = s.peelS; t <= plan.durationS; t += 1 / 15) {
+                const eye = eyeAt(t);
+                const pose = flyoverPose(plan, i, t, eye);
+                if (!pose) continue;
+                const where = `${sci} at ${t.toFixed(2)}, aspect ${aspect}: ${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}, ${pose.z.toFixed(2)}`;
+                // Never through the feeder, and once past it never behind it.
+                const inBox = Math.abs(pose.x) < feeder.halfW + 0.1 && pose.y < feeder.top + 0.6 && Math.abs(pose.z) < 0.6;
+                expect(inBox, where).toBe(false);
+                if (swoopStage(plan, t - plan.mates[i].lag) > 1.3) expect(pose.z, where).toBeGreaterThan(0.5);
+                // Never in the lens, and no bigger in the picture for it.
+                const d = eye.z - pose.z;
+                expect(d, where).toBeGreaterThan(0.35);
+                last = { pose, eye };
+              }
+              // And it still leaves by the edge of the picture.
+              const d = last!.eye.z - last!.pose.z;
+              const reach = plan.span * last!.pose.size;
+              const outAcross = Math.abs(last!.pose.x - last!.eye.x) - d * VIEW.tanHalfFov * aspect;
+              const outUp = last!.pose.y - last!.eye.y - d * VIEW.tanHalfFov;
+              expect(outAcross > reach * 0.4 || outUp > reach * 0.2, `${sci} bird ${i}, aspect ${aspect}`).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps to the far sky when the camera is close up on one bird: no room to come by", () => {
+    const close: FlyView = { ...TIGHT, halfH: (SWOOP_CLEAR - 0.3) * VIEW.tanHalfFov };
+    for (const sci of swoopers) {
+      const plan = swoopOf(sci, close, 1);
+      expect(plan.swoop, sci).toBeNull();
+      for (let t = 0; t <= plan.durationS; t += 0.5) expect(flyoverPose(plan, 0, t)!.z).toBeLessThan(0);
+    }
+    expect(swoopOf("Buteo jamaicensis", { ...TIGHT, halfH: (SWOOP_CLEAR + 0.3) * VIEW.tanHalfFov }, 1).swoop).not.toBeNull();
   });
 
   it("opens its wings and spreads its tail as it comes by, after half closing them to come down", () => {

@@ -350,6 +350,8 @@ type Flier = {
   tail: THREE.Object3D;
   wings: [THREE.Object3D, THREE.Object3D, THREE.Object3D, THREE.Object3D];
   materials: THREE.Material[];
+  /** A swooping bird's own share of the front light (#905), or null. */
+  front: { value: THREE.Color } | null;
 };
 
 /** A pass: one species crossing the sky, alone or as a flock. */
@@ -385,8 +387,6 @@ type Pass = {
   label: HTMLDivElement;
   /** Its name has been shown: the label fades once the leader is gone. */
   seen: boolean;
-  /** A swoop's own share of the front light (#905), or null. */
-  front: { value: THREE.Color } | null;
 };
 
 type Parts = {
@@ -1488,13 +1488,14 @@ export class FeederStage {
       opts,
     );
     const look = speciesLook(bird.species_sci);
-    // A bird that comes close (#905) is lit as it comes by the lamp that
-    // lights the birds at the feeder, which one far off never is.
-    const rim: Rim = plan.swoop
-      ? { color: this.rim.color, strength: this.rim.strength, front: { value: new THREE.Color(0, 0, 0) } }
-      : this.farRim;
     const birds: Flier[] = plan.mates.map(() => {
       const model = source.clone(true);
+      // A bird that comes close (#905) is lit as it comes by the lamp that
+      // lights the birds at the feeder, which one far off never is: each
+      // bird of a flock by its own, since they come one behind another.
+      const rim: Rim = plan.swoop
+        ? { color: this.rim.color, strength: this.rim.strength, front: { value: new THREE.Color(0, 0, 0) } }
+        : this.farRim;
       const materials = dressBird(model, look.colors, rim);
       // The long neck is painted from the region the species names.
       const neck = materials.find((m) => m.name === "neck") as THREE.MeshLambertMaterial | undefined;
@@ -1527,6 +1528,7 @@ export class FeederStage {
         tail: part("tail"),
         wings: [part("wing_L_1"), part("wing_L_2"), part("wing_R_1"), part("wing_R_2")],
         materials,
+        front: plan.swoop ? (rim.front ?? null) : null,
       };
     });
     const label = document.createElement("div");
@@ -1534,7 +1536,7 @@ export class FeederStage {
     label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
     // Heard again before the last pass is out of sight: that one goes on.
-    this.passes.push({ bird, plan, t: 0, birds, label, seen: false, front: rim.front ?? null });
+    this.passes.push({ bird, plan, t: 0, birds, label, seen: false });
     return plan;
   }
 
@@ -1793,8 +1795,10 @@ export class FeederStage {
         this.tmp.copy(p).project(this.camera);
         const cx = (this.tmp.x * 0.5 + 0.5) * this.width;
         const cy = (-this.tmp.y * 0.5 + 0.5) * this.height;
-        this.tmp.set(p.x + pass.plan.span / 2, p.y, p.z).project(this.camera);
-        const r = Math.abs((this.tmp.x * 0.5 + 0.5) * this.width - cx);
+        // Half its wings as drawn; one sweeping past the lens (#905) is
+        // not most of the screen to the finger.
+        this.tmp.set(p.x + f.root.scale.x / 2, p.y, p.z).project(this.camera);
+        const r = Math.min(Math.abs((this.tmp.x * 0.5 + 0.5) * this.width - cx), Math.min(this.width, this.height) * 0.2);
         targets.push({ id: String(i), x: cx, y: cy, r: Math.max(r, TAP_MIN_RADIUS * 1.4) });
       }
     });
@@ -1819,14 +1823,14 @@ export class FeederStage {
         this.endPass(pass);
         continue;
       }
-      // The front light reaches a bird coming close as it comes (#905):
-      // none of it in the far sky, all of it by the time it is beside the
-      // feeder.
-      if (pass.front) {
-        const near = Math.min(1, Math.max(0, swoopStage(pass.plan, pass.t)));
-        pass.front.value.copy(this.rim.front!.value).multiplyScalar(near * near);
-      }
       pass.birds.forEach((f, i) => {
+        // The front light reaches a bird coming close as it comes (#905):
+        // none of it in the far sky, all of it by the time it is beside
+        // the feeder.
+        if (f.front) {
+          const lit = Math.min(1, Math.max(0, swoopStage(pass.plan, pass.t - pass.plan.mates[i].lag)));
+          f.front.value.copy(this.rim.front!.value).multiplyScalar(lit * lit);
+        }
         const pose = flyoverPose(pass.plan, i, pass.t, this.camera.position);
         f.root.visible = pose !== null;
         if (!pose) return;

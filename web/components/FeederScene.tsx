@@ -633,13 +633,14 @@ export function FeederScene({
           if (debug) console.info("[feeder] sound clink", level.toFixed(2));
         },
         onFlownOver: (sci) => {
-          // A special visitor that flies over (#759, #803) crosses twice:
-          // its replay is about it alone, and one pass is soon over.
+          // A special visitor that flies over (#759, #803) crosses again,
+          // twice: its replay is about it alone, and one pass is soon over.
           if (mode === "replay" && special?.event.species_sci === sci && specialPasses < 2) {
             specialPasses++;
             const o = replayedOver.get(sci);
-            // Its second crossing is the close one (#905), if it flies one.
-            if (o) flyOver(o, specialPasses * 7919, !covered());
+            // Its second crossing is the close one (#905), if it flies one;
+            // the one after keeps to the far sky.
+            if (o) flyOver(o, specialPasses * 7919, specialPasses === 1 && !covered());
           }
         },
         onGone: (sci, overhead, plumage) => {
