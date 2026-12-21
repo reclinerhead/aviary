@@ -64,6 +64,7 @@ import {
   SUET_PERCH,
   nextSuetHold,
   perchAt,
+  lerpAngle,
   nextPhase,
   perchLayout,
   sceneFrame,
@@ -376,6 +377,42 @@ describe("replayCues", () => {
     const cues = replayCues(period(Array.from({ length: 80 }, (_, i) => at(i * 10))));
     expect(cues).toHaveLength(REPLAY_DEFAULTS.maxCues);
     expect(cues[0].event.ts).toBe(at(0).ts);
+  });
+});
+
+describe("lerpAngle", () => {
+  it("turns the short way round and answers within half a turn of zero", () => {
+    expect(lerpAngle(0.2, 1, 0.5)).toBeCloseTo(0.6);
+    expect(lerpAngle(1, 0.2, 1)).toBeCloseTo(0.2);
+    // Across the back: from 3 to -3 is a quarter of a radian on, not six back.
+    expect(lerpAngle(3, -3, 0.5)).toBeCloseTo(3 + (Math.PI * 2 - 6) / 2);
+    expect(lerpAngle(3, -3, 1)).toBeCloseTo(-3);
+    for (const a of [-9, -4, -3, -1, 0, 2, 3.1, 5, 11]) {
+      for (const b of [-7, -3.1, -0.95, 0, 0.95, 1.32, 3, 8]) {
+        for (const t of [0, 0.3, 1]) {
+          const to = lerpAngle(a, b, t);
+          expect(to, `${a} to ${b} by ${t}`).toBeGreaterThan(-Math.PI - 1e-9);
+          expect(to, `${a} to ${b} by ${t}`).toBeLessThanOrEqual(Math.PI + 1e-9);
+        }
+        // All the way is the same facing as `b`.
+        expect(Math.cos(lerpAngle(a, b, 1)), `${a} to ${b}`).toBeCloseTo(Math.cos(b));
+        expect(Math.sin(lerpAngle(a, b, 1)), `${a} to ${b}`).toBeCloseTo(Math.sin(b));
+      }
+    }
+  });
+
+  it("lands a bird on its perch's own facing, not a whole turn off it (#906)", () => {
+    // A perch faces 0.95 or -0.95. A bird that flies in past the viewer's
+    // shoulder is heading away and across, more than half a turn from that
+    // as the numbers read, and its landing flare ends on the perch's facing.
+    for (const [heading, facing] of [[-2.5, 0.95], [-3, 0.95], [2.5, -0.95], [3.1, -0.95]]) {
+      const landed = lerpAngle(heading, facing, 1);
+      expect(landed, `${heading} to ${facing}`).toBeCloseTo(facing);
+      // So the rule that turns a bird round with a hop leaves it be, and it
+      // can eat: the same side as its perch, and no turn left to make.
+      expect(Math.sign(landed)).toBe(Math.sign(facing));
+      expect(Math.abs(facing - landed)).toBeLessThan(0.8);
+    }
   });
 });
 
@@ -820,8 +857,8 @@ describe("speciesLook", () => {
     expect(plumageChoices(sci)).toEqual(["male", "female"]);
     expect(plumageWeights(sci)).toEqual([1, 1]);
     expect(speciesLook(sci, "male")).toEqual(male);
-    expect(male).toMatchObject({ paint: "downy-woodpecker-male.png", size: 0.9, crest: false });
-    expect(female).toMatchObject({ paint: "downy-woodpecker-female.png", size: 0.9, crest: false });
+    expect(male).toMatchObject({ paint: "downy-woodpecker-male.png", size: 0.8, crest: false });
+    expect(female).toMatchObject({ paint: "downy-woodpecker-female.png", size: 0.8, crest: false });
     // Only the red at the back of the crown tells them apart.
     const { nape, ...shared } = male.marks!;
     expect(nape).toBe("#d42a2a");
@@ -831,9 +868,10 @@ describe("speciesLook", () => {
     for (const other of DRESSED_SPECIES) {
       if (suetAppeal(other) === 2) expect(speciesLook(other).size, other).toBeGreaterThanOrEqual(male.size!);
     }
-    // A titmouse's size, and well under the Hairy Woodpecker it is taken for.
-    expect(male.size).toBe(speciesLook("Baeolophus bicolor").size);
-    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeLessThanOrEqual(0.75);
+    // Two thirds the size of the Hairy Woodpecker it is taken for and of the
+    // Red-bellied, as 16 cm is of 24 cm (#904).
+    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeCloseTo(2 / 3);
+    expect(male.size! / speciesLook("Melanerpes carolinus").size!).toBeCloseTo(2 / 3);
   });
 
   it("paints a male and a female Hairy Woodpecker, the Downy's twin at the Red-bellied's size", () => {
