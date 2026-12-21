@@ -366,7 +366,7 @@ export const DRESSED_SPECIES: readonly string[] = LOOK_ENTRIES.map((e) => e.spec
 //
 // `neck` is the region a long neck is painted from (the models' own `neck`
 // material): the black of a Canada Goose's crown, a swan's white throat.
-export type FlyShape = "hawk" | "falcon" | "owl" | "goose" | "crane" | "heron";
+export type FlyShape = "hawk" | "falcon" | "owl" | "goose" | "crane" | "heron" | "accipiter";
 export type FlyStyle = "soar" | "dash" | "glide" | "skein" | "line" | "flap" | "dart";
 
 /** How a soaring bird carries itself (#905): a buteo circles on wings
@@ -449,6 +449,10 @@ const FLY_KINDS: Readonly<Record<string, FlyKind>> = {
   // Shorebirds and the kingfisher, calling as they go over.
   ...Object.fromEntries(SHOREBIRDS.map((genus) => [genus, fly("falcon", "dash", 1.0, [1, 4])])),
   Megaceryle: fly("falcon", "dash", 1.2),
+  // A species with a model of its own (#909): the Cooper's Hawk is the
+  // accipiter, long-tailed and painted, flown in its genus' manner. Its
+  // genus keeps the plain hawk.
+  Accipiter_cooperii: { ...soar(1.7, "accipiter"), shape: "accipiter" },
 };
 
 /** How a species crosses the sky, or null for a bird that comes to the
@@ -460,7 +464,19 @@ export function flyKind(species_sci: string): FlyKind | null {
 }
 
 /** The shapes, for the stage's models. */
-export const FLY_SHAPES: readonly FlyShape[] = ["hawk", "falcon", "owl", "goose", "crane", "heron"];
+export const FLY_SHAPES: readonly FlyShape[] = ["hawk", "falcon", "owl", "goose", "crane", "heron", "accipiter"];
+
+/** The shapes painted all over from an atlas of their own (#909), where the
+ * other fliers are dressed in flat colours. Their species may be on the
+ * paint list; no other flier's may. */
+export const PAINTED_SHAPES: readonly FlyShape[] = ["accipiter"];
+
+/** Whether a species' painting is laid out for the songbird. One made for a
+ * model of its own (a painted flier) fits no other model, so a scene that
+ * draws every species on the songbird leaves it in its flat colours. */
+export function paintFitsSongbird(species_sci: string): boolean {
+  return !groundKind(species_sci) && !flyKind(species_sci);
+}
 
 // --- The bird on a species page (#812) ----------------------------------------
 

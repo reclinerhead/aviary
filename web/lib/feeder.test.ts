@@ -115,7 +115,9 @@ import {
   LOOK_ENTRIES,
   PAINTS,
   PAINT_FILES,
+  PAINTED_SHAPES,
   flyKind,
+  paintFitsSongbird,
   groundKind,
   wingEdgeColor,
   suetAppeal,
@@ -665,9 +667,13 @@ describe("the paint list (#867)", () => {
     expect(PAINT_FILES.length).toBeGreaterThan(0);
     for (const species of PAINTS.keys()) {
       expect(DRESSED_SPECIES, species).toContain(species);
-      // The paint is laid out for the songbird, not the walkers' or fliers' models.
+      // The paint is laid out for the songbird, not the walkers' models, and
+      // not the plain fliers': a flier is painted only on a model of its own
+      // (#909), whose painting then fits no other bird.
       expect(groundKind(species), species).toBeNull();
-      expect(flyKind(species), species).toBeNull();
+      const fly = flyKind(species);
+      if (fly) expect(PAINTED_SHAPES, species).toContain(fly.shape);
+      expect(paintFitsSongbird(species), species).toBe(fly === null);
     }
     for (const [sci, row] of Object.entries(paintTable)) {
       if (typeof row === "string") continue;

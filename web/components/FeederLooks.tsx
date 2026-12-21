@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { cloneBird } from "@/lib/songbird";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MODEL_URL, dressBird, loadPlumages, plumageFor, poseAtRest, type Rim } from "@/components/feederStage";
-import { LOOK_ENTRIES, PLAIN_LOOK, REGIONS, lookFrom, type LookEntry, type SpeciesLook } from "@/lib/feederSpecies";
+import { LOOK_ENTRIES, PLAIN_LOOK, REGIONS, lookFrom, paintFitsSongbird, type LookEntry, type SpeciesLook } from "@/lib/feederSpecies";
 
 const SHOT_W = 300;
 const SHOT_H = 240;
@@ -49,7 +49,10 @@ function drawLooks(
       for (const { key, look } of looks) {
         if (dead) break;
         const bird = cloneBird(model, key);
-        const materials = dressBird(bird, look.colors, rim, look.marks, plumageFor(look, plumages));
+        // Every species is drawn on the songbird here, and a painting made
+        // for a model of its own (#909, the Cooper's Hawk) does not fit it.
+        const paint = paintFitsSongbird(key) ? plumageFor(look, plumages) : undefined;
+        const materials = dressBird(bird, look.colors, rim, look.marks, paint);
         poseAtRest(bird, Boolean(look.crest));
         const root = new THREE.Group();
         root.add(bird);
