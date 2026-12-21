@@ -209,5 +209,51 @@
     }
   },
   "Poecile atricapillus": "black-capped-chickadee.png",
-  "Sitta carolinensis": "white-breasted-nuthatch.png"
+  "Sitta carolinensis": "white-breasted-nuthatch.png",
+  "Spinus tristis": {
+    "forms": {
+      "Breeding Male": {
+        "paint": "american-goldfinch-breeding.png",
+        "weight": 1
+      },
+      "Male": {
+        "paint": "american-goldfinch-male.png",
+        "weight": 1,
+        "colors": {
+          "back": "#99826a",
+          "breast": "#ceb28a",
+          "belly": "#f1e7d7",
+          "crown": "#ac914d",
+          "cheek": "#e2c364",
+          "throat": "#ead570",
+          "beak": "#897168",
+          "crest": "#ac914d",
+          "wing": "#29272a",
+          "tail": "#302c2b"
+        },
+        "marks": {
+          "forehead": null
+        }
+      },
+      "Female": {
+        "paint": "american-goldfinch-female.png",
+        "weight": 2,
+        "colors": {
+          "back": "#9f994d",
+          "breast": "#edd857",
+          "belly": "#f4e8ac",
+          "crown": "#b8aa48",
+          "cheek": "#dbc64f",
+          "throat": "#f4da37",
+          "beak": "#e89046",
+          "crest": "#b8aa48",
+          "wing": "#343033",
+          "tail": "#393432"
+        },
+        "marks": {
+          "forehead": null
+        }
+      }
+    }
+  }
 }

@@ -1,7 +1,7 @@
 import { CHICKADEE, shapeChickadee } from "./chickadee";
 import { FLICKER, JUNCO, PILEATED } from "./feederSpecies";
 import { shapeWoodpecker, woodpeckerPose, wrapBreast } from "./woodpecker";
-import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D } from "three";
+import { BufferGeometry, Float32BufferAttribute, MathUtils, Mesh, type Object3D } from "three";
 import { shapeJunco } from "./junco";
 
 // Three staggered rows of narrow vanes sharing a single material and
@@ -118,6 +118,7 @@ function pileatedCrest() {
   return geometry;
 }
 
+const GOLDFINCH = "Spinus tristis";
 const HOUSE_FINCH = "Haemorhous mexicanus";
 const HOUSE_SPARROW = "Passer domesticus";
 let tuft: BufferGeometry | undefined;
@@ -177,6 +178,51 @@ function shapeFinchTail(model: Object3D) {
   }
 }
 
+const goldfinchHeads = new WeakMap<BufferGeometry, BufferGeometry>();
+
+// Carry the cheek down into the breast, straightening the slope below
+// the bill. Leave the eyes, gape and crown where they were painted.
+function goldfinchThroat(source: BufferGeometry) {
+  const cached = goldfinchHeads.get(source);
+  if (cached) return cached;
+  const g = source.clone();
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i), z = p.getZ(i);
+    const low = 1 - MathUtils.smoothstep(y, -0.05, 0.08);
+    p.setXYZ(i, p.getX(i) * (1 + 0.16 * low), y - 0.064 * low, z - 0.028 * low);
+  }
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  goldfinchHeads.set(source, g);
+  return g;
+}
+
+// Lift the shoulders clear of the flanks and bring the breast up under
+// the Goldfinch's small, round head. Both bill halves pivot at the gape.
+function shapeGoldfinch(model: Object3D) {
+  for (const part of model.getObjectByName("body")?.children ?? []) {
+    if (part.name === "wing_L_1" || part.name === "wing_R_1") part.position.y += 0.036;
+    if (part instanceof Mesh) {
+      part.scale.z = 1.035;
+      part.position.z += 0.02;
+    }
+  }
+  const head = model.getObjectByName("head");
+  if (!head) return;
+  head.position.y += 0.028;
+  head.position.z -= 0.018;
+  head.scale.setScalar(0.9);
+  for (const part of head.children) {
+    if (part.name === "beak_upper" || part.name === "beak_lower") part.scale.set(1.24, 1.28, 0.88);
+    if (!(part instanceof Mesh)) continue;
+    if (["cheek", "throat"].includes(part.material.name)) {
+      part.geometry = goldfinchThroat(part.geometry);
+    }
+    if (part.material.name === "glint") part.scale.set(0.98, 0.99, 0.99);
+  }
+}
+
 // A low crown and a full breast that reaches the chin. Cover the upper
 // legs with the belly, leaving the toes planted on the perch.
 function shapeHouseSparrow(model: Object3D) {
@@ -211,9 +257,10 @@ export function cloneBird(source: Object3D, species: string): Object3D {
   const model = source.clone(true);
   const woodpecker = woodpeckerPose(species);
   if (woodpecker) shapeWoodpecker(model, species);
-  if (species === HOUSE_FINCH) shapeFinchTail(model);
+  const finch = species === HOUSE_FINCH || species === GOLDFINCH;
+  if (finch) shapeFinchTail(model);
   if (species === CHICKADEE) shapeChickadee(model);
-  const wrapped = species === HOUSE_FINCH || species === HOUSE_SPARROW;
+  const wrapped = finch || species === HOUSE_SPARROW;
   if (species === JUNCO || woodpecker || wrapped) {
     for (const name of ["beak_upper", "beak_lower"]) {
       const bill = model.getObjectByName(name);
@@ -239,6 +286,7 @@ export function cloneBird(source: Object3D, species: string): Object3D {
       head.position.z -= 0.012;
       head.scale.set(1.08, 1.12, 1.02);
     }
+    if (species === GOLDFINCH) shapeGoldfinch(model);
     if (species === HOUSE_SPARROW) shapeHouseSparrow(model);
     if (species === JUNCO) shapeJunco(model);
   }

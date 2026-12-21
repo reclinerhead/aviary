@@ -5630,7 +5630,7 @@
     {
       "species_sci": "Spinus tristis",
       "species_common": "American Goldfinch",
-      "source": "generated",
+      "source": "hand",
       "model": "anthropic/claude-opus-5.5",
       "generated": "2026-12-17",
       "basis": "portrait+description",
@@ -5638,24 +5638,23 @@
       "crest": false,
       "size": 0.85,
       "colors": {
-        "back": "#ece02a",
-        "breast": "#f3e623",
-        "belly": "#efe33a",
-        "crown": "#f0e228",
-        "cheek": "#f0e228",
-        "throat": "#f3e623",
+        "back": "#f3d825",
+        "breast": "#ffdf10",
+        "belly": "#ffe84a",
+        "crown": "#ffe122",
+        "cheek": "#ffe52f",
+        "throat": "#ffe21c",
         "eye": "#1c1b1e",
-        "beak": "#e9a64c",
-        "crest": "#f0e228",
-        "wing": "#1c1b1e",
+        "beak": "#f69539",
+        "crest": "#ffe122",
+        "wing": "#191921",
         "wingtip": "#1c1b1e",
-        "tail": "#1c1b1e",
-        "tailtip": "#1c1b1e",
-        "leg": "#c9a08e"
+        "tail": "#212028",
+        "tailtip": "#ede8d9",
+        "leg": "#b57e6a"
       },
       "marks": {
-        "forehead": "#1c1b1e",
-        "wingbars": "#f3f1ea"
+        "forehead": "#1c1b1e"
       }
     },
     {
