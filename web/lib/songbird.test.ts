@@ -425,8 +425,9 @@ describe("painted woodpeckers", () => {
     }
     expect(hairy.getObjectByName("tail")!.scale.z).toBe(1);
 
-    // Bill tip to tail tip as drawn, it is half as long again as the Downy
-    // and as long as the Red-bellied, as in life.
+    // Bill tip to tail tip as drawn, it is as long as the Red-bellied, as in
+    // life. The Downy is two thirds of its size (#904), so with the long
+    // bill it is about 1.7 times the Downy.
     const drawn = (bird: Object3D, species: string) => {
       bird.updateWorldMatrix(true, true);
       const box = new Box3();
@@ -438,8 +439,8 @@ describe("painted woodpeckers", () => {
       return (box.max.z - box.min.z) * speciesLook(species).size!;
     };
     const length = drawn(hairy, HAIRY);
-    expect(length / drawn(downy, DOWNY)).toBeGreaterThan(1.45);
-    expect(length / drawn(downy, DOWNY)).toBeLessThan(1.55);
+    expect(length / drawn(downy, DOWNY)).toBeGreaterThan(1.6);
+    expect(length / drawn(downy, DOWNY)).toBeLessThan(1.8);
     expect(length / drawn(barred, RED_BELLIED)).toBeGreaterThan(0.98);
     expect(length / drawn(barred, RED_BELLIED)).toBeLessThan(1.03);
 

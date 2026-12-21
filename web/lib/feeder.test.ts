@@ -820,8 +820,8 @@ describe("speciesLook", () => {
     expect(plumageChoices(sci)).toEqual(["male", "female"]);
     expect(plumageWeights(sci)).toEqual([1, 1]);
     expect(speciesLook(sci, "male")).toEqual(male);
-    expect(male).toMatchObject({ paint: "downy-woodpecker-male.png", size: 0.9, crest: false });
-    expect(female).toMatchObject({ paint: "downy-woodpecker-female.png", size: 0.9, crest: false });
+    expect(male).toMatchObject({ paint: "downy-woodpecker-male.png", size: 0.8, crest: false });
+    expect(female).toMatchObject({ paint: "downy-woodpecker-female.png", size: 0.8, crest: false });
     // Only the red at the back of the crown tells them apart.
     const { nape, ...shared } = male.marks!;
     expect(nape).toBe("#d42a2a");
@@ -831,9 +831,10 @@ describe("speciesLook", () => {
     for (const other of DRESSED_SPECIES) {
       if (suetAppeal(other) === 2) expect(speciesLook(other).size, other).toBeGreaterThanOrEqual(male.size!);
     }
-    // A titmouse's size, and well under the Hairy Woodpecker it is taken for.
-    expect(male.size).toBe(speciesLook("Baeolophus bicolor").size);
-    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeLessThanOrEqual(0.75);
+    // Two thirds the size of the Hairy Woodpecker it is taken for and of the
+    // Red-bellied, as 16 cm is of 24 cm (#904).
+    expect(male.size! / speciesLook("Dryobates villosus").size!).toBeCloseTo(2 / 3);
+    expect(male.size! / speciesLook("Melanerpes carolinus").size!).toBeCloseTo(2 / 3);
   });
 
   it("paints a male and a female Hairy Woodpecker, the Downy's twin at the Red-bellied's size", () => {
