@@ -48,11 +48,18 @@ const BUTTON_ZOOM_PX = 200;
 /** The big panel grows from the rail, and shrinks back, in this long. */
 const GROW_MS = 280;
 const GROW_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+/** A click outside the panel this soon after it opened is the second half
+ * of a double click on Enlarge, not a wish to close it. */
+const OPEN_GUARD_MS = 500;
+const SCROLL_KEYS = ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
 // 48 px targets (#917): the page's visitors include older ones. Three of
 // them share a narrow rail (a tablet on its side) by giving up a little
 // width each, and wrap before they would crowd their words.
-const ACTION = "stamp pointer-events-auto min-h-12 max-w-28 grow basis-24 whitespace-nowrap rounded border border-linebright bg-[#101b16]/90 px-1 text-[10px] text-ink enabled:hover:bg-panel-2";
+// Their lettering is a little larger in the big panel, where there is room.
+const ACTION_BASE = "stamp pointer-events-auto min-h-12 grow whitespace-nowrap rounded border border-linebright bg-[#101b16]/90 px-1 text-ink enabled:hover:bg-panel-2";
+const ACTION_RAIL = `${ACTION_BASE} max-w-28 basis-24 text-[10px]`;
+const ACTION_BIG = `${ACTION_BASE} max-w-36 basis-32 text-xs`;
 const TOOL = "stamp min-h-12 min-w-12 whitespace-nowrap rounded border border-linebright bg-[#101b16]/90 px-3 text-xs text-ink enabled:hover:bg-panel-2";
 const ZOOM = "min-h-12 min-w-12 rounded border border-linebright bg-[#101b16]/90 text-2xl leading-none text-ink enabled:hover:bg-panel-2";
 
@@ -61,7 +68,7 @@ const ZOOM = "min-h-12 min-w-12 rounded border border-linebright bg-[#101b16]/90
  * the drawing buffer each way); the whole box is then scaled evenly, so
  * the bird is never stretched, by the amount that draws the bird as large
  * as the rail does, and clipped to the rail's rectangle. Both ends meet
- * the rail's own picture, and only the compositor works in between.
+ * the bird as the rail draws it, and only the compositor works in between.
  * Nothing, and no animations, for a viewer who asked for reduced motion. */
 function grow(
   stage: BirdStage | null,
@@ -98,6 +105,13 @@ function grow(
   const timing: KeyframeAnimationOptions = { duration: GROW_MS, easing: GROW_EASE, fill: back ? "forwards" : "none" };
   const moves = [el.animate(back ? [full, small] : [small, full], timing)];
   if (veil) moves.push(veil.animate(back ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 1 }], timing));
+  // The buttons and the plumage choice would be shrunk past reading with
+  // the picture: they come in once it is nearly its full size, and are
+  // gone before it has shrunk far.
+  const fade = back
+    ? [{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }]
+    : [{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }];
+  for (const part of el.querySelectorAll("[data-grow-fade]")) moves.push(part.animate(fade, timing));
   return moves;
 }
 
@@ -268,12 +282,24 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
     return () => clearInterval(timer);
   }, [state, landed]);
 
+  const growing = useRef<Animation[]>([]);
   const shrinking = useRef<Animation[]>([]);
+  const openedAt = useRef(0);
   const toggleH = choices ? 48 : 0;
   const close = () => {
     if (shrinking.current.length) return;
     setHelp(false);
-    const moves = grow(stage.current, box.current, canvas.current, slot.current, veil.current, toggleH, true);
+    // Closed while still growing: the same animations run back from where
+    // they have got to, and hold their first frame until the box is home.
+    const coming = growing.current.filter((a) => a.playState === "running");
+    growing.current = [];
+    for (const a of coming) {
+      a.effect?.updateTiming({ fill: "both" });
+      a.reverse();
+    }
+    const moves = coming.length
+      ? coming
+      : grow(stage.current, box.current, canvas.current, slot.current, veil.current, toggleH, true);
     if (!moves.length) return setOpen(false);
     shrinking.current = moves;
     moves[0].finished.then(() => setOpen(false), () => undefined);
@@ -293,11 +319,13 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
     if (s) s.keepTurn = open;
     if (open) {
       wasOpen.current = true;
-      grow(s, box.current, canvas.current, slot.current, veil.current, toggleH, false);
+      openedAt.current = performance.now();
+      growing.current = grow(s, box.current, canvas.current, slot.current, veil.current, toggleH, false);
       closeButton.current?.focus({ preventScroll: true });
     } else if (wasOpen.current) {
       wasOpen.current = false;
-      for (const a of shrinking.current) a.cancel();
+      for (const a of [...growing.current, ...shrinking.current]) a.cancel();
+      growing.current = [];
       shrinking.current = [];
       s?.hold(false);
       (enlargeButton.current ?? canvas.current)?.focus({ preventScroll: true });
@@ -306,15 +334,30 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
 
   // Escape closes it, and the page behind neither scrolls nor moves: there
   // is nothing to scroll inside the panel, so every wheel and finger move
-  // is swallowed (the canvas has already taken its own for the zoom).
+  // is swallowed (the canvas has already taken its own for the zoom), and
+  // so are the keys that scroll.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      shut.current();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        shut.current();
+        return;
+      }
+      // The keys that scroll a page do nothing, wherever the focus is (a
+      // click on the foot's words leaves it on the page itself); the
+      // canvas has already taken its arrows by now.
+      if (SCROLL_KEYS.includes(e.key) || (e.key === " " && !(e.target instanceof HTMLButtonElement))) e.preventDefault();
+      // Tab from outside the panel comes back into it.
+      if (e.key === "Tab" && !box.current?.contains(document.activeElement)) {
+        e.preventDefault();
+        closeButton.current?.focus({ preventScroll: true });
+      }
     };
-    const hold = (e: Event) => e.preventDefault();
+    // A wheel with ctrl held is the browser's own zoom: left alone.
+    const hold = (e: Event) => {
+      if (!(e instanceof WheelEvent && e.ctrlKey)) e.preventDefault();
+    };
     document.addEventListener("keydown", onKey);
     document.addEventListener("wheel", hold, { passive: false });
     document.addEventListener("touchmove", hold, { passive: false });
@@ -423,21 +466,15 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
   // A double click puts the zoom back; the turn too in the big panel,
   // where nothing else would (in the rail it eases back by itself).
   const onDouble = () => (open ? reset() : stage.current?.zoomTo(1));
-  // The big panel is a modal dialog: Tab stays inside it, and the keys
-  // that would scroll the page behind do nothing.
+  // The big panel is a modal dialog: Tab stays inside it.
   const onPanelKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!open) return;
-    if (e.key === "Tab") {
-      const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("canvas, button:not(:disabled)")];
-      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
-      if (stops.length && (document.activeElement === edge || !e.currentTarget.contains(document.activeElement))) {
-        e.preventDefault();
-        (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
-      }
-      return;
+    if (!open || e.key !== "Tab") return;
+    const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("canvas, button:not(:disabled)")];
+    const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (stops.length && document.activeElement === edge) {
+      e.preventDefault();
+      (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
     }
-    const scrolls = ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-    if (scrolls.includes(e.key) || (e.key === " " && !(e.target instanceof HTMLButtonElement))) e.preventDefault();
   };
   const onKey = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const s = stage.current;
@@ -461,6 +498,7 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
     s.turnTo(dragTurn(s.turn, move[0], move[1], w, limits));
   };
 
+  const ACTION = open ? ACTION_BIG : ACTION_RAIL;
   const fold = open && !!view && view.h < HELP_FOLD_H;
   const howTo = (
     <>
@@ -481,7 +519,17 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
 
   return (
     <div ref={slot} className="relative h-full w-full">
-      {open && <div ref={veil} aria-hidden="true" className="fixed inset-0 z-50 bg-bg/70" onClick={close} />}
+      {open && (
+        <div
+          ref={veil}
+          aria-hidden="true"
+          className="fixed inset-0 z-50 bg-bg/70"
+          onClick={(e) => {
+            if (e.detail > 1 || performance.now() - openedAt.current < OPEN_GUARD_MS) return;
+            close();
+          }}
+        />
+      )}
       <div
         ref={box}
         role={open ? "dialog" : undefined}
@@ -518,7 +566,10 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
             } ${state === "ready" ? "opacity-100" : "opacity-0"}`}
           />
           {state === "ready" && (
-            <div className={`pointer-events-none absolute flex flex-wrap justify-end gap-2 ${open ? "inset-x-2 top-2" : "inset-x-1 top-0"}`}>
+            <div
+              data-grow-fade
+              className={`pointer-events-none absolute flex flex-wrap justify-end gap-2 ${open ? "inset-x-2 top-2" : "inset-x-1 top-0"}`}
+            >
               <button
                 type="button"
                 className={`${ACTION} disabled:opacity-50 data-[singing=true]:border-led data-[singing=true]:text-led`}
@@ -560,7 +611,7 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
             </div>
           )}
           {state === "ready" && choices && (
-            <div role="group" aria-label="Plumage" className="absolute inset-x-2 bottom-1 mx-auto flex max-w-75 rounded border border-linebright bg-[#101b16]/95 p-0.5">
+            <div role="group" aria-label="Plumage" data-grow-fade className="absolute inset-x-2 bottom-1 mx-auto flex max-w-75 rounded border border-linebright bg-[#101b16]/95 p-0.5">
               {choices.map((choice) => (
                 <button
                   type="button"
@@ -589,7 +640,7 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
           {/* On a short window the instructions wait behind "How to use",
               and open over the bird only while they are asked for. */}
           {fold && help && (
-            <div id="species-bird-help" className="absolute inset-x-2 bottom-2 space-y-1 rounded border border-linebright bg-panel p-3 text-base leading-snug text-ink">
+            <div id="species-bird-help" className={`absolute inset-x-2 ${choices ? "bottom-14" : "bottom-2"} space-y-1 rounded border border-linebright bg-panel p-3 text-base leading-snug text-ink`}>
               {howTo}
             </div>
           )}
@@ -597,7 +648,7 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
         {/* The big panel's foot (#917): how to play with it, in plain
             words and always showing, and buttons for the same things. */}
         {open && (
-          <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 border-t border-line px-4 py-3">
+          <div data-grow-fade className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 border-t border-line px-4 py-3">
             {!fold && <div className="min-w-0 flex-1 basis-96 space-y-1 text-base leading-snug text-ink">{howTo}</div>}
             <div className="flex gap-2">
               {fold && (

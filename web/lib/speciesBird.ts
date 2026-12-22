@@ -238,33 +238,54 @@ export function fitBox(
 }
 
 /** The bird's box as a camera tipped `tilt` radians above (or below) level
- * sees it: from overhead its depth, a hawk's wings, stands where its
- * height did. */
+ * sees it. From overhead the bird's own turn spins it in the picture, so
+ * toward the pole its footprint counts as wide as it is long both across
+ * and up the picture: a hawk turned by hand keeps its wingtips. `off` is
+ * how far the box's middle stands from the upright it turns about (a
+ * goose's neck reaches further forward than its tail does back). */
 export function tippedBox(
   half: { w: number; h: number; d: number },
   tilt: number,
+  off = 0,
 ): { w: number; h: number; d: number } {
   const c = Math.abs(Math.cos(tilt));
   const s = Math.abs(Math.sin(tilt));
-  return { w: half.w, h: half.h * c + half.d * s, d: half.h * s + half.d * c };
+  const reach = Math.max(half.w, half.d) + off;
+  return { w: half.w + (reach - half.w) * s, h: half.h * c + reach * s, d: half.h * s + half.d * c };
 }
+
+/** A flier's wingtips rise and fall with its beat by up to this share of
+ * its half span: room kept clear above and below it. */
+export const BEAT_ROOM = 0.5;
 
 /** How far back to stand with the view tipped to `tilt` (#917): where
  * `fitBox` puts it while the view rests, so the resting picture is as it
  * always was, moving by even shares of the way to the pole out to where
  * the tipped bird is held whole, so a hawk seen from straight below keeps
- * its wingtips. Never closer than the resting picture. */
+ * its wingtips. Never closer than the resting picture. A bird that beats
+ * its wings (`beat`, the rise of a wingtip) is also never so close that a
+ * short, wide picture cuts the beat off; a tall picture, the rail's, is
+ * held by the bird's width and stays as it was. */
 export function fitTipped(
   half: { w: number; h: number; d: number },
   fovDeg: number,
   aspect: number,
   restTilt: number,
   tilt: number,
+  beat = 0,
+  off = 0,
 ): number {
   const base = fitBox(half, fovDeg, aspect);
-  const whole = fitBox(tippedBox(half, tilt), fovDeg, aspect);
+  const whole = fitBox(tippedBox(half, tilt, off), fovDeg, aspect);
   const way = tilt >= restTilt ? (tilt - restTilt) / (POLE - restTilt) : (restTilt - tilt) / (POLE + restTilt);
-  return base + Math.max(0, whole - base) * Math.min(1, Math.max(0, way));
+  const tipped = base + Math.max(0, whole - base) * Math.min(1, Math.max(0, way));
+  if (beat <= 0) return tipped;
+  // The beat is up and down the bird, so it shows most from level and not
+  // at all from overhead.
+  const c = Math.abs(Math.cos(tilt));
+  const s = Math.abs(Math.sin(tilt));
+  const tall = (half.h + beat) * c + half.d * s;
+  return Math.max(tipped, tall / Math.tan((fovDeg * Math.PI) / 360) + half.h * s + half.d * c);
 }
 
 // --- Enlarged (#917) ----------------------------------------------------------------

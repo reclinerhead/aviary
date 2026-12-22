@@ -20,6 +20,7 @@ import {
   dragTurn,
   entranceAt,
   entrancePlan,
+  BEAT_ROOM,
   entranceSide,
   fitBox,
   fitTipped,
@@ -265,6 +266,31 @@ describe("fitTipped (#917)", () => {
 
   it("stays put in a tall picture, where the width is what holds the bird", () => {
     expect(fitTipped(hawk, 24, 0.5, RESTING_TILT.flier, -POLE)).toBeCloseTo(fitBox(hawk, 24, 0.5), 1);
+  });
+
+  it("counts the footprint as round from overhead, where a turn spins the bird in the picture", () => {
+    const long = { w: 0.3, h: 0.2, d: 0.9 };
+    const above = tippedBox(long, POLE);
+    expect(above.w).toBeGreaterThan(0.89);
+    expect(above.h).toBeGreaterThan(0.89);
+    // Level, it is the box itself.
+    expect(tippedBox(long, 0)).toEqual(long);
+    // A box that stands off the upright it turns about sweeps wider still.
+    expect(tippedBox(long, POLE, 0.2).h).toBeGreaterThan(above.h + 0.19);
+  });
+
+  it("keeps a wingbeat inside a short, wide picture and leaves a tall one alone", () => {
+    const beat = hawk.w * BEAT_ROOM;
+    const rest = RESTING_TILT.flier;
+    // The rail: the width holds the bird, with the beat's room to spare.
+    expect(fitTipped(hawk, 24, 0.74, rest, rest, beat)).toBe(fitBox(hawk, 24, 0.74));
+    // A short window's big panel: the beat would pass the top and bottom.
+    const wide = fitTipped(hawk, 24, 2.8, rest, rest, beat);
+    expect(wide).toBeGreaterThan(fitBox(hawk, 24, 2.8));
+    const tanV = Math.tan((24 * Math.PI) / 360);
+    expect((wide - hawk.d) * tanV).toBeGreaterThan((hawk.h + beat) * Math.cos(rest));
+    // From overhead the beat is toward the camera and asks for nothing.
+    expect(fitTipped(hawk, 24, 2.8, rest, POLE, beat)).toBe(fitTipped(hawk, 24, 2.8, rest, POLE));
   });
 });
 

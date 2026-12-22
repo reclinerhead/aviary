@@ -26,6 +26,7 @@ import { wingsAt } from "@/lib/feederFlyover";
 import { woodpeckerPose } from "@/lib/woodpecker";
 import { JUNCO, MARK_PREFIX, RED_BELLIED, birdShow, plumageChoices, speciesLook, type BirdShow, type SpeciesLook } from "@/lib/feederSpecies";
 import {
+  BEAT_ROOM,
   ENTRANCE_S,
   QUIET,
   RESTING_TILT,
@@ -411,14 +412,24 @@ export class BirdStage {
     this.aspect = width / height;
     // Old iPads have a fine screen and a slow GPU: never more than 2x, and
     // less for a very large picture (the enlarged panel, #917).
-    // Setting the ratio reallocates the drawing buffer: only when it changes.
-    const ratio = drawRatio(width, height, window.devicePixelRatio || 1);
-    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(width, height, false);
+    // The ratio and the size are set together: one allocation of the
+    // drawing buffer, where `setPixelRatio` then `setSize` would make two.
+    this.renderer.setDrawingBufferSize(width, height, drawRatio(width, height, window.devicePixelRatio || 1));
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
     this.place();
     this.draw();
+  }
+
+  /** How far back holds the bird, turned as it is, in a picture of this
+   * aspect: a flier with room for its wingbeat. */
+  private fit(aspect: number): number {
+    const rest = RESTING_TILT[this.show.kind];
+    // A My scenes still does not beat, and is framed as it always was.
+    const beat = this.show.kind === "flier" && !this.thumbnailRenderer ? this.half.w * BEAT_ROOM : 0;
+    // The hand turns it about the upright through the stage's middle.
+    const off = Math.hypot(this.target.x, this.target.z);
+    return fitTipped(this.half, FOV, aspect, rest, rest + this.turn.tilt, beat, off);
   }
 
   /** The camera, on its sphere round the bird: tipped by the hand's tilt. */
@@ -426,9 +437,8 @@ export class BirdStage {
     // Base the distance on the resting bird even while its wings are out.
     // A zoom chosen in either pose carries through the next change of pose.
     // Tipped far over, it steps back as far as the bird then needs (#917).
-    const rest = RESTING_TILT[this.show.kind];
-    const tilt = rest + this.turn.tilt;
-    this.distance = fitTipped(this.half, FOV, this.aspect, rest, tilt) * FRAME[this.show.kind] * this.zoom;
+    const tilt = RESTING_TILT[this.show.kind] + this.turn.tilt;
+    this.distance = this.fit(this.aspect) * FRAME[this.show.kind] * this.zoom;
     this.camera.position.set(
       this.target.x,
       this.target.y + Math.sin(tilt) * this.distance,
@@ -527,8 +537,7 @@ export class BirdStage {
   /** How large the bird is drawn in a picture of this size, pixels per
    * scene unit as it is now turned: for matching two sizes of panel (#917). */
   scaleFor(width: number, height: number): number {
-    const rest = RESTING_TILT[this.show.kind];
-    return height / fitTipped(this.half, FOV, width / Math.max(1, height), rest, rest + this.turn.tilt);
+    return height / this.fit(width / Math.max(1, height));
   }
 
   /** The wheel has zoomed it to this (kept until the page is left). */
