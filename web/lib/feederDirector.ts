@@ -1,4 +1,5 @@
 import { flyKind, groundKind, suetAppeal } from "./feederSpecies";
+import { isSingleGroup } from "./sceneChoices";
 import { SEASON_NAMES, type SeasonName } from "./feederYard";
 import { GROUND_SPOTS, PERCHES, type ReplayCue } from "./feeder";
 import { critterCast, type CritterCall } from "./feederCritter";
@@ -64,11 +65,12 @@ function companion(pool: SceneBird[], group: SceneBird[], random: () => number, 
 // One cage, the board, the ground and a crossing overhead. The crossing
 // can itself be a flock. Only a suet eater can unlock the extra place.
 const places = PERCHES + 1 + GROUND_SPOTS + 1;
-function fits(group: SceneBird[], bird: SceneBird) {
-  if (flyKind(bird.sci)) return !group.some((b) => flyKind(b.sci));
+function fits(group: SceneBird[], bird: SceneBird, crossings = 1) {
+  if (flyKind(bird.sci)) return group.filter((b) => flyKind(b.sci)).length < crossings;
   if (groundKind(bird.sci)) return group.filter((b) => groundKind(b.sci)).length < GROUND_SPOTS;
   const feeder = group.filter((b) => !flyKind(b.sci) && !groundKind(b.sci));
-  if (suetAppeal(bird.sci) === 2 && feeder.some((b) => suetAppeal(b.sci) === 2)) return false;
+  // hearBird gives the first woodpecker the cage. The others can feed
+  // on the board just as they do in Live and Earlier visits.
   const cage = suetAppeal(bird.sci) || feeder.some((b) => suetAppeal(b.sci));
   return feeder.length < PERCHES + (cage ? 1 : 0);
 }
@@ -124,6 +126,10 @@ export function directScene(scene: Scene, pool: SceneBird[]): SceneTrack {
   const songs = randomFrom(scene.seed ^ 0xc0ffee);
   const byName = new Map(pool.map((b) => [b.sci, b]));
   const cast = [...new Set(scene.birds)].flatMap((name) => byName.get(name) ?? []);
+  const singleGroup = isSingleGroup(cast);
+  // Two solo birds can share the sky in a dedicated scene. A flock
+  // already has several birds, so keep those crossings separate.
+  const pairedFlights = singleGroup && cast.every(b => flyKind(b.sci)?.flock[1] === 1);
   const cues: ReplayCue[] = [];
   const openings: number[] = [];
   const presentS = 26;
@@ -137,16 +143,20 @@ export function directScene(scene: Scene, pool: SceneBird[]): SceneTrack {
     // Most gatherings stay small. Occasionally fill every available
     // place, even when the last deal has only a few birds left.
     const roll = random();
-    const count = roll < 0.8
+    const usual = roll < 0.8
       ? 2 + Math.floor(roll / 0.8 * 4)
       : 6 + Math.floor((roll - 0.8) / 0.2 * (places - 5));
 
+    // Show the chosen group together on the first visit, up to the
+    // available places. Later gatherings keep their usual variety.
+    const count = singleGroup && round === 0 ? places : usual;
+    const fitsHere = (bird: SceneBird) => fits(group, bird, pairedFlights ? 2 : 1);
     while (group.length < count) {
-      let candidates = remaining.filter((b) => fits(group, b));
+      let candidates = remaining.filter(fitsHere);
       // A weighted encore can fill a spare place, without ever bumping
       // a bird still waiting for its first turn.
       if (!candidates.length && (count >= 6 || group.length < 2)) {
-        candidates = cast.filter((b) => !group.includes(b) && fits(group, b));
+        candidates = cast.filter((b) => !group.includes(b) && fitsHere(b));
       }
       if (!candidates.length) break;
       // Use current company for the initial selection only. A new
@@ -160,10 +170,12 @@ export function directScene(scene: Scene, pool: SceneBird[]): SceneTrack {
     // swift. A passing bird does not keep the feeder occupied.
     group.sort((a, b) => Number(!!flyKind(a.sci)) - Number(!!flyKind(b.sci)));
     const start = seconds;
-    if (!group.some((b) => groundKind(b.sci))) openings.push((start + 6) * 1000);
-    // In the largest gatherings the last bird must have time to arrive
-    // before the first departs. Keep the usual unhurried pace otherwise.
-    const spacing = group.length > 8 ? 2 : group.length > 6 ? 3 : 4;
+    // Keep the camera on the sky during a pair of crossings.
+    if (!pairedFlights && !group.some((b) => groundKind(b.sci))) openings.push((start + 6) * 1000);
+    // Allow time for the last bird to land before the first departs.
+    // Soaring birds stay overhead long enough to stagger their entrances.
+    let spacing = group.length > 8 ? 2 : group.length > 6 || singleGroup ? 3 : 4;
+    if (pairedFlights && flyKind(group[0].sci)?.style === "soar") spacing = 8;
     for (const [i, bird] of group.entries()) {
       const ts = start + i * spacing;
       const fly = flyKind(bird.sci);

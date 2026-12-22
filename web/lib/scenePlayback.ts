@@ -50,8 +50,8 @@ export function scenePlayer(track: SceneTrack, seed: number) {
     }
     while (next < track.cues.length && track.cues[next].atMs <= offset) {
       const { atMs, event } = track.cues[next++];
-      // A crossing is always the last cue of its gathering. With only
-      // fliers the next gathering can begin before a perch would expire.
+      // On waking, skip missed crossings instead of launching them all
+      // together. In normal playback even paired passes start seconds apart.
       if (flyKind(event.species_sci) && track.cues[next]?.atMs <= offset) continue;
       if (offset - atMs >= track.presentS * 1000) continue;
       // The director reserves the seventh place for the suet cage.
