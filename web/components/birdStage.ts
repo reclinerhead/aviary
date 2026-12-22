@@ -28,11 +28,13 @@ import { JUNCO, MARK_PREFIX, RED_BELLIED, birdShow, plumageChoices, speciesLook,
 import {
   ENTRANCE_S,
   QUIET,
+  RESTING_TILT,
   SETTLE_AFTER_S,
+  drawRatio,
   entranceAt,
   entrancePlan,
   entranceSide,
-  fitBox,
+  fitTipped,
   preenPose,
   restingWings,
   settleTurn,
@@ -177,6 +179,9 @@ export class BirdStage {
   zoom = 1;
   private idle = 99;
   private held = false;
+  /** The enlarged panel (#917): the view stays where the hand left it. */
+  keepTurn = false;
+  private homing = false;
 
   // What the bird is doing.
   private yaw = PERCH_YAW;
@@ -404,8 +409,11 @@ export class BirdStage {
   resize(width: number, height: number): void {
     if (width <= 0 || height <= 0) return;
     this.aspect = width / height;
-    // Old iPads have a fine screen and a slow GPU: never more than 2x.
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Old iPads have a fine screen and a slow GPU: never more than 2x, and
+    // less for a very large picture (the enlarged panel, #917).
+    // Setting the ratio reallocates the drawing buffer: only when it changes.
+    const ratio = drawRatio(width, height, window.devicePixelRatio || 1);
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
@@ -417,8 +425,10 @@ export class BirdStage {
   private place(): void {
     // Base the distance on the resting bird even while its wings are out.
     // A zoom chosen in either pose carries through the next change of pose.
-    this.distance = fitBox(this.half, FOV, this.aspect) * FRAME[this.show.kind] * this.zoom;
-    const tilt = (this.show.kind === "flier" ? 0.45 : 0.12) + this.turn.tilt;
+    // Tipped far over, it steps back as far as the bird then needs (#917).
+    const rest = RESTING_TILT[this.show.kind];
+    const tilt = rest + this.turn.tilt;
+    this.distance = fitTipped(this.half, FOV, this.aspect, rest, tilt) * FRAME[this.show.kind] * this.zoom;
     this.camera.position.set(
       this.target.x,
       this.target.y + Math.sin(tilt) * this.distance,
@@ -495,14 +505,30 @@ export class BirdStage {
   hold(on: boolean): void {
     this.held = on;
     this.idle = 0;
+    if (on) this.homing = false;
   }
 
   /** The hand has turned it to this. */
   turnTo(turn: { yaw: number; tilt: number }): void {
     this.turn = turn;
     this.idle = 0;
+    this.homing = false;
     this.place();
     this.draw();
+  }
+
+  /** Back to its own pose now ("Reset view"), whatever `keepTurn` says and
+   * with its wings out too: eased if it is moving, at once if it is not. */
+  home(): void {
+    if (this.raf) this.homing = true;
+    else this.turnTo({ yaw: 0, tilt: 0 });
+  }
+
+  /** How large the bird is drawn in a picture of this size, pixels per
+   * scene unit as it is now turned: for matching two sizes of panel (#917). */
+  scaleFor(width: number, height: number): number {
+    const rest = RESTING_TILT[this.show.kind];
+    return height / fitTipped(this.half, FOV, width / Math.max(1, height), rest, rest + this.turn.tilt);
   }
 
   /** The wheel has zoomed it to this (kept until the page is left). */
@@ -540,11 +566,13 @@ export class BirdStage {
     if (!this.parts) return;
     if (!this.waiting) this.clock += dt;
     if (dt && !this.entering && this.fold === 1) this.moveWings(dt);
-    if (!this.held && !this.wings.out) {
-      this.idle += dt;
+    const loose = !this.held && !this.wings.out;
+    if (loose) this.idle += dt;
+    if (this.homing || (loose && !this.keepTurn)) {
       const before = this.turn;
-      this.turn = settleTurn(this.turn, this.idle, dt);
+      this.turn = settleTurn(this.turn, this.homing ? SETTLE_AFTER_S : this.idle, dt);
       if (this.turn !== before) this.place();
+      if (!this.turn.yaw && !this.turn.tilt) this.homing = false;
     }
     const e = this.entrance;
     const coming = e ? entranceAt(e.plan, (e.t += dt)) : null;

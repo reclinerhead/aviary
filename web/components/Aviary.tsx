@@ -4267,6 +4267,7 @@ export function SpeciesProfile({
               }`}
             >
               <SpeciesBird
+                key={sci}
                 sci={sci}
                 common={entry?.species_common ?? sci}
                 playing={player.playing}
