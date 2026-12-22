@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { directScene, pickBirds, sceneWeight, surpriseScene, type Scene, type SceneBird, type ScenePools } from "./feederDirector";
 import { expireBirds, hearBird, isGround, PERCHES, SUET_PERCH, type FeederBird } from "./feeder";
-import { flyKind, groundKind, suetAppeal } from "./feederSpecies";
+import { flyKind, groundKind, LOOK_ENTRIES, suetAppeal } from "./feederSpecies";
+import { scenePlayer } from "./scenePlayback";
 
 const birds = ["Cyanocitta cristata", "Baeolophus bicolor", "Dryobates pubescens", "Meleagris gallopavo",
   "Anas platyrhynchos", "Phasianus colchicus", "Dryobates villosus", "Buteo jamaicensis", "Cardinalis cardinalis"];
@@ -47,11 +48,70 @@ describe("the scene director", () => {
           expect(new Set(cast.map(b => b.species_sci)).size).toBe(cast.length);
           for (const bird of cast) {
             expect(isGround(bird.perch)).toBe(!!groundKind(bird.species_sci));
-            if (suetAppeal(bird.species_sci) === 2) expect(bird.perch).toBe(SUET_PERCH);
+            expect(bird.perch).toBeLessThan(PERCHES);
+            if (bird.perch === SUET_PERCH) expect(suetAppeal(bird.species_sci)).toBeGreaterThan(0);
+            if (suetAppeal(bird.species_sci) === 2) {
+              expect(cast.some(b => b.perch === SUET_PERCH && suetAppeal(b.species_sci) === 2)).toBe(true);
+            }
           }
         }
       }
     }
+  });
+
+  it("brings the woodpeckers together on the cage and shelves, then varies the gathering", () => {
+    const woodpeckers = LOOK_ENTRIES.filter(b => suetAppeal(b.species_sci) === 2)
+      .map(b => ({ sci: b.species_sci, common: b.species_common, clips: [] }));
+    const names = woodpeckers.map(b => b.sci);
+    expect(names.length).toBeGreaterThanOrEqual(PERCHES + 1);
+    const sizes = new Set<number>();
+    for (let seed = 0; seed < 20; seed++) {
+      const track = directScene({ ...scene, seed, birds: names }, woodpeckers);
+      const play = scenePlayer(track, seed);
+      const first = play(22000);
+      expect(first.birds.map(b => b.perch)).toEqual([SUET_PERCH, 0, 1, 2, 3, 4, 5]);
+      expect(first.changes.every(c => c.kind === "arrive")).toBe(true);
+      expect(new Set(first.birds.map(b => b.species_sci)).size).toBe(PERCHES + 1);
+      expect(new Set(track.cues.map(c => c.event.species_sci))).toEqual(new Set(names));
+      for (const [i, cue] of track.cues.entries()) {
+        if (cue.atMs <= 22000) continue;
+        const step = play(cue.atMs);
+        const next = track.cues[i + 1]?.atMs ?? track.durationMs;
+        if (next - cue.atMs >= track.presentS * 1000) sizes.add(step.birds.length);
+      }
+      expect(play(track.durationMs + 22000).birds).toEqual(first.birds);
+    }
+    expect(sizes.has(2)).toBe(true);
+    expect(sizes.has(4)).toBe(true);
+  });
+
+  it("fills the opening for a smaller woodpecker selection without adding other seasonal birds", () => {
+    const chosen = ["Dryobates pubescens", "Dryobates villosus"];
+    const track = directScene({ ...scene, birds: chosen }, pool);
+    expect(new Set(track.cues.slice(0, 2).map(c => c.event.species_sci))).toEqual(new Set(chosen));
+    expect(track.cues[1].atMs).toBeLessThan(track.presentS * 1000);
+    expect(new Set(track.cues.map(c => c.event.species_sci))).toEqual(new Set(chosen));
+    expect(new Set(pickBirds(pool.filter(b => chosen.includes(b.sci)), 42))).toEqual(new Set(chosen));
+  });
+
+  it("allows two solo flyers from a single group to cross together, keeping flocks separate", () => {
+    const hawks = [
+      { sci: "Accipiter cooperii", common: "Cooper’s Hawk", clips: [] },
+      { sci: "Buteo jamaicensis", common: "Red-tailed Hawk", clips: [] },
+    ];
+    const track = directScene({ ...scene, birds: hawks.map(b => b.sci) }, hawks);
+    const play = scenePlayer(track, scene.seed);
+    expect(play(0).changes[0]?.kind).toBe("flyover");
+    expect(play(8000).changes[0]?.kind).toBe("flyover");
+    expect(track.cues[1].event.species_sci).not.toBe(track.cues[0].event.species_sci);
+    expect(track.cues[2].atMs).toBeGreaterThanOrEqual(40000);
+    expect(track.critters).toEqual([]);
+    const geese = [
+      { sci: "Branta canadensis", common: "Canada Goose", clips: [] },
+      { sci: "Anser caerulescens", common: "Snow Goose", clips: [] },
+    ];
+    const flocks = directScene({ ...scene, birds: geese.map(b => b.sci) }, geese);
+    expect(flocks.cues[1].atMs).toBeGreaterThanOrEqual(23000);
   });
 
   it("can fill the board, cage, two ground spots and sky at the same time", () => {
@@ -74,9 +134,9 @@ describe("the scene director", () => {
     expect(track.critters.every(visit => visit.atMs > track.presentS * 1000)).toBe(true);
   });
 
-  it("never puts a seventh shelf bird on a nonexistent perch", () => {
+  it("opens with six sparrows and rotates the larger group through the board", () => {
     const shelf = Array.from({length: 15}, (_, i) => ({ sci: "Passer " + i, common: "Sparrow", clips: [] }));
-    const track = directScene({ ...scene, seed: 362, birds: shelf.map(b => b.sci) }, shelf);
+    const track = directScene({ ...scene, seed: 1, birds: shelf.map(b => b.sci) }, shelf);
     expect(track.cues.filter(c => c.atMs < track.presentS * 1000)).toHaveLength(6);
     expect(new Set(track.cues.map(c => c.event.species_sci)).size).toBe(15);
   });

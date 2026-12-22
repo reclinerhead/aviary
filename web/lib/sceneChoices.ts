@@ -1,8 +1,7 @@
 import type { SceneBird } from "./feederDirector";
 import { groundKind, PILEATED, suetAppeal } from "./feederSpecies";
 
-// Only the picker groups birds. The director, saved scenes and stage all
-// keep the original scientific names, songs and individual model choices.
+// A group is one choice. Playback and saves keep every selected species.
 export type SceneChoice = { common: string; icon: string; members: string[] };
 
 // Use familiar names rather than grouping by the body used for rendering.
@@ -24,6 +23,13 @@ function groupName(bird: SceneBird) {
   // Includes the flicker and sapsucker, just like the cage rule.
   if (suetAppeal(bird.sci) === 2) return "Woodpeckers";
   return labels.get(bird.common.split(/[ -]/).at(-1) ?? "");
+}
+
+/** A cast can come from an older save with only part of a group. */
+export function isSingleGroup(cast: SceneBird[]): boolean {
+  if (cast.length < 2) return false;
+  const label = groupName(cast[0]);
+  return label !== undefined && cast.every(bird => groupName(bird) === label);
 }
 
 // These five categories have a consistent icon even when only one of
