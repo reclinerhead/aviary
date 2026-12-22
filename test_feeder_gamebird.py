@@ -1,6 +1,6 @@
 # The feeder scene's ground birds (#794): the numbers the two models are
 # built from (tools/blender/gamebird.py) and the models the web app ships
-# (web/public/models/turkey.glb, pheasant.glb). What is held together here
+# (turkey, pheasant, duck). What is held together here
 # is the script, the files, and the songbird's regions that the looks table
 # colours: a new material or a renamed part without a rebuild fails.
 #
@@ -24,14 +24,18 @@ gb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gb)
 
 
-def model_json(kind):
+def model_file(kind):
     with open(os.path.join(MODELS, f"{kind}.glb"), "rb") as f:
         data = f.read()
     magic, _version, _length = struct.unpack("<4sII", data[:12])
     assert magic == b"glTF"
     size, chunk = struct.unpack("<I4s", data[12:20])
     assert chunk == b"JSON"
-    return json.loads(data[20:20 + size])
+    return json.loads(data[20:20 + size]), data[28 + size:]
+
+
+def model_json(kind):
+    return model_file(kind)[0]
 
 
 def songbird_regions():
@@ -112,3 +116,41 @@ def test_turkey_has_one_textured_fan_with_a_continuous_spread():
     primitives = [p for mesh in model["meshes"] for p in mesh["primitives"]]
     assert len(primitives) <= 32
     assert sum(model["accessors"][p["indices"]]["count"] for p in primitives) <= 5874 * 3
+
+
+def test_duck_has_a_separate_curl_and_paint_for_both_wing_faces():
+    model, data = model_file("duck")
+    nodes = {n["name"]: n for n in model["nodes"]}
+    assert nodes["bird"]["extras"]["paint"] == "duck"
+    assert "mesh" in nodes["curl"]
+    assert model["nodes"].index(nodes["curl"]) in nodes["tail"]["children"]
+    assert "images" not in model  # Share one GLB across all duck plumages.
+
+    def vectors(index):
+        acc = model["accessors"][index]
+        view = model["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        assert acc["componentType"] == 5126
+        fmt = {"VEC2": "<2f", "VEC3": "<3f"}[acc["type"]]
+        step = view.get("byteStride", struct.calcsize(fmt))
+        return [struct.unpack_from(fmt, data, start + i*step) for i in range(acc["count"])]
+
+    for name in ("head", "body", "neck", "beak_upper", "beak_lower", "tail", "wing_L_1", "wing_R_1"):
+        node = nodes[name]
+        mesh = model["meshes"][node["mesh"]]
+        for part in mesh["primitives"]:
+            attrs = part["attributes"]
+            coords = vectors(attrs["TEXCOORD_0"])
+            assert all(0 < u < 1 and 0 < v < 1 for u, v in coords), name
+            assert "NORMAL" in attrs
+            if name.startswith("wing"):
+                assert mesh["extras"]["targetNames"] == ["Spread"]
+                assert any(201 <= 512*v <= 239 for _, v in coords)
+                assert any(250 <= 512*v <= 506 for _, v in coords)
+                folded = vectors(attrs["POSITION"])
+                delta = vectors(part["targets"][0]["POSITION"])
+                assert len(folded) == len(delta)
+                x = node["translation"][0]
+                assert max(abs(x + p[0]) for p in folded) < 0.24
+                reach = max(abs(x + p[0] + d[0]) for p, d in zip(folded, delta))
+                assert reach > 0.4

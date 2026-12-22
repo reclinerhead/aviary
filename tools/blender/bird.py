@@ -169,11 +169,13 @@ class Mesh:
         self.faces.append(tuple(range(start, start + len(points))))
         self.mats.append(material)
 
-    def loft(self, stations, sides, material):
+    def loft(self, stations, sides, material, *, offset=0.5):
         """A closed hull through cross-sections along Y, nose to tail.
 
         Each station is (y, z, rx, rz): an ellipse of `sides` points centred
-        at height z. A fifth number makes it egg-shaped: rz is then the
+        at height z. Set offset=0 to put a vertex on the spine for a UV
+        seam, instead of a face there. A fifth station number makes it
+        egg-shaped: rz is then the
         radius above the centre and the fifth the radius below (a flatter
         crown over a fuller chin). A zero radius closes the hull to a point.
         `material` is a name, or a function of a face's centre (x, y, z)
@@ -187,7 +189,7 @@ class Mesh:
                 continue
             ring = []
             for i in range(sides):
-                a = 2 * math.pi * (i + 0.5) / sides
+                a = 2 * math.pi * (i + offset) / sides
                 c = math.cos(a)
                 ring.append((rx * math.sin(a), y, z + (rz if c > 0 else down) * c))
             rings.append(ring)
@@ -941,7 +943,7 @@ def build():
     make_object("leg_R", leg.mirrored(), (-0.085, 0.06, 0.17), bird, mats)
 
 
-def export(path, normals=True, texcoords=False):
+def export(path, normals=True, texcoords=False, extras=False):
     """Write the scene as a .glb. `normals=False` leaves the normals out:
     the scene shades every face flat from the face itself and never reads
     them, and without them the points a mark's small faces share are
@@ -954,6 +956,7 @@ def export(path, normals=True, texcoords=False):
         export_apply=True,
         export_normals=normals,
         export_texcoords=texcoords,
+        export_extras=extras,
         export_materials="EXPORT",
         export_animations=False,
         export_cameras=False,

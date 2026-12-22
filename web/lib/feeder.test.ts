@@ -62,6 +62,7 @@ import {
   CAGE_SIZE,
   SUET_HOLDS,
   SUET_PERCH,
+  GROUND_PERCH,
   nextSuetHold,
   perchAt,
   lerpAngle,
@@ -667,13 +668,12 @@ describe("the paint list (#867)", () => {
     expect(PAINT_FILES.length).toBeGreaterThan(0);
     for (const species of PAINTS.keys()) {
       expect(DRESSED_SPECIES, species).toContain(species);
-      // The paint is laid out for the songbird, not the walkers' models, and
-      // not the plain fliers': a flier is painted only on a model of its own
-      // (#909), whose painting then fits no other bird.
-      expect(groundKind(species), species).toBeNull();
+      // Ducks and painted fliers use their own layouts, never the songbird's.
+      const ground = groundKind(species);
+      if (ground) expect(ground, species).toBe("duck");
       const fly = flyKind(species);
       if (fly) expect(PAINTED_SHAPES, species).toContain(fly.shape);
-      expect(paintFitsSongbird(species), species).toBe(fly === null);
+      expect(paintFitsSongbird(species), species).toBe(fly === null && ground === null);
     }
     for (const [sci, row] of Object.entries(paintTable)) {
       if (typeof row === "string") continue;
@@ -785,6 +785,7 @@ describe("alternate plumage", () => {
   });
 
   it.each([
+    { bird: "Anas platyrhynchos", forms: ["Male", "Female"], perch: GROUND_PERCH },
     { bird: "Colaptes auratus", forms: ["yellow-shafted", "red-shafted"], perch: SUET_PERCH },
     { bird: "Dryobates pubescens", forms: ["male", "female"], perch: SUET_PERCH },
     { bird: "Dryobates villosus", forms: ["male", "female"], perch: SUET_PERCH },
@@ -807,6 +808,17 @@ describe("alternate plumage", () => {
     expect(again.birds[0]).toMatchObject({ perch, arrived_ts: start, last_heard_ts: next });
     expect(again.changes.map((c) => c.kind)).toEqual(["heard"]);
     expect(visitPlumage(bird, again.birds[0].arrived_ts)).toEqual(visits[0]);
+  });
+
+  it("keeps the Mallard forms distinct when the duck texture is unavailable", () => {
+    const male = speciesLook("Anas platyrhynchos");
+    const female = speciesLook("Anas platyrhynchos", "Female");
+    expect(male.paint).toBe("mallard-male.png");
+    expect(female.paint).toBe("mallard-female.png");
+    for (const region of ["crown", "cheek", "throat", "beak", "wing", "breast"] as const) {
+      expect(female.colors[region]).not.toBe(male.colors[region]);
+    }
+    expect(female.marks?.bib).toBeUndefined();
   });
 
   it("keeps all three House Finch fallbacks streaked and free of raised wing bars", () => {

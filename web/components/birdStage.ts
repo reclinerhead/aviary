@@ -18,6 +18,7 @@
 // to the middle and stays. About a second (lib/speciesBird.ts).
 
 import * as THREE from "three";
+import { duckWingPose } from "@/lib/duck";
 import { cloneBird, crestPitch, juncoFlick } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -132,6 +133,7 @@ export class BirdStage {
   /** Includes clip loading and the gaps between calls in Sing to Me. */
   playback = false;
   private extension = 0;
+  private duckWings: number[][] = [];
   private changePlumage?: (choice: string) => void;
 
   setPlumage(choice: string): void {
@@ -313,6 +315,16 @@ export class BirdStage {
     if (this.parts.fan) this.parts.fan.visible = false;
     this.bodyRestY = this.parts.body.position.y;
     for (const w of [this.parts.wingL1, this.parts.wingR1]) w.rotation.order = "YXZ";
+    if (model.userData.paint === "duck") {
+      // glTF splits each wing by material. Bind its feather groups once.
+      for (const wing of [this.parts.wingL1, this.parts.wingR1]) {
+        wing.traverse((part) => {
+          if (part instanceof THREE.Mesh && part.morphTargetInfluences) {
+            this.duckWings.push(part.morphTargetInfluences);
+          }
+        });
+      }
+    }
     this.root.add(model);
 
     if (this.show.kind === "perch") {
@@ -344,7 +356,7 @@ export class BirdStage {
     // Morph bounds combine the fan deltas and leave the bird tiny. Fit the
     // folded mesh plus room for a fully raised and spread fan.
     const turkey = this.parts?.fan && this.parts.neck;
-    const box = new THREE.Box3().setFromObject(this.root, !!turkey);
+    const box = new THREE.Box3().setFromObject(this.root, !!turkey || this.duckWings.length > 0);
     if (turkey) {
       box.expandByPoint(new THREE.Vector3(0.96, 1.65, 0));
       box.expandByPoint(new THREE.Vector3(-0.96, 0, 0));
@@ -359,6 +371,7 @@ export class BirdStage {
     if (this.species_sci === "Cardinalis cardinalis") this.half.d *= 1.13;
     // Keep the extra room for these birds in their folded poses.
     if (woodpeckerPose(this.species_sci) || this.species_sci === JUNCO) this.half.w *= 1.15;
+    if (this.duckWings.length) this.half.w *= 1.18;
     this.radius = Math.hypot(Math.max(size.x, size.z), size.y) / 2;
     this.place();
   }
@@ -826,7 +839,7 @@ export class BirdStage {
     const idleDt = singing && !this.extension ? 0 : dt;
     let bodyPitch = shape.body + Math.sin(this.clock * 1.3) * 0.012;
     let neckPitch = shape.neck;
-    let headPitch = 0;
+    let headPitch = shape.head;
     let tailPitch = shape.tail;
     const spread = smooth(this.extension);
     const stepping = this.stepT >= 0;
@@ -912,7 +925,14 @@ export class BirdStage {
     p.beakUpper.rotation.x = -beak * BEAK_MAX_RAD * 0.3;
     p.tail.rotation.x = tailPitch;
     if (p.fan && p.neck) poseTurkey(p, p.neck, p.fan, strut);
-    // Ground models have one folded wing per shoulder, pointing back.
+    if (this.duckWings.length) {
+      const pose = duckWingPose(spread);
+      for (const weights of this.duckWings) weights[0] = pose.spread;
+      p.wingL1.rotation.set(pose.pitch, 0, pose.lift);
+      p.wingR1.rotation.set(pose.pitch, 0, -pose.lift);
+      return;
+    }
+    // Older ground models have one folded wing per shoulder, pointing back.
     // Roll its broad face up as it sweeps out. Blend from a tom's
     // dropped wings if the user caught him in the middle of a strut.
     for (const [wing, side] of [[p.wingL1, 1], [p.wingR1, -1]] as const) {

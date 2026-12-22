@@ -25,6 +25,38 @@
       }
     }
   },
+  "Anas platyrhynchos": {
+    "forms": {
+      "Male": {
+        "paint": "mallard-male.png"
+      },
+      "Female": {
+        "paint": "mallard-female.png",
+        "colors": {
+          "back": "#67462f",
+          "breast": "#986940",
+          "belly": "#b79165",
+          "crown": "#563e2a",
+          "cheek": "#c79f70",
+          "throat": "#b49672",
+          "eye": "#291b12",
+          "beak": "#b46f37",
+          "wing": "#715338",
+          "wingtip": "#44362f",
+          "tail": "#5d4230",
+          "tailtip": "#e1c499",
+          "leg": "#d76b29"
+        },
+        "marks": {
+          "bib": null,
+          "rump": null,
+          "tailsides": null,
+          "eyestripe": "#493629",
+          "eyebrow": "#dfba88"
+        }
+      }
+    }
+  },
   "Cardinalis cardinalis": {
     "companions": true,
     "forms": {
