@@ -213,13 +213,15 @@ export class BirdStage {
   constructor(
     private canvas: HTMLCanvasElement,
     readonly species_sci: string,
+    // The My scenes picker draws stills serially through a single context.
+    private thumbnailRenderer?: THREE.WebGLRenderer,
   ) {
     this.show = birdShow(species_sci);
     this.look = speciesLook(species_sci);
     this.rnd = rand01(species_sci.length * 7919 + species_sci.charCodeAt(0));
     // A small canvas, drawn on demand: antialiased, no shadows, and the
     // page's own panel shows through behind it.
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
+    this.renderer = thumbnailRenderer ?? new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
     this.renderer.setClearColor(0x000000, 0);
     // Plain daylight from the front and above, the same for every bird, so
     // the colours can be held up against the photo beside it.
@@ -240,7 +242,7 @@ export class BirdStage {
           ? FLIER_MODEL_URLS[this.show.fly.shape]
           : MODEL_URL;
     const files = this.look.paint ? [this.look.paint] : [];
-    const choices = plumageChoices(this.species_sci);
+    const choices = this.thumbnailRenderer ? undefined : plumageChoices(this.species_sci);
     for (const choice of choices?.slice(1) ?? []) {
       const file = speciesLook(this.species_sci, choice).paint;
       if (file) files.push(file);
@@ -326,7 +328,7 @@ export class BirdStage {
       this.pose(0);
     }
     this.frameBird();
-    this.setting();
+    if (!this.thumbnailRenderer) this.setting();
     this.draw();
   }
 
@@ -586,7 +588,7 @@ export class BirdStage {
     for (const m of this.materials) m.dispose();
     for (const m of this.settingMaterials) m.dispose();
     this.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-    this.renderer.dispose();
+    if (!this.thumbnailRenderer) this.renderer.dispose();
   }
 
   // --- The bird, one frame ----------------------------------------------------

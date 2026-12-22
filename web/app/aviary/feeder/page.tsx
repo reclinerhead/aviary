@@ -15,6 +15,7 @@ import { yardDayIn } from "@/lib/feederYard";
 //   /aviary/feeder?demo=1      a made-up cast, no bus and no clips
 //   /aviary/feeder?demo=quiet  the same with an empty feeder, earlier visits
 //                              to replay, and one live arrival after 45 s
+//   ?scene=1                  open My scenes and play a surprise
 //   ?quiet=<seconds>           how long an empty feeder waits before it
 //                              replays the latest busy spell by itself
 //   ?demo=1&cast=all           the demo walks every species with a look
@@ -121,6 +122,7 @@ export default async function FeederPage({
     <FeederScene
       title={title}
       demo={demo}
+      autoScene={one("scene") === "1"}
       castAll={one("cast") === "all"}
       // The demo turns its cast over quickly, so leaving is on show too.
       // The conversation demo keeps its few birds for ten minutes.
