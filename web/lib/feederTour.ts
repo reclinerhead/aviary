@@ -6,7 +6,7 @@
 import type { RosterEntry } from "./aviary";
 
 /** What a step points at on the page, if anything. */
-export type TourMark = "sound" | "watch" | "earlier" | "bird" | "help" | null;
+export type TourMark = "sound" | "watch" | "scenes" | "earlier" | "bird" | "help" | null;
 
 export type TourStep = {
   title: string;
@@ -25,7 +25,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     title: "Welcome to your bird feeder",
     body: [
-      "The birds you see here are real birds, heard by the microphone in your yard.",
+      "The birds you see in Live now are real birds, heard by the microphone in your yard.",
       "When a bird is heard, it comes to the feeder and stays for 5 minutes after it was last heard. Then it flies off.",
     ],
     mark: null,
@@ -40,7 +40,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     title: "Live now, or Earlier visits",
-    body: ["The two buttons at the bottom of the screen choose what you watch."],
+    body: ["Choose one of these buttons to watch birds heard in your yard."],
     rows: [
       { button: "live", text: "The birds in your yard right now." },
       {
@@ -58,6 +58,14 @@ export const TOUR_STEPS: readonly TourStep[] = [
     short:
       "These are the earlier visits. Gold tiles are special visitors: rare birds and birds new to your yard. The others are busy times. Tap any tile to watch it.",
     mark: "earlier",
+  },
+  {
+    title: "My scenes",
+    body: [
+      "Tap Surprise me for a scene that plays over and over. Or tap Build my own to choose a season, the weather and the birds.",
+      "A bird arriving in your yard gets a message on screen. Your scene keeps playing until you switch away.",
+    ],
+    mark: "scenes",
   },
   {
     title: "Tap a bird to meet it",

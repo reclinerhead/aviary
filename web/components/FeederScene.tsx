@@ -114,11 +114,15 @@ import {
 import { PEEK_AFTER_EXIT_S, peekDue, type PeekEdge } from "@/lib/feederPeek";
 import { SOUND_KEY, TOUR_KEY, TOUR_STEPS, TOUR_VERSION, tourBird, tourDue, type TourMark } from "@/lib/feederTour";
 import { FeederCard } from "./FeederCard";
+import { directScene, type Scene, type SceneBird } from "@/lib/feederDirector";
+import { sceneConditions, sceneLight, scenePlayer } from "@/lib/scenePlayback";
+import { ScenePanel } from "./ScenePanel";
 import { FeederTour } from "./FeederTour";
 import { FeederStage, YARD_MODEL_ON, YARD_WAIT_MS, type Song } from "./feederStage";
 
 export type FeederSceneProps = {
   title: string;
+  autoScene?: boolean;
   /** Seconds a bird stays after it was last heard. */
   presentS: number;
   /** No bus and no clips: a made-up cast with made-up songs. "busy" keeps
@@ -401,6 +405,7 @@ function agoText(seconds: number): string {
 
 export function FeederScene({
   title,
+  autoScene = false,
   presentS,
   demo,
   quietS,
@@ -430,9 +435,10 @@ export function FeederScene({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
   const soundRef = useRef<Sound | null>(null);
-  /** The scene's two verbs, for the buttons: the effect below owns them. */
+  /** The scene's controls, for the buttons: the effect below owns them. */
   const controlsRef = useRef<{
     goLive: () => void;
+    scene: (scene: Scene | null, pool?: SceneBird[]) => void;
     replay: (p: BusyPeriod, visit?: SpecialVisit) => void;
     joinSongs: () => void;
     /** The bird at a point of the canvas, if one is perched there, or
@@ -461,10 +467,12 @@ export function FeederScene({
     /** The tour's bird flies off, if it is still here. */
     dismissGuest: () => void;
     /** CSS pixels at the bottom of the canvas the buttons cover (#860). */
-    floor: (px: number) => void;
+    floor: (px: number, top: number, left: number) => void;
   } | null>(null);
   const buttonsRef = useRef<HTMLElement>(null);
-  const floorRef = useRef(0);
+  const [sceneControls, setSceneControls] = useState<HTMLElement | null>(null);
+  const badgeRef = useRef<HTMLParagraphElement>(null);
+  const floorRef = useRef({ px: 0, top: 0, left: 0 });
   /** The bird whose card is up (#752), and whether it is still here. */
   const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead; tour?: boolean } | null>(null);
   /** Whether the page has had its first tap yet, and the sound button. */
@@ -490,7 +498,10 @@ export function FeederScene({
   const [last, setLast] = useState<LastHeard | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [clipNote, setClipNote] = useState("");
-  /** What is on screen: the live feeder, or a replay of this period. */
+  // A new key takes My scenes back to its opening choices.
+  const [sceneKey, setSceneKey] = useState(0);
+  const [sceneBadge, setSceneBadge] = useState<{ text: string; playing: boolean } | null>(null);
+  const scenes = sceneBadge !== null;
   const [replaying, setReplaying] = useState<BusyPeriod | null>(null);
   const [periods, setPeriods] = useState<BusyPeriod[]>([]);
   /** Rare visitors and new birds with a replay of their own (#759), and
@@ -516,14 +527,14 @@ export function FeederScene({
   }, [picking, tour]);
   /** The last bird heard passing over (#803): its chip, for five minutes. */
   const [flown, setFlown] = useState<Overhead | null>(null);
-  /** A bird that arrived for real while a replay was on screen. */
-  const [arrival, setArrival] = useState<string | null>(null);
+  /** A bird that arrived for real during a replay or a made-up scene. */
+  const [arrival, setArrival] = useState<{ name: string; id: number } | null>(null);
   // The "just arrived" alert shows for ten seconds, then fades (#776).
   useEffect(() => {
     if (arrival === null) return;
-    const gone = setTimeout(() => setArrival(null), ARRIVAL_SHOW_MS + ARRIVAL_FADE_MS);
+    const gone = setTimeout(() => setArrival(null), ARRIVAL_SHOW_MS + (scenes ? 0 : ARRIVAL_FADE_MS));
     return () => clearTimeout(gone);
-  }, [arrival]);
+  }, [arrival, scenes]);
   const [night, setNight] = useState(false);
 
   useEffect(() => {
@@ -538,13 +549,16 @@ export function FeederScene({
     /** Who a replay has brought on, and the real time each was heard. */
     let replayed: FeederBird[] = [];
     const replayedAt = new Map<string, number>();
-    let mode: "live" | "replay" = "live";
+    let mode: "live" | "replay" | "scene" = "live";
+    let environment: Scene | null = null;
+    let player: ReturnType<typeof scenePlayer> | null = null;
+    let startedMs = 0;
     /** When each species last flew over the live feeder, epoch seconds,
      * and how many times this special visitor has crossed (#803). */
     const lastPass = new Map<string, number>();
     const replayedOver = new Map<string, Overhead>();
     let specialPasses = 0;
-    /** Bumped when the sky is cleared, so a pass's late sound is dropped. */
+    /** A change of cast invalidates any sound still loading. */
     let skyGen = 0;
     let replayTimers: ReturnType<typeof setTimeout>[] = [];
     let cuesLeft = 0;
@@ -656,6 +670,7 @@ export function FeederScene({
           // Gone over the viewer's head (#848): once in a long while it
           // stops beside the lens and looks in (#850).
           if (
+            mode !== "scene" &&
             overhead &&
             peekS === null &&
             peekDue({
@@ -688,7 +703,7 @@ export function FeederScene({
       },
       retroRows,
     );
-    stage.setFloor(floorRef.current);
+    stage.setFloor(floorRef.current.px, floorRef.current.top, floorRef.current.left);
     const fit = () => stage.resize(canvas.clientWidth, canvas.clientHeight);
     const watcher = new ResizeObserver(fit);
     watcher.observe(canvas);
@@ -733,7 +748,7 @@ export function FeederScene({
             stagger * n++,
             at === undefined ? "" : clockText(at),
             mode === "replay" && special !== null,
-            onStage(),
+            mode === "scene" ? undefined : onStage(),
             at,
           );
         } else if (change.kind === "move") {
@@ -763,6 +778,7 @@ export function FeederScene({
      * otherwise it is by chance (`swoopDue`). */
     function flyOver(o: Overhead, seed?: number, close?: boolean) {
       const sci = o.species_sci;
+      if (mode === "scene" && stage.flyingNow(sci)) return;
       if (mode === "live") {
         if (seed === undefined && !flyoverDue(lastPass.get(sci), o.ts, Math.floor(Date.now() / 1000))) return;
         lastPass.set(sci, o.ts);
@@ -778,6 +794,7 @@ export function FeederScene({
         canSwoop(kind) &&
         (close ??
           (swoopDemo ||
+            mode !== "scene" &&
             swoopDue({ kind, nowMs: Date.now(), lastMs: swoopedAt, covered: covered(), roll: Math.random() })));
       if (swoop) swoopedAt = Date.now();
       // With a bird's card standing at the right of a wide screen, it
@@ -825,16 +842,22 @@ export function FeederScene({
 
     /** The live feeder moved. On screen if live is what is showing; if a
      * replay is, a real arrival is announced instead. */
-    function applyLive(step: FeederStep, stagger = 0) {
+    function applyLive(step: FeederStep, initial = false) {
       live = step.birds;
       setLiveCount(live.length);
       if (live.length) quietSince = Date.now();
       if (mode === "live") {
-        show(step, stagger);
+        show(step, initial ? 0.8 : 0);
+        return;
+      }
+      if (mode === "scene") {
+        // Announce new arrivals only, never the initial record read.
+        const came = step.changes.find((c) => c.kind === "arrive" || c.kind === "flyover");
+        if (came && !initial) setArrival({ name: came.bird.species_common, id: Date.now() });
         return;
       }
       const came = step.changes.find((c) => c.kind === "arrive");
-      if (came && came.kind === "arrive") setArrival(came.bird.species_common);
+      if (came && came.kind === "arrive") setArrival({ name: came.bird.species_common, id: Date.now() });
       if (live.length === 0) setArrival(null);
     }
 
@@ -891,6 +914,50 @@ export function FeederScene({
       for (const source of playing) source.stop();
     }
 
+    function leaveScene() {
+      if (mode !== "scene") return;
+      environment = null;
+      player = null;
+      setSceneBadge(null);
+      weather(true);
+      light();
+    }
+
+    function scene(next: Scene | null, pool?: SceneBird[]) {
+      // A change of light or weather leaves the gathering in progress.
+      const keepPlaying = player && next && pool && environment &&
+        environment.seed === next.seed && environment.season === next.season &&
+        environment.birds.length === next.birds.length && environment.birds.every((sci, i) => sci === next.birds[i]);
+      if (!keepPlaying) {
+        replayTimers.forEach(clearTimeout);
+        replayTimers = [];
+        clearTimeout(peekTimer);
+        peekTimer = undefined;
+        stage.unpeek();
+        clearStage();
+        stage.clearCritter();
+        replayCritterDue = null;
+        replayed = [];
+        replayedAt.clear();
+        replayLitTs = null;
+        special = null;
+        setFeatured(null);
+        setReplaying(null);
+        if (mode !== "scene") setArrival(null);
+        mode = "scene";
+        player = next && pool ? scenePlayer(directScene(next, pool), next.seed) : null;
+        startedMs = performance.now();
+      }
+      const changedSeason = environment?.season !== next?.season;
+      environment = next;
+      const text = !next ? "My scenes" : !pool ? "My scenes · Build my own" :
+        `My scene · ${next.season[0].toUpperCase()}${next.season.slice(1)} ${next.time}`;
+      setSceneBadge({ text, playing: !!player });
+      light();
+      if (shownDark) stage.clearCritter();
+      weather(changedSeason);
+    }
+
     function goLive() {
       if (mode === "live") return;
       replayTimers.forEach(clearTimeout);
@@ -902,6 +969,7 @@ export function FeederScene({
       replayCritterDue = null;
       replayed = [];
       replayedAt.clear();
+      leaveScene();
       mode = "live";
       quietSince = Date.now();
       setReplaying(null);
@@ -930,6 +998,7 @@ export function FeederScene({
       stage.clearCritter();
       replayed = [];
       replayedAt.clear();
+      leaveScene();
       mode = "replay";
       setReplaying(period);
       setArrival(null);
@@ -968,11 +1037,11 @@ export function FeederScene({
 
     controlsRef.current = {
       goLive,
+      scene,
       replay,
       joinSongs,
-      floor: (px) => {
-        floorRef.current = px;
-        stage.setFloor(px);
+      floor: (px, top, left) => {
+        stage.setFloor(px, top, left);
       },
       pick: (x, y) => {
         const sci = stage.pick(x, y);
@@ -1066,7 +1135,7 @@ export function FeederScene({
       if (!voice) {
         voice = isDemo
           ? Promise.resolve(voiceFrom(demoSong(22050, seedOf(bird.species_sci)), 22050, true, false))
-          : fetchVoice(key, enhanced || mode === "replay");
+          : fetchVoice(key, enhanced || mode !== "live");
         voices.set(key, voice);
       }
       return voice;
@@ -1508,10 +1577,11 @@ export function FeederScene({
 
     async function sing(bird: FeederBird) {
       const sci = bird.species_sci;
+      const gen = skyGen;
       due.set(sci, Infinity);
       const own = await voiceOf(bird);
       const voice = await songOf(bird);
-      if (dead || !onStage().some((b) => b.species_sci === sci)) return;
+      if (dead || gen !== skyGen || !onStage().some((b) => b.species_sci === sci)) return;
       if (!voice) {
         // No clip for this visit, or none fit to play. The bird sits
         // quietly; a later visit may have one. So may this one: the
@@ -1573,12 +1643,13 @@ export function FeederScene({
       // A review hour (?hour=) still wins over an ordinary replay's.
       const shownTs = special ? special.event.ts : hour === null ? replayLitTs : null;
       const then = shownTs !== null ? new Date(shownTs * 1000) : null;
-      const shown = then ? skyAtHour(hourOf(then), yardDay ?? dayOfYear(then)) : sky;
+      const setting = environment && sceneLight(environment);
+      const shown = setting?.sky ?? (then ? skyAtHour(hourOf(then), yardDay ?? dayOfYear(then)) : sky);
       shownDark = shown.night;
       // The yard follows the calendar (#918): today's for the live feeder,
       // and a replay's own day, as it has its own hour. The light takes
       // that day's tint (#921), which in winter is none.
-      const day = yardDay ?? dayOfYear(then ?? now);
+      const day = setting?.day ?? yardDay ?? dayOfYear(then ?? now);
       stage.setSky(seasonSky(shown, day));
       stage.setYardDay(day);
     };
@@ -1593,7 +1664,7 @@ export function FeederScene({
     const madeUpDay = yardDay ?? dayOfYear(new Date());
     const snowySeason = yardOn(BUILT_IN_SEASONS, madeUpDay).show.has(FEEDER_SNOW);
     const demoWx: WeatherSample = snowySeason ? "snow" : "clear";
-    const weather = () => {
+    const weather = (changedSeason = false) => {
       const nowS = Math.floor(Date.now() / 1000);
       let w = wx ? sampleWeather(wx) : isDemo ? sampleWeather(demoWx) : sceneWeather(current, nowS);
       // The samples are winter's. Out of the snowy season a made-up day
@@ -1603,10 +1674,12 @@ export function FeederScene({
       }
       if (temp !== null) w = { ...w, tempF: temp };
       if (windMph !== null) w = { ...w, wind: windFromMph(windMph) };
-      stage.setWeather(w);
+      if (environment) w = sceneConditions(environment, w);
+      stage.setWeather(w, changedSeason);
       setTempF(w.tempF);
       const rain = rainLevel(w);
-      if (raining > 0 && rain === 0) rainEndedAt = Date.now();
+      if (changedSeason) rainEndedAt = -Infinity;
+      else if (raining > 0 && rain === 0) rainEndedAt = Date.now();
       raining = rain;
       windRef.current = w.wind;
       const sound = soundRef.current;
@@ -1635,7 +1708,7 @@ export function FeederScene({
       if (gone.changes.length) applyLive(gone);
       // For review (?peek=): a bird looks in on the clock, one of those
       // here or, with nobody here, a chickadee.
-      if (peekS !== null && !stage.peeking && !covered() && Date.now() - peekedAt >= peekS * 1000) {
+      if (mode !== "scene" && peekS !== null && !stage.peeking && !covered() && Date.now() - peekedAt >= peekS * 1000) {
         const here = onStage();
         const who = here.length ? here[Math.floor(Math.random() * here.length)].species_sci : "Poecile atricapillus";
         if (stage.peek(who, Math.floor(Math.random() * 2 ** 31), peekEdge ?? undefined)) peekedAt = Date.now();
@@ -1649,7 +1722,24 @@ export function FeederScene({
         setSquirrel(critterWas);
       };
       noted();
-      if (mode === "replay") {
+      if (mode === "scene") {
+        if (player) {
+          const step = player(performance.now() - startedMs, {
+            dark: shownDark,
+            visiting: stage.critterVisiting,
+            groundBirds: stage.groundBirds,
+            loaded: stage.critterKinds,
+          });
+          replayed = step.birds;
+          if (step.changes.length) show(step);
+          if (step.critter) {
+            for (const [i, call] of step.critter.calls.entries()) {
+              stage.critterVisit(step.critter.seed + i, call.kind, call.from, call.afterS);
+            }
+            noted();
+          }
+        }
+      } else if (mode === "replay") {
         const left = expireBirds(replayed, nowS, special ? SPECIAL_PRESENT_S : REPLAY_PRESENT_S);
         if (left.changes.length) {
           replayed = left.birds;
@@ -1672,7 +1762,7 @@ export function FeederScene({
       // Asked after the above, so it is asked of whichever is now on show.
       const inReplay = mode === "replay";
       if (
-        critterDue({
+        mode !== "scene" && critterDue({
           nowMs: Date.now(),
           quietSinceMs: quietSince,
           lastGoneMs: critterGoneAt,
@@ -1873,7 +1963,7 @@ export function FeederScene({
             });
             changes.push(...step.changes);
           }
-          applyLive({ birds: step.birds, changes }, 0.8);
+          applyLive({ birds: step.birds, changes }, true);
         })
         .catch(() => {});
 
@@ -1914,6 +2004,7 @@ export function FeederScene({
         if (dead) return;
         setLoaded(true);
         stage.start();
+        if (autoScene) scene(null);
         quietSince = Date.now();
         // Before the record, so the first birds on screen can use it. The
         // demo asks too: its birds are made up, but their cards are real.
@@ -1945,7 +2036,7 @@ export function FeederScene({
       for (const source of playing) source.stop();
       stage.dispose();
     };
-  }, [demo, castAll, presentS, quietS, retroRows, enhanced, hour, yardDay, yardModel, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, swoopDemo, critterS, critterKind, peekS, peekEdge, debug]);
+  }, [autoScene, demo, castAll, presentS, quietS, retroRows, enhanced, hour, yardDay, yardModel, wx, temp, windMph, chatDemo, groundDemo, flyoverDemo, swoopDemo, critterS, critterKind, peekS, peekEdge, debug]);
 
   function toggleListening() {
     // Browsers only let sound start from a gesture: the graph is built here.
@@ -2073,27 +2164,35 @@ export function FeederScene({
     controlsRef.current?.replay(specialPeriod(visit), visit);
   }
 
-  // The guided tour (#843): once per browser, when the scene is up.
-  // The camera keeps the scene above the two buttons (#860): measure how
-  // much of the canvas they cover, with a little air over them, whenever
-  // either changes size.
-  useEffect(() => {
+  // On a phone, frame the birds between the badge and the open sheet.
+  // Hide the covered mode buttons from both sight and keyboard navigation.
+  useLayoutEffect(() => {
     const nav = buttonsRef.current;
     const canvas = canvasRef.current;
-    if (!loaded || !nav || !canvas) return;
+    const badge = badgeRef.current;
+    if (!loaded || !nav || !canvas || !badge) return;
     const measure = () => {
-      const gap = 10;
-      const px = canvas.getBoundingClientRect().bottom - nav.getBoundingClientRect().top + gap;
-      floorRef.current = px;
-      controlsRef.current?.floor(px);
+      const sheet = sceneControls?.getBoundingClientRect();
+      const view = canvas.getBoundingClientRect();
+      const open = sheet && sheet.height > 0 && sheet.bottom >= view.bottom - 1;
+      nav.style.visibility = open ? "hidden" : "";
+      nav.inert = !!open;
+      const px = view.bottom - (open ? sheet.top : nav.getBoundingClientRect().top) + 10;
+      const left = sheet && !open && sheet.width ? (sheet.right - view.left) / view.width : 0;
+      const top = open || left ? badge.getBoundingClientRect().bottom - view.top + 6 : 0;
+      floorRef.current = { px, top, left };
+      controlsRef.current?.floor(px, top, left);
     };
     const watcher = new ResizeObserver(measure);
     watcher.observe(nav);
     watcher.observe(canvas);
+    watcher.observe(badge);
+    if (sceneControls) watcher.observe(sceneControls);
     measure();
     return () => watcher.disconnect();
-  }, [loaded]);
+  }, [loaded, sceneControls]);
 
+  // The guided tour (#843): once per browser, when the scene is up.
   useEffect(() => {
     if (!loaded) return;
     let stored: string | null = null;
@@ -2102,7 +2201,7 @@ export function FeederScene({
     } catch {
       // No storage (a locked-down browser): the tour shows each visit.
     }
-    if (!tourDue(stored, demo !== "off", tourParam)) return;
+    if (!tourDue(stored, autoScene || demo !== "off", tourParam)) return;
     // A moment to see the yard before the tour covers some of it.
     const start = setTimeout(() => setTour(0), 900);
     return () => clearTimeout(start);
@@ -2188,15 +2287,29 @@ export function FeederScene({
   // Everything a hand touches is at least 48 px tall, in plain words.
   const panel = "rounded-md bg-[rgba(20,30,44,.82)] text-white shadow-lg";
   const button =
-    "min-h-12 cursor-pointer rounded-md px-5 font-mono text-base tracking-wide text-white sm:text-lg";
-  const live = replaying === null;
+    "min-h-12 cursor-pointer rounded-md px-5 font-mono text-base tracking-wide text-white max-[380px]:px-2 sm:text-lg";
+  const live = !scenes && replaying === null;
+  function openScenes() {
+    closeCard();
+    setPicking(false);
+    setSceneKey((key) => key + 1);
+    controlsRef.current?.scene(null);
+  }
+  function playScene(scene: Scene, pool: SceneBird[]) {
+    closeCard();
+    controlsRef.current?.scene(scene, pool);
+  }
+  function previewScene(scene: Scene | null) {
+    closeCard();
+    controlsRef.current?.scene(scene);
+  }
   // The special visitors' colour (#759): the notice strip's gold, with dark
   // words on it. Nothing else on this page wears it.
   const gold = "bg-[#d9a441] text-[#1c1408]";
   // What the tour's step is about glows (#843).
   const glow = (mark: TourMark) => (tourMark === mark ? "feeder-tour-glow" : "");
   // Not while the earlier visits are open: those are what the step is about.
-  const pointing = tourMark === "watch" && !picking;
+  const pointing = (tourMark === "watch" || tourMark === "scenes") && !picking;
   // The busy spells on show, and the two buttons that turn the page (#899).
   // At either end a button stays where it is, dimmed, and does nothing.
   const spells = pageOf(periods, spellPage, spellsPer);
@@ -2228,6 +2341,18 @@ export function FeederScene({
       />
       <div ref={labelsRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
+      {loaded && scenes && (
+        <ScenePanel
+          key={sceneKey}
+          controlsRef={setSceneControls}
+          demo={demo !== "off"}
+          autoPlay={autoScene && sceneKey === 0}
+          hidden={picking || tour !== null || card !== null}
+          onPlay={playScene}
+          onPreview={previewScene}
+        />
+      )}
+
       <div className="absolute top-3 left-3 flex items-center gap-2">
         <Link href="/aviary" className={`${button} ${panel} flex items-center`} aria-label={`Back to ${title}`}>
           {/* A phone's top row also holds ? and the sound (#843). */}
@@ -2258,18 +2383,19 @@ export function FeederScene({
         </button>
       </div>
 
-      {/* Which of the two you are watching, in words. */}
+      {/* Which mode is on screen, in words. */}
       {loaded && (
-        <div className={`pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 ${featured ? "lg:top-3" : "sm:top-3"}`}>
+        <div className={`pointer-events-none absolute inset-x-0 top-[4.75rem] flex flex-col items-center gap-3 px-3 ${scenes ? "md:top-3" : featured ? "lg:top-3" : "sm:top-3"}`}>
           <p
-            className={`rounded-md px-3 py-2 text-center font-mono text-base tracking-normal shadow-lg sm:px-4 sm:text-lg sm:tracking-wide ${live ? "bg-[rgba(34,110,78,.92)] text-white" : featured ? `${gold} font-semibold` : "bg-[rgba(150,92,20,.94)] text-white"}`}
+            ref={badgeRef}
+            className={`rounded-md px-3 py-2 text-center font-mono text-base tracking-normal shadow-lg sm:px-4 sm:text-lg sm:tracking-wide ${scenes ? `flex min-h-12 items-center justify-center bg-[#2b5a8a] text-white max-md:w-full md:max-lg:-translate-x-6 md:max-lg:text-base md:max-lg:tracking-normal ${!sceneBadge.playing ? "max-md:hidden" : ""}` : live ? "bg-[rgba(34,110,78,.92)] text-white" : featured ? `${gold} font-semibold` : "bg-[rgba(150,92,20,.94)] text-white"}`}
             role="status"
           >
-            {live
+            {sceneBadge?.text ?? (replaying === null
               ? `${demo === "off" ? "Live" : "Live (demo)"}: ${nowText(now)}${tempF === null ? "" : `, ${readingText(tempF)}`}`
               : featured
                 ? `★ ${specialLabel(featured.kind)}: ${featured.event.species_common}, ${specialWhen(featured.event.ts, now)}`
-                : `Replay: ${periodTitle(replaying, now)}`}
+                : `Replay: ${periodTitle(replaying, now)}`)}
           </p>
           {/* The last bird to pass over (#803), for five minutes: a tap opens
               its card, which can send it over again. */}
@@ -2284,12 +2410,12 @@ export function FeederScene({
           )}
           {!live && arrival && (
             <div
-              key={arrival}
-              className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3`}
-              style={{ animation: `feeder-alert-out ${ARRIVAL_FADE_MS}ms ease-in ${ARRIVAL_SHOW_MS}ms forwards` }}
+              key={arrival.id}
+              className={`${panel} pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-3 ${scenes ? "z-[12] lg:ml-64" : ""}`}
+              style={{ animation: `feeder-alert-out ${ARRIVAL_FADE_MS}ms ease-in ${scenes ? ARRIVAL_SHOW_MS - ARRIVAL_FADE_MS : ARRIVAL_SHOW_MS}ms forwards` }}
               role="alert"
             >
-              <p className="font-display text-xl sm:text-2xl">A {arrival} just arrived!</p>
+              <p className="font-display text-xl sm:text-2xl">A {arrival.name} just arrived!</p>
               <button type="button" onClick={watchLive} className={`${button} bg-[rgba(34,110,78,1)]`}>
                 Watch live
               </button>
@@ -2330,11 +2456,11 @@ export function FeederScene({
           dims, so the buttons and the panel above them are what is lit. */}
       {pointing && <div aria-hidden className="pointer-events-none absolute inset-0 z-[15] bg-[rgba(10,16,24,.62)]" />}
 
-      {/* The one switch: two big buttons. */}
+      {/* The bottom row stays visible while choosing a mode. */}
       {loaded && (
         <nav
           ref={buttonsRef}
-          className={`absolute inset-x-0 bottom-4 flex justify-center gap-3 px-3 ${pointing ? "z-[16]" : ""}`}
+          className={`pointer-events-none [&>button]:pointer-events-auto absolute inset-x-0 bottom-4 flex justify-center gap-2 px-2 max-sm:[&>button]:px-2 max-sm:[&>button]:leading-tight max-sm:[&>button]:tracking-normal sm:gap-3 sm:px-3 ${scenes ? "lg:max-[1100px]:pl-24" : ""} ${pointing ? "z-[16]" : ""}`}
           aria-label="What to watch"
         >
           <button
@@ -2343,23 +2469,32 @@ export function FeederScene({
             aria-pressed={live}
             className={`${button} ${glow("watch")} relative ${live ? "bg-[rgba(34,110,78,.95)] ring-2 ring-white" : panel}`}
           >
-            {pointing && arrow}
+            {tourMark === "watch" && pointing && arrow}
             Live now
           </button>
           <button
             type="button"
-            onClick={() => setPicking((p) => !p)}
+            onClick={() => { if (scenes) closeCard(); setPicking((p) => !p); }}
             aria-expanded={picking}
-            aria-pressed={!live}
-            className={`${button} ${glow("watch")} relative flex items-center gap-2 ${live ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
+            aria-pressed={replaying !== null}
+            className={`${button} ${glow("watch")} relative flex items-center gap-2 ${replaying === null ? panel : "bg-[rgba(150,92,20,.95)] ring-2 ring-white"}`}
           >
-            {pointing && arrow}
-            Earlier visits
+            {tourMark === "watch" && pointing && arrow}
+            <span>Earlier visits</span>
             {specials.length > 0 && (
               <span className={`${gold} rounded-full px-2 py-0.5 text-base leading-none font-semibold`}>
                 ★<span className="sr-only"> A special visitor is waiting</span>
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={openScenes}
+            aria-pressed={scenes}
+            className={`${button} ${glow("scenes")} relative ${scenes ? "bg-[#2b5a8a] ring-2 ring-white" : panel}`}
+          >
+            {tourMark === "scenes" && arrow}
+            My scenes
           </button>
         </nav>
       )}

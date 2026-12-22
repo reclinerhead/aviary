@@ -80,7 +80,7 @@ export function FeederTour({
   // The step about the two buttons at the bottom sits just above them,
   // over a dimmed page, with arrows pointing down at them (#843). Every
   // other step sits in the middle, clear of the buttons at the top.
-  const place = s.rows
+  const place = s.rows || s.mark === "scenes"
     ? "inset-x-3 bottom-[7.75rem] mx-auto max-h-[calc(100%-8.5rem)] max-w-xl overflow-y-auto p-5 [scrollbar-width:thin] sm:p-6"
     : "inset-x-3 top-1/2 mx-auto max-w-xl -translate-y-1/2 p-5 sm:p-7";
   return (

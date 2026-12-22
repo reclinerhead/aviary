@@ -56,6 +56,11 @@ describe("tourBird", () => {
 });
 
 describe("TOUR_STEPS", () => {
+  it("explains both ways to make a scene", () => {
+    const step = TOUR_STEPS.find((s) => s.mark === "scenes");
+    expect(step?.body.join(" ")).toMatch(/Surprise me.*Build my own/);
+  });
+
   it("has the bird step and ends on the ? button", () => {
     expect(TOUR_STEPS.some((s) => s.mark === "bird")).toBe(true);
     expect(TOUR_STEPS[TOUR_STEPS.length - 1].mark).toBe("help");

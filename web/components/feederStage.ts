@@ -963,8 +963,15 @@ export class FeederStage {
 
   /** The real weather (lib/feederWeather.ts): what falls, the wind, the
    * cloud over the light, and the thermometer's reading. */
-  setWeather(weather: SceneWeather): void {
+  setWeather(weather: SceneWeather, changedSeason = false): void {
     this.weather = weather;
+    // A jump between seasons skips the ordinary minute-long thaw.
+    if (changedSeason) {
+      this.driftLevel.fill(0);
+      this.driftSlide.fill(-1);
+      this.snow.level = 0;
+      this.driftsPrimed = false;
+    }
     if (!this.driftsPrimed && weather !== FAIR) {
       // The first real word on the weather: if it is snowing, it has been
       // for a while, and some of it is already lying (#786).
@@ -996,8 +1003,8 @@ export class FeederStage {
     const fog = this.scene.fog as THREE.Fog;
     fog.color.set(sky.fog);
     const see = visibility(this.weather);
-    fog.near = see.near;
-    fog.far = see.far;
+    fog.near = see.near + this.fogOffset;
+    fog.far = see.far + this.fogOffset;
     // What falls takes the day's colour: white by day, blue-grey by night.
     (this.snow.object.material as THREE.PointsMaterial).color.set(sky.fillSky).lerp(WHITE, 0.55);
     (this.rain.object.material as THREE.LineBasicMaterial).color.set(sky.fillSky).lerp(WHITE, 0.25);
@@ -1817,6 +1824,11 @@ export class FeederStage {
   /** How many passes are in the sky. */
   get flying(): number {
     return this.passes.length;
+  }
+
+  /** Avoid sending a second pass over a scene while the first is still here. */
+  flyingNow(sci: string): boolean {
+    return this.passes.some((p) => p.bird.species_sci === sci) || this.flyWaiting.some((p) => p.bird.species_sci === sci);
   }
 
   /** Clear the sky: for a switch between live and a replay. */
@@ -3259,16 +3271,17 @@ export class FeederStage {
 
   /** CSS pixels at the bottom of the screen that the buttons cover. */
   private floorPx = 0;
+  private topPx = 0;
+  private fogOffset = 0;
+  private leftShare = 0;
 
   /** How much of the screen, from its bottom, the buttons and the gap over
    * them take (components/FeederScene.tsx measures it): the camera keeps
    * what it frames above that line. */
-  setFloor(px: number): void {
+  setFloor(px: number, top = 0, leftShare = 0): void {
     this.floorPx = Math.max(0, px);
-  }
-
-  private floorShare(): number {
-    return this.height > 0 ? Math.min(FLOOR_MAX_SHARE, this.floorPx / this.height) : 0;
+    this.topPx = top;
+    this.leftShare = leftShare;
   }
 
   /** How much of the screen's width a bird's card covers when it stands at
@@ -3287,6 +3300,12 @@ export class FeederStage {
       .map((a) => a.bird.perch);
     const held = this.focus ? this.actors.get(this.focus) : undefined;
     const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
+    // An open scene sheet changes the shape of the visible window. Frame
+    // for that window first, then extend the camera above and below it.
+    const sheet = this.topPx > 0 && this.height > 0;
+    const top = sheet ? Math.min(0.25, this.topPx / this.height) : 0;
+    const bottom = this.height > 0 ? Math.min(sheet ? 0.57 : FLOOR_MAX_SHARE, this.floorPx / this.height) : 0;
+    const aspect = sheet ? this.aspect / (1 - top - bottom) : this.aspect;
     const want = close
       ? focusFrame(
           this.layout,
@@ -3303,7 +3322,7 @@ export class FeederStage {
               }
             : undefined,
         )
-      : sceneFrame(this.layout, occupied, this.aspect);
+      : sceneFrame(this.layout, occupied, aspect);
     // A squirrel at the post (#826): the camera comes down to the ground
     // for it, and takes in whatever birds are here too.
     if (this.critters.length && !close) {
@@ -3317,13 +3336,13 @@ export class FeederStage {
         const y1 = Math.max(want.cy + want.halfH, box.cy + box.halfH);
         want.cx = (x0 + x1) / 2;
         want.cy = (y0 + y1) / 2;
-        want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / this.aspect);
-        want.halfW = want.halfH * this.aspect;
+        want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / aspect);
+        want.halfW = want.halfH * aspect;
       }
     }
     // Pull back to watch a bird come in or go, as far as the whole feeder
     // and a little more; past that it simply crosses the edge of the frame.
-    const whole = sceneFrame(this.layout, [], this.aspect);
+    const whole = sceneFrame(this.layout, [], aspect);
     const reach = whole.halfH * 1.25;
     let x0 = want.cx - want.halfW;
     let x1 = want.cx + want.halfW;
@@ -3338,7 +3357,7 @@ export class FeederStage {
       if (a.flight?.toFromEye) continue;
       const p = a.root.position;
       if (p.z > 3 || p.z < -12) continue;
-      const x = Math.min(whole.cx + reach * this.aspect, Math.max(whole.cx - reach * this.aspect, p.x));
+      const x = Math.min(whole.cx + reach * aspect, Math.max(whole.cx - reach * aspect, p.x));
       const y = Math.min(whole.cy + reach, Math.max(whole.cy - reach, p.y));
       x0 = Math.min(x0, x - 0.9);
       x1 = Math.max(x1, x + 0.9);
@@ -3347,8 +3366,8 @@ export class FeederStage {
     }
     want.cx = (x0 + x1) / 2;
     want.cy = (y0 + y1) / 2;
-    want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / this.aspect);
-    want.halfW = want.halfH * this.aspect;
+    want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / aspect);
+    want.halfW = want.halfH * aspect;
     // The visitor's wheel (#831), on top of all that: out toward the whole
     // feeder, or in on the same middle. Quick while the wheel is turning,
     // the camera's own pace once it eases home.
@@ -3356,8 +3375,13 @@ export class FeederStage {
     // chose to show goes above them, so nothing on the ground walks behind
     // them. Not for a close-up, which frames its bird clear of the card.
     if (!close) {
-      Object.assign(want, overFloor(want, this.floorShare(), this.aspect));
-      Object.assign(whole, overFloor(whole, this.floorShare(), this.aspect));
+      Object.assign(want, overFloor(want, bottom + top, this.aspect));
+      Object.assign(whole, overFloor(whole, bottom + top, this.aspect));
+      want.cy += 2 * top * want.halfH;
+      whole.cy += 2 * top * whole.halfH;
+      // Centre the feeder in the space beside the desktop controls.
+      want.cx -= this.leftShare * want.halfW;
+      whole.cx -= this.leftShare * whole.halfW;
     }
     this.easeZoom(dt);
     this.zoomMax = lookZoomMax(want, whole);
@@ -3376,6 +3400,15 @@ export class FeederStage {
       this.frame.halfH = approach(this.frame.halfH, look.halfH, pace, dt);
     }
     const distance = this.frame.halfH / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    // Pulling back for a phone sheet can put even the feeder beyond
+    // the fog plane. Keep the haze at the same depth behind the birds.
+    if (sheet || this.fogOffset) {
+      const offset = sheet ? Math.max(0, distance - 24) : 0;
+      const fog = this.scene.fog as THREE.Fog;
+      fog.near += offset - this.fogOffset;
+      fog.far += offset - this.fogOffset;
+      this.fogOffset = offset;
+    }
     this.camera.position.set(this.frame.cx, this.frame.cy, distance);
     this.camera.lookAt(this.frame.cx, this.frame.cy, 0);
   }
