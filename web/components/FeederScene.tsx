@@ -467,12 +467,12 @@ export function FeederScene({
     /** The tour's bird flies off, if it is still here. */
     dismissGuest: () => void;
     /** CSS pixels at the bottom of the canvas the buttons cover (#860). */
-    floor: (px: number, top: number, left: number) => void;
+    floor: (px: number, top: number) => void;
   } | null>(null);
   const buttonsRef = useRef<HTMLElement>(null);
   const [sceneControls, setSceneControls] = useState<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLParagraphElement>(null);
-  const floorRef = useRef({ px: 0, top: 0, left: 0 });
+  const floorRef = useRef({ px: 0, top: 0 });
   /** The bird whose card is up (#752), and whether it is still here. */
   const [card, setCard] = useState<{ sci: string; common: string; over?: Overhead; tour?: boolean } | null>(null);
   /** Whether the page has had its first tap yet, and the sound button. */
@@ -703,7 +703,7 @@ export function FeederScene({
       },
       retroRows,
     );
-    stage.setFloor(floorRef.current.px, floorRef.current.top, floorRef.current.left);
+    stage.setFloor(floorRef.current.px, floorRef.current.top);
     const fit = () => stage.resize(canvas.clientWidth, canvas.clientHeight);
     const watcher = new ResizeObserver(fit);
     watcher.observe(canvas);
@@ -918,6 +918,7 @@ export function FeederScene({
       if (mode !== "scene") return;
       environment = null;
       player = null;
+      stage.centerPost(false);
       setSceneBadge(null);
       weather(true);
       light();
@@ -952,6 +953,7 @@ export function FeederScene({
       environment = next;
       const text = !next ? "My scenes" : !pool ? "My scenes · Build my own" :
         `My scene · ${next.season[0].toUpperCase()}${next.season.slice(1)} ${next.time}`;
+      stage.centerPost(!!player);
       setSceneBadge({ text, playing: !!player });
       light();
       if (shownDark) stage.clearCritter();
@@ -1040,8 +1042,8 @@ export function FeederScene({
       scene,
       replay,
       joinSongs,
-      floor: (px, top, left) => {
-        stage.setFloor(px, top, left);
+      floor: (px, top) => {
+        stage.setFloor(px, top);
       },
       pick: (x, y) => {
         const sci = stage.pick(x, y);
@@ -2178,10 +2180,10 @@ export function FeederScene({
       nav.style.visibility = open ? "hidden" : "";
       nav.inert = !!open;
       const px = view.bottom - (open ? sheet.top : nav.getBoundingClientRect().top) + 10;
-      const left = sheet && !open && sheet.width ? (sheet.right - view.left) / view.width : 0;
-      const top = open || left ? badge.getBoundingClientRect().bottom - view.top + 6 : 0;
-      floorRef.current = { px, top, left };
-      controlsRef.current?.floor(px, top, left);
+      // Desktop controls float over the yard without moving the camera.
+      const top = sceneBadge?.playing ? badge.getBoundingClientRect().bottom - view.top + 6 : 0;
+      floorRef.current = { px, top };
+      controlsRef.current?.floor(px, top);
     };
     const watcher = new ResizeObserver(measure);
     watcher.observe(nav);
@@ -2190,7 +2192,7 @@ export function FeederScene({
     if (sceneControls) watcher.observe(sceneControls);
     measure();
     return () => watcher.disconnect();
-  }, [loaded, sceneControls]);
+  }, [loaded, sceneControls, sceneBadge?.playing]);
 
   // The guided tour (#843): once per browser, when the scene is up.
   useEffect(() => {
