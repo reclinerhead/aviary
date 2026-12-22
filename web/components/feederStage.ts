@@ -11,6 +11,7 @@
 // scene renders at that many rows and the canvas is scaled up unsmoothed.
 
 import * as THREE from "three";
+import { glideCamera } from "@/lib/feederCamera";
 import { woodpeckerFold, wingExtension, woodpeckerPose } from "@/lib/woodpecker";
 import { sparePerch, visitPlumage } from "@/lib/feederPair";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "@/lib/songbird";
@@ -712,6 +713,7 @@ export class FeederStage {
   private width = 1;
   private height = 1;
   private frame = { cx: 0, cy: 3, halfH: 4 };
+  private cameraLead = { ...this.frame };
   private framed = false;
   private raf = 0;
   private last = 0;
@@ -3298,10 +3300,10 @@ export class FeederStage {
   }
 
   private aim(dt: number): void {
+    // Frame the landing spot and keep it until the bird is gone. A bird
+    // leaving the screen can then fly out without pulling the view along.
     const occupied = [...this.actors.values()]
-      // One leaving over the viewer's head keeps its place in the frame
-      // until it is gone, so the camera holds still for it to come (#848).
-      .filter((a) => (a.phase !== "leaving" || a.flight?.toFromEye) && a.t >= -0.8)
+      .filter((a) => a.t >= -0.8)
       .map((a) => a.bird.perch);
     const held = this.focus ? this.actors.get(this.focus) : undefined;
     const close = held !== undefined && held.phase !== "leaving" && held.phase !== "arriving";
@@ -3327,7 +3329,7 @@ export class FeederStage {
               }
             : undefined,
         )
-      : sceneFrame(this.layout, occupied, aspect);
+      : sceneFrame(this.layout, occupied, aspect, this.centered);
     // A squirrel at the post (#826): the camera comes down to the ground
     // for it, and takes in whatever birds are here too.
     if (this.critters.length && !close) {
@@ -3344,38 +3346,14 @@ export class FeederStage {
         want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / aspect);
         want.halfW = want.halfH * aspect;
       }
+      if (this.centered) {
+        // Include a critter to either side without moving the feeder post.
+        want.halfH = Math.max(want.halfH, (want.halfW + Math.abs(want.cx)) / aspect);
+        want.halfW = want.halfH * aspect;
+        want.cx = 0;
+      }
     }
-    // Pull back to watch a bird come in or go, as far as the whole feeder
-    // and a little more; past that it simply crosses the edge of the frame.
     const whole = sceneFrame(this.layout, [], aspect);
-    const reach = whole.halfH * 1.25;
-    let x0 = want.cx - want.halfW;
-    let x1 = want.cx + want.halfW;
-    let y0 = want.cy - want.halfH;
-    let y1 = want.cy + want.halfH;
-    for (const a of this.actors.values()) {
-      // A bird being looked at closely is not left for one flying past.
-      const afoot = a.walker !== null && (a.phase === "arriving" || a.phase === "leaving");
-      if (close || !(a.flight || afoot) || a.t < 0) continue;
-      // One leaving over the viewer's head is coming to the camera: the
-      // camera backing off would only have it chase the camera (#848).
-      if (a.flight?.toFromEye) continue;
-      const p = a.root.position;
-      if (p.z > 3 || p.z < -12) continue;
-      const x = Math.min(whole.cx + reach * aspect, Math.max(whole.cx - reach * aspect, p.x));
-      const y = Math.min(whole.cy + reach, Math.max(whole.cy - reach, p.y));
-      x0 = Math.min(x0, x - 0.9);
-      x1 = Math.max(x1, x + 0.9);
-      y0 = Math.min(y0, y - 0.5);
-      y1 = Math.max(y1, y + 1.3);
-    }
-    // Keep enough room on each side of the post for the farther bird.
-    const centered = this.centered && !close;
-    const halfW = centered ? Math.max(-x0, x1) : (x1 - x0) / 2;
-    want.cx = centered ? 0 : (x0 + x1) / 2;
-    want.cy = (y0 + y1) / 2;
-    want.halfH = Math.max((y1 - y0) / 2, halfW / aspect);
-    want.halfW = want.halfH * aspect;
     // The visitor's wheel (#831), on top of all that: out toward the whole
     // feeder, or in on the same middle. Quick while the wheel is turning,
     // the camera's own pace once it eases home.
@@ -3395,14 +3373,20 @@ export class FeederStage {
     this.wholeFrame = whole;
     const still = this.zoom === 1 && this.pan.x === 0 && this.pan.y === 0;
     const look = still ? want : lookFrame(want, whole, this.zoom, this.aspect, this.pan);
-    const pace = this.zoomIdle < 0.6 ? 9 : 2.2;
     if (!this.framed) {
       this.frame = { cx: look.cx, cy: look.cy, halfH: look.halfH };
       this.framed = true;
-    } else {
+      Object.assign(this.cameraLead, this.frame);
+    } else if (close || !still || this.zoomIdle < 0.6) {
+      // Direct input keeps its quick response. Start the next automatic
+      // move from the view the visitor actually left on screen.
+      const pace = this.zoomIdle < 0.6 ? 9 : 2.2;
       this.frame.cx = approach(this.frame.cx, look.cx, pace, dt);
       this.frame.cy = approach(this.frame.cy, look.cy, pace, dt);
       this.frame.halfH = approach(this.frame.halfH, look.halfH, pace, dt);
+      Object.assign(this.cameraLead, this.frame);
+    } else {
+      glideCamera(this.frame, this.cameraLead, look, dt);
     }
     const distance = this.frame.halfH / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     // Pulling back for a phone sheet can put even the feeder beyond
