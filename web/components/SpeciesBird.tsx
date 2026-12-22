@@ -509,11 +509,6 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
       <p className="hidden pointer-coarse:block">
         Drag the bird with one finger to turn it and tip it. Pinch with two fingers to zoom in and out.
       </p>
-      <p>Try the buttons at the top: the bird will sing or spread its wings.</p>
-      <p>
-        Press Close, or <span className="pointer-coarse:hidden">click</span>
-        <span className="hidden pointer-coarse:inline">tap</span> outside the picture, to go back to the page.
-      </p>
     </>
   );
 
@@ -640,16 +635,18 @@ export function SpeciesBird({ sci, common, playing, audio, singing, onSing }: Pr
           {/* On a short window the instructions wait behind "How to use",
               and open over the bird only while they are asked for. */}
           {fold && help && (
-            <div id="species-bird-help" className={`absolute inset-x-2 ${choices ? "bottom-14" : "bottom-2"} space-y-1 rounded border border-linebright bg-panel p-3 text-base leading-snug text-ink`}>
+            <div id="species-bird-help" className={`absolute inset-x-2 ${choices ? "bottom-14" : "bottom-2"} rounded border border-linebright bg-panel p-3 text-base leading-snug text-inkdim`}>
               {howTo}
             </div>
           )}
         </div>
         {/* The big panel's foot (#917): how to play with it, in plain
-            words and always showing, and buttons for the same things. */}
+            words and always showing, and buttons for the same things.
+            One short paragraph in the dimmer ink (Todd): more was too
+            much writing down here, and the bright ink stood out. */}
         {open && (
           <div data-grow-fade className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 border-t border-line px-4 py-3">
-            {!fold && <div className="min-w-0 flex-1 basis-96 space-y-1 text-base leading-snug text-ink">{howTo}</div>}
+            {!fold && <div className="min-w-0 flex-1 basis-96 text-base leading-snug text-inkdim">{howTo}</div>}
             <div className="flex gap-2">
               {fold && (
                 <button
