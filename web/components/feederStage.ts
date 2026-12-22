@@ -13,7 +13,7 @@
 import * as THREE from "three";
 import { glideCamera } from "@/lib/feederCamera";
 import { woodpeckerFold, wingExtension, woodpeckerPose } from "@/lib/woodpecker";
-import { sparePerch, visitPlumage } from "@/lib/feederPair";
+import { nameplate, sparePerch, visitPlumage } from "@/lib/feederPair";
 import { cloneBird, crestPitch, juncoFlick, looksOut } from "@/lib/songbird";
 import { poseTurkey, strutRest, STRUT_EASE_S, STRUT_S } from "@/lib/turkey";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -1321,8 +1321,9 @@ export class FeederStage {
     }
 
     const label = document.createElement("div");
-    // A replayed bird's label carries the time it was really heard.
-    label.textContent = caption ? `${bird.species_common}\n${caption}` : bird.species_common;
+    // A replayed bird's label carries the time it was really heard, and a
+    // bird of a species with several forms says which it is (#935).
+    label.textContent = nameplate(bird, plumage, caption);
     label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
 
@@ -1770,7 +1771,8 @@ export class FeederStage {
     );
     // A painted flier (#909) wears one of its forms for the pass, drawn from
     // when it was heard: the same form however often the pass is watched.
-    const look = speciesLook(bird.species_sci, visitPlumage(bird.species_sci, bird.ts)?.primary);
+    const form = visitPlumage(bird.species_sci, bird.ts)?.primary;
+    const look = speciesLook(bird.species_sci, form);
     const birds: Flier[] = plan.mates.map(() => {
       const model = source.clone(true);
       // A bird that comes close (#905) is lit as it comes by the lamp that
@@ -1815,7 +1817,7 @@ export class FeederStage {
       };
     });
     const label = document.createElement("div");
-    label.textContent = caption ? `${bird.species_common}\n${caption}` : bird.species_common;
+    label.textContent = nameplate(bird, form, caption);
     label.style.cssText = LABEL_CSS;
     this.labels.appendChild(label);
     // Heard again before the last pass is out of sight: that one goes on.

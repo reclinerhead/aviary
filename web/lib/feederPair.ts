@@ -31,6 +31,17 @@ export function visitPlumage(sci: string, timestamp: number): { primary: string;
   return { primary };
 }
 
+/** The words on a bird's nameplate (#935): its name, then the form it is
+ * drawn in when its species has more than one, in parentheses, then the
+ * caption (a replay's time, or "companion"). A form the species does not
+ * have is left out, so a one-form bird's nameplate is its name alone. */
+export function nameplate(bird: Pick<FeederBird, "species_sci" | "species_common">, form?: string, caption = ""): string {
+  const lines = [bird.species_common];
+  if (form && plumageChoices(bird.species_sci)?.includes(form)) lines.push(`(${form})`);
+  if (caption) lines.push(caption);
+  return lines.join("\n");
+}
+
 /** Offer an adjacent shelf if possible. Even when a shelf is empty,
  * the suet visitor counts toward the limit. Ground birds do not. */
 export function sparePerch(birds: readonly FeederBird[], near: number, cols: number): number | null {
