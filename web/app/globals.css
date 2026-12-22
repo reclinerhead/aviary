@@ -143,6 +143,15 @@
   --quiz: #6180fe;
   --quiz-wash: color-mix(in oklab, var(--quiz) 9%, var(--panel-2));
 
+  /* Search ink (issue #937): the life list's box and bar while a search is
+     filtering the grid. Not a new hue: it borrows --rain's blue, the one
+     blue here already measured as bright enough to read as blue on these
+     panels (see --rain), and the one cool colour on a page of greens and
+     golds, which is the whole job. Its own name so the borrowing is a
+     decision in one place; rain marks live on the weather tab and never
+     share a view with the life list. */
+  --search-ink: var(--rain);
+
   /* The winter inks (issue #723). Two colors that belong to the seasonal
      layer and to nothing else: the lights, the presents and the cardinal in
      the masthead's tree line, December 1 through January 6. They are the
@@ -536,6 +545,43 @@ html[data-season="winter"] .winter-scene-small {
 .stamp {
   letter-spacing: 0.18em;
   text-transform: uppercase;
+}
+
+/* A search is on (#937): the life list's box while its query is filtering
+   the grid, and the bar over the grid that says so. The query is
+   session-persisted (#410), so a visitor can come back to five sparrows and
+   not know why; this is what points at the reason and the way out.
+
+   md and up only: on a phone the box sits directly over the grid, and the
+   bar itself is `hidden md:flex` in the markup.
+
+   The glow is a fixed box-shadow, never animated (the lamp's rule): it is a
+   state, not an arrival, and a pulse beside the list would nag for as long
+   as the search stayed on. */
+@media (min-width: 768px) {
+  .search-on,
+  .search-on:focus {
+    border-color: var(--search-ink);
+    box-shadow:
+      0 0 0 1px var(--search-ink),
+      0 0 14px 2px color-mix(in oklab, var(--search-ink) 55%, transparent);
+  }
+}
+.search-bar {
+  border-color: color-mix(in oklab, var(--search-ink) 55%, var(--line));
+  background: color-mix(in oklab, var(--search-ink) 9%, var(--panel-2));
+}
+.search-bar-button {
+  background: var(--search-ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+.search-bar-button:hover {
+  background: color-mix(in oklab, var(--search-ink) 80%, var(--ink));
+}
+.search-bar-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 /* The species hero's body clamp (#196, breakpointed by #318).
