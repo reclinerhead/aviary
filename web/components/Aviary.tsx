@@ -2583,6 +2583,11 @@ export function Aviary({
     query.trim() === ""
       ? order
       : order.filter((sci) => speciesMatches(roster[sci], query));
+  // A search is on (#937). The query is session-persisted (#410), so a
+  // visitor can come back to a grid of five sparrows with nothing saying
+  // why: from `md` up the box lights and a plain sentence with a way out
+  // sits over the grid.
+  const filtering = query.trim() !== "";
 
   const sortButton = (key: SortKey, label: string) => (
     <button
@@ -2659,7 +2664,11 @@ export function Aviary({
                     // the ✕'s reserved seat) so only ~76px of it was text.
                     // 160px leaves the placeholder room to sit whole and
                     // gives a real search term somewhere to go.
-                    className="stamp w-40 rounded-sm border border-line bg-panel2 py-1 pl-7 pr-6 text-[10px] text-ink transition-colors placeholder:text-inkfaint focus:border-linebright focus:outline-none"
+                    // `search-on` (#937, globals.css): the lit border and
+                    // glow while a query is filtering the grid, `md` up.
+                    className={`stamp w-40 rounded-sm border border-line bg-panel2 py-1 pl-7 pr-6 text-[10px] text-ink transition-colors placeholder:text-inkfaint focus:border-linebright focus:outline-none ${
+                      filtering ? "search-on" : ""
+                    }`}
                   />
                   {/* Always rendered, merely invisible while the box is
                       empty (the now-control idiom): the input's pr-6 is
@@ -2697,6 +2706,40 @@ export function Aviary({
             }
           />
           <div className="px-4 pb-4">
+            {/* The search-is-on bar (#937): what the grid is showing and one
+                large button that undoes it, for the visitor who comes back
+                to a filtered list and does not connect it to the small box
+                above. `md` up only: on a phone the box sits right over the
+                grid. It appears with the visitor's own typing (or with the
+                session restore that re-filters the grid in the same paint),
+                so the row it takes is never a shift nobody asked for. */}
+            {filtering && order.length > 0 && (
+              <div
+                role="status"
+                className="search-bar mb-3 hidden items-center justify-between gap-4 rounded-sm border px-4 py-2.5 md:flex"
+              >
+                {/* The sentence truncates before the count does, so a long
+                    query never pushes the number or the button out. */}
+                <span
+                  className="flex min-w-0 items-baseline gap-2 text-base text-ink"
+                  style={{ fontFamily: "var(--font-display)" }}
+                >
+                  <span className="min-w-0 truncate">
+                    Showing only birds matching “{query.trim()}”
+                  </span>
+                  <span className="shrink-0 text-sm text-inkdim">
+                    {shown.length} of {order.length} birds
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLifeListQuery("")}
+                  className="search-bar-button stamp min-h-11 shrink-0 rounded-sm px-4 text-xs transition-colors"
+                >
+                  ✕ Show all birds
+                </button>
+              </div>
+            )}
             {order.length === 0 ? (
               <div className="flex min-h-[280px] items-center justify-center rounded-sm border border-line bg-panel2">
                 <span className="stamp text-xs text-inkfaint">
