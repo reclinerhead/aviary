@@ -335,7 +335,9 @@ describe("critterPose", () => {
         was = p;
       }
     }
-  });
+    // Every frame of 40 visits: about 3 s at a desk and over Vitest's 5 s
+    // on a slow CI runner, where it has timed out without failing a check.
+  }, 30_000);
 });
 
 describe("the model", () => {

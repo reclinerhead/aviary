@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sparePerch, visitPlumage } from "./feederPair";
+import { nameplate, sparePerch, visitPlumage } from "./feederPair";
 import paintTable from "../data/feeder-paint.json";
 import type { BirdEvent } from "./bus";
 import {
@@ -719,6 +719,40 @@ describe("weighted plumage (#878)", () => {
       let n = Math.imul(t ^ (t >>> 16), 0x45d9f3b);
       n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
       expect(visitPlumage("Colaptes auratus", t)!.primary).toBe(plumageChoices("Colaptes auratus")![(n >>> 0) % 2]);
+    }
+  });
+});
+
+describe("the form on a nameplate (#935)", () => {
+  const cardinal = { species_sci: "Cardinalis cardinalis", species_common: "Northern Cardinal" };
+  const jay = { species_sci: "Cyanocitta cristata", species_common: "Blue Jay" };
+
+  it("names the form under the name, in parentheses, for a species with several", () => {
+    expect(nameplate(cardinal, "female")).toBe("Northern Cardinal\n(female)");
+    expect(nameplate({ species_sci: "Spinus tristis", species_common: "American Goldfinch" }, "Breeding Male")).toBe(
+      "American Goldfinch\n(Breeding Male)",
+    );
+  });
+
+  it("keeps a replay's time and a companion's caption under the form", () => {
+    expect(nameplate(cardinal, "male", "9:41 AM")).toBe("Northern Cardinal\n(male)\n9:41 AM");
+    expect(nameplate(cardinal, "male", "companion")).toBe("Northern Cardinal\n(male)\ncompanion");
+  });
+
+  it("leaves a one-form bird's nameplate as it was", () => {
+    expect(nameplate(jay)).toBe("Blue Jay");
+    expect(nameplate(jay, undefined, "9:41 AM")).toBe("Blue Jay\n9:41 AM");
+    // A form the species does not have is never printed.
+    expect(nameplate(jay, "female")).toBe("Blue Jay");
+    expect(nameplate(cardinal, "immature")).toBe("Northern Cardinal");
+    expect(nameplate(cardinal)).toBe("Northern Cardinal");
+  });
+
+  it("names every form of every species that has more than one", () => {
+    for (const sci of DRESSED_SPECIES) {
+      for (const form of plumageChoices(sci) ?? []) {
+        expect(nameplate({ species_sci: sci, species_common: "Bird" }, form)).toBe(`Bird\n(${form})`);
+      }
     }
   });
 });
