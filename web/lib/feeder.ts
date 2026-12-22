@@ -782,6 +782,7 @@ export function sceneFrame(
   layout: PerchLayout,
   occupied: readonly number[],
   aspect: number,
+  centered = false,
 ): Frame {
   const all = occupied.length === 0;
   const use = layout.perches.filter((_, i) => all || occupied.includes(i));
@@ -814,12 +815,14 @@ export function sceneFrame(
   const x1 = Math.max(...use.map((p) => p.x)) + side;
   const y0 = Math.min(...use.map((p) => p.y)) - below;
   const y1 = Math.max(...use.map((p) => p.y)) + above;
-  // Grow the short side so the box matches the screen's shape.
-  let halfW = (x1 - x0) / 2;
+  // In My scenes fit both sides of the post before adding screen padding.
+  // A change of perch on the same row then needn't change the zoom.
+  const cx = centered ? 0 : (x0 + x1) / 2;
+  let halfW = centered ? Math.max(-x0, x1) : (x1 - x0) / 2;
   let halfH = (y1 - y0) / 2;
   if (halfW / halfH < aspect) halfW = halfH * aspect;
   else halfH = halfW / aspect;
-  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, halfW, halfH };
+  return { cx, cy: (y0 + y1) / 2, halfW, halfH };
 }
 
 /** The frame for one bird that a visitor tapped (#752).
@@ -891,8 +894,7 @@ export function focusFrame(
 /** How far the wheel can bring the scene in: this share of the frame the
  * camera chose. */
 export const LOOK_ZOOM_MIN = 0.5;
-/** How far it can send it out: the whole feeder and a quarter more, the
- * same reach the camera allows itself to watch a bird come or go. */
+/** The wheel can pull back to the whole feeder and a quarter more. */
 export const LOOK_ZOOM_REACH = 1.25;
 /** Seconds after the last turn of the wheel before the camera goes back to
  * its own frame, and how quickly it eases there (per second, on the log of

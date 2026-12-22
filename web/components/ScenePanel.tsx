@@ -125,7 +125,6 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
   const [expanded, setExpanded] = useState(false);
   const desktop = useSyncExternalStore(watchLayout, desktopLayout, () => false);
   const [sidebar, setSidebar] = useState<"intro" | "open" | "closed">("intro");
-  const [hovered, setHovered] = useState(false);
   const closed = desktop && sidebar === "closed";
   const gear = useRef<HTMLButtonElement>(null);
   const hide = useRef<HTMLButtonElement>(null);
@@ -133,13 +132,29 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
   const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
 
-  // Only the initial preview closes itself. Using any control or opening
-  // the gear keeps the panel in place for the rest of this scene.
+  // A short introduction, then ten quiet seconds whenever the controls
+  // are used. Pointer motion counts as activity, a parked cursor does not.
   useEffect(() => {
-    if (!desktop || hidden || view !== "playing" || sidebar !== "intro" || hovered) return;
-    const timer = setTimeout(() => setSidebar("closed"), 5000);
-    return () => clearTimeout(timer);
-  }, [desktop, hidden, view, sidebar, hovered]);
+    if (!desktop || hidden || view !== "playing" || sidebar === "closed") return;
+    const controls = hide.current?.closest("section");
+    if (!controls) return;
+    const collapse = () => {
+      moveFocus.current = controls.contains(document.activeElement);
+      setSidebar("closed");
+    };
+    let timer = setTimeout(collapse, sidebar === "intro" ? 5000 : 10000);
+    const active = () => {
+      clearTimeout(timer);
+      if (sidebar === "intro") setSidebar("open");
+      else timer = setTimeout(collapse, 10000);
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "focusin", "click", "scroll"];
+    for (const event of events) controls.addEventListener(event, active);
+    return () => {
+      clearTimeout(timer);
+      for (const event of events) controls.removeEventListener(event, active);
+    };
+  }, [desktop, hidden, view, sidebar]);
 
   function toggleSidebar() {
     moveFocus.current = true;
@@ -330,8 +345,6 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
             </button>
           )}
           <section ref={controlsRef} id="scene-controls" inert={closed}
-            onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-            onFocus={() => setSidebar("open")} onPointerDown={() => setSidebar("open")}
             className={panel + " origin-top-left lg:motion-safe:duration-400 lg:motion-safe:ease-out " +
               // On reopen, visibility must be immediate for keyboard focus.
               (closed ? "lg:motion-safe:transition-[translate,scale,opacity,visibility] pointer-events-none! invisible -translate-x-4 scale-[.12] opacity-0 "
