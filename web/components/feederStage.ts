@@ -366,16 +366,16 @@ const THERMO_COLORS: Record<string, string> = { snow: "#eef3f8" };
 
 // A bird on the ground (#794). What differs between the shapes in how
 // they move: how fast each walks in, units a second; how it carries its
-// body, neck and tail at rest, radians; and how far it rolls from side to
+// body, neck, head and tail at rest, radians; and how far it rolls from side to
 // side as it walks (a duck waddles, #799). Their sizes are the models'
 // own, in lib/feeder.ts (GROUND_SHAPES).
 export const GROUND_BIRDS: Record<
   GroundKind,
-  GroundShape & { pace: number; body: number; neck: number; tail: number; waddle: number }
+  GroundShape & { pace: number; body: number; neck: number; head: number; tail: number; waddle: number }
 > = {
-  turkey: { ...GROUND_SHAPES.turkey, pace: 1.25, body: -0.05, neck: 0, tail: -0.5, waddle: 0 },
-  pheasant: { ...GROUND_SHAPES.pheasant, pace: 1.45, body: -0.1, neck: 0.05, tail: 0.1, waddle: 0 },
-  duck: { ...GROUND_SHAPES.duck, pace: 1.0, body: -0.08, neck: 0, tail: 0.4, waddle: 0.11 },
+  turkey: { ...GROUND_SHAPES.turkey, pace: 1.25, body: -0.05, neck: 0, head: 0, tail: -0.5, waddle: 0 },
+  pheasant: { ...GROUND_SHAPES.pheasant, pace: 1.45, body: -0.1, neck: 0.05, head: 0, tail: 0.1, waddle: 0 },
+  duck: { ...GROUND_SHAPES.duck, pace: 1.0, body: -0.17, neck: 0, head: 0.28, tail: 0.08, waddle: 0.11 },
 };
 // Walking, a ground bird is nearly side on to the viewer; standing, it is
 // turned a little more toward them.
@@ -389,7 +389,7 @@ const LEAVE_PACE = 1.2;
 export const GROUND_PECK = {
   turkey: { body: 0.82, neck: 1.5, head: -0.42 },
   pheasant: { body: 0.75, neck: 1.2, head: -0.2 },
-  duck: { body: 0.6, neck: 0.9, head: -0.3 },
+  duck: { body: 0.55, neck: 0.8, head: -0.3 },
 } as const;
 /** What a bird on the ground has that a bird on the feeder does not. */
 type Walker = {
@@ -2783,7 +2783,7 @@ export class FeederStage {
 
   // --- One bird on the ground, one frame (#794) ------------------------------
 
-  /** A turkey or a pheasant: it walks in from the side of the yard, feeds
+  /** A turkey, pheasant or duck: it walks in from the side of the yard, feeds
    * on the snow under the shelves, strolls a little, and walks off. The
    * same phases as a bird on the feeder ("arriving" is the walk in), so
    * songs, cards and conversations need know nothing about it. */
@@ -2793,7 +2793,7 @@ export class FeederStage {
     const pos = a.root.position;
     let bodyPitch = shape.body + Math.sin(this.clock * 1.3 + a.seed) * 0.012;
     let neckPitch = shape.neck;
-    let headPitch = 0;
+    let headPitch = shape.head;
     let tailPitch = shape.tail;
     let beakTo = 0;
     let pace = 0;
@@ -4515,6 +4515,7 @@ export type Rim = { color: { value: THREE.Color }; strength: { value: number }; 
 export async function loadPlumage(file: string): Promise<THREE.Texture | undefined> {
   try {
     const texture = await new THREE.TextureLoader().loadAsync(`/models/${file}`);
+    texture.name = file;
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.flipY = false;
     return texture;
@@ -4569,6 +4570,12 @@ export function dressBird(
     });
     if (!hasUV) plumage = undefined;
   }
+  const duck = model.userData.paint === "duck";
+  const drake = duck && plumage?.name === "mallard-male.png";
+  if (duck) {
+    const curl = model.getObjectByName("curl");
+    if (curl) curl.visible = drake;
+  }
   const made = new Map<string, THREE.Material>();
   model.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -4588,11 +4595,12 @@ export function dressBird(
       // The feathers' pale edges follow the species' wing colour.
       if (name === "wingedge" && colors.wing) color = wingEdgeColor(colors.wing);
       const customUV = ["cardinalCrest", "pileatedCrest", "paintedBill"].includes(mesh.geometry.name);
-      const map = from.map ?? (painted.has(name) || customUV || whole ? plumage : null);
+      const map = from.map ?? (painted.has(name) || customUV || whole || (duck && name === "beak") ? plumage : null);
+      const green = drake && (name === "crown" || name === "cheek" || name === "throat");
       const lambert = new THREE.MeshLambertMaterial({
         map: map ?? null,
         color: map ? 0xffffff : color ? new THREE.Color(color) : from.color.clone(),
-        flatShading: true,
+        flatShading: !green,
       });
       lambert.name = name;
       if (mark) {
@@ -4601,9 +4609,9 @@ export function dressBird(
         lambert.polygonOffsetUnits = -2;
       }
       // The tom's bronze and blue-green breast shifts with the viewing angle.
-      const iridescent = !!from.map && (name === "breast" || name === "back" || name === "wing");
+      const bronze = !!from.map && (name === "breast" || name === "back" || name === "wing");
       const extension = map && name.startsWith("wing") ? wingExtension(model) : undefined;
-      addRim(lambert, rim, iridescent, extension);
+      addRim(lambert, rim, green ? "emerald" : bronze ? "bronze" : undefined, extension);
       m = lambert;
       made.set(name, m);
     }
@@ -4649,6 +4657,18 @@ function behindBirds(o: THREE.Object3D): void {
   }
 }
 
+// A broad highlight sweeps the drake's short green feathers as he turns.
+// Work in view space like the front light. The green mask leaves the white
+// neck ring and chestnut breast untouched, with no second texture sample.
+const DRAKE_SHEEN = `
+  float green = smoothstep(0.008, 0.05, diffuseColor.g - diffuseColor.r);
+  float facing = saturate(dot(normal, normalize(normalize(vViewPosition) + vec3(-0.42, 0.46, 0.78))));
+  float shine = smoothstep(0.65, 0.99, facing);
+  vec3 shift = mix(vec3(0.33, 0.36, 0.72), vec3(0.80, 2.30, 1.62), shine);
+  diffuseColor.rgb *= mix(vec3(1.0), shift, green);
+  diffuseColor.rgb += vec3(0.008, 0.121, 0.098) * green * smoothstep(0.92, 1.0, facing);
+`;
+
 /** Light the bird's edges: faces turned away from the viewer pick up the
  * rim colour, the way backlit feathers glow. Added to the stock Lambert
  * shader, so everything else about the material is three.js's own.
@@ -4657,7 +4677,7 @@ function behindBirds(o: THREE.Object3D): void {
  * a little above and to the left, that lights only the birds. It is fixed
  * to the camera, so it follows the view, and it casts no shadow. Its
  * strength is in the units of a three.js light's intensity. */
-function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false, extension?: { value: number }): void {
+function addRim(m: THREE.MeshLambertMaterial, rim: Rim, sheen?: "bronze" | "emerald", extension?: { value: number }): void {
   const front = rim.front ?? { value: new THREE.Color(0, 0, 0) };
   m.onBeforeCompile = (shader) => {
     // A woodpecker's folded wing rolls its underside outwards. Reveal
@@ -4692,9 +4712,9 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false, exte
         "#include <emissivemap_fragment>",
         "#include <emissivemap_fragment>\n" +
           "float rimEdge = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );\n" +
-          (iridescent
+          (sheen === "bronze"
             ? "diffuseColor.rgb *= mix(vec3(1.24, 0.99, 0.83), vec3(0.6, 1.27, 1.52), smoothstep(0.05, 0.58, rimEdge));\n"
-            : "") +
+            : sheen === "emerald" ? DRAKE_SHEEN : "") +
           "totalEmissiveRadiance += rimColor * pow( rimEdge, 2.5 ) * rimStrength * ( 0.35 + 0.65 * diffuseColor.rgb );\n" +
           // Wrapped a little past the edge, so the light falls off softly
           // rather than ending in a hard line across the bird.
@@ -4702,7 +4722,7 @@ function addRim(m: THREE.MeshLambertMaterial, rim: Rim, iridescent = false, exte
           "totalEmissiveRadiance += frontLight * frontFace * diffuseColor.rgb * RECIPROCAL_PI;",
       );
   };
-  m.customProgramCacheKey = () => extension ? "feeder-rim-flicker" : iridescent ? "feeder-rim-bronze" : "feeder-rim";
+  m.customProgramCacheKey = () => extension ? "feeder-rim-flicker" : sheen ? `feeder-rim-${sheen}` : "feeder-rim";
 }
 
 /** A broad power stroke and a tighter recovery. The wrist trails the

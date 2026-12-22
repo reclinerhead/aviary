@@ -20,7 +20,7 @@ the pheasant's is long and barred. The duck is low and boat-bodied, its
 short legs set back, with webbed feet, a round head, a flat bill and a
 short tail turned up.
 
-Apart from the fan, the parts are rigid. The browser animates them
+Apart from the fan and the duck's unfolding wings, the parts are rigid. The browser animates them
 (web/components/feederStage.ts). The names the songbird and the ground
 birds share mean the same thing on both, so the scene's code for a head or
 a beak serves either:
@@ -34,6 +34,7 @@ a beak serves either:
             crest           an empty part: these birds have none
             snood           turkey only: lengthens during the strut
         tail                droops from the rump (a pivot on the turkey)
+          curl              on the duck, shown only on the Mallard drake
         fan                 turkey only: stood up and spread to strut
         wing_L_1            the folded wing; drops a little in a strut
           wing_L_2          an empty part, kept for the shared names
@@ -64,6 +65,10 @@ The turkey has two more (the first touch-up pass, from a note's photo):
 bare neck meets the body. `wingedge`,
 the pale bars across the wing, is worked out by the scene from the wing's
 colour, as on the songbird.
+
+Duck wings have one Spread shape key. The duck carries a separate 512px
+layout (duck_uv and duck_wing) painted by mallard.py. Other ducks still
+use the same named material regions.
 
 The turkey carries a 512px texture for its plumage and bare skin. Repaint
 it with `python tools/blender/turkey_plumage.py` (Pillow), then rebuild the
@@ -169,33 +174,36 @@ KINDS = {
     "duck": {
         "stand": 0.26,
         "body": [
-            (-0.27, 0.02, 0, 0),
-            (-0.24, 0.02, 0.08, 0.08),
-            (-0.16, 0.01, 0.15, 0.13),
-            (-0.03, 0.00, 0.18, 0.15),
-            (0.10, 0.00, 0.175, 0.14),
-            (0.20, 0.02, 0.13, 0.10),
-            (0.28, 0.05, 0.07, 0.05),
-            (0.34, 0.07, 0, 0),
+            (-0.32, 0.003, 0, 0),
+            (-0.289, 0.006, 0.083, 0.084),
+            (-0.213, 0.007, 0.135, 0.129),
+            (-0.085, 0.002, 0.165, 0.151),
+            (0.04, 0.006, 0.169, 0.154),
+            (0.17, 0.013, 0.149, 0.129),
+            (0.27, 0.021, 0.114, 0.092),
+            (0.34, 0.034, 0.068, 0.058),
+            (0.387, 0.051, 0, 0),
         ],
-        "back_above": 0.03,
-        "neck_at": (0, -0.17, 0.07),
+        "back_above": 0.058,
+        "neck_at": (0, -0.205, 0.07),
         "neck": [
-            (-0.06, -0.02, 0, 0),
-            (-0.03, -0.01, 0.085, 0.085),
-            (0.04, 0.02, 0.07, 0.07),
-            (0.11, 0.04, 0.06, 0.06),
-            (0.15, 0.045, 0.055, 0.055),
-            (0.17, 0.045, 0, 0),
+            (-0.061, -0.012, 0, 0),
+            (-0.026, -0.012, 0.112, 0.117),
+            (0.022, -0.002, 0.1, 0.093),
+            (0.064, 0.013, 0.081, 0.075),
+            (0.104, 0.018, 0.062, 0.063),
+            (0.145, 0.04, 0.056, 0.057),
+            (0.185, 0.071, 0.064, 0.064),
+            (0.22, 0.087, 0.053, 0.053),
+            (0.235, 0.095, 0, 0),
         ],
-        "neck_foot": 0.03,
+        "neck_foot": 0.09,
         "collar": None,
-        "head_at": (0, -0.045, 0.15),
+        "head_at": (0, -0.087, 0.185),
         "head": 1.25,
-        "hip": (0.075, 0.06, 0.15),
-        "wing_at": (0.155, -0.02, 0.05),
-        "wing": 0.62,
-        "tail_at": (0, 0.27, 0.05),
+        "hip": (0.075, 0.048, 0.15),
+        "wing_at": (0.095, -0.075, 0.087),
+        "tail_at": (0, 0.30, 0.05),
     },
     "pheasant": {
         "stand": 0.40,
@@ -280,7 +288,10 @@ def body_mesh(b, k):
         return "breast" if y < 0.0 else "belly"
 
     m = b.Mesh()
-    m.loft(k["body"], BODY_SIDES, region)
+    if k is KINDS["duck"]:
+        m.loft(k["body"], 20, region, offset=0)
+    else:
+        m.loft(k["body"], BODY_SIDES, region)
     if k is KINDS["turkey"]:
         # The tom's dark beard hangs from the breast.
         for i in range(-2, 3):
@@ -307,7 +318,10 @@ def neck_mesh(b, k, kind):
         return "throat"
 
     m = b.Mesh()
-    m.loft(k["neck"], NECK_SIDES, region)
+    if kind == "duck":
+        m.loft(k["neck"], 20, region, offset=0)
+    else:
+        m.loft(k["neck"], NECK_SIDES, region)
     if turkey:
         turkey_ruff(b, m, k)
         turkey_caruncles(m, k)
@@ -503,41 +517,204 @@ def beak_mesh(b, length, depth, width):
     return m
 
 
-def bill_mesh(b, length, depth, width):
-    """Half a duck's bill, local to the gape: flat, broad and round-ended,
-    running forward (-Y). A positive depth is the upper half."""
+def duck_head(b):
+    """Full cheeks rising to a rounded brow and a long, low nape."""
     m = b.Mesh()
-    w, back = width, 0.03
-    m.plate(
-        [
-            (-w * 0.8, back), (-w, -length * 0.55), (-w * 0.85, -length * 0.88), (-w * 0.45, -length),
-            (w * 0.45, -length), (w * 0.85, -length * 0.88), (w, -length * 0.55), (w * 0.8, back),
-        ],
-        abs(depth),
-        "beak",
-    )
-    return moved(m, 0, 0, depth / 2)
+    m.loft([
+        (-0.14, 0.027, 0, 0),
+        (-0.12, 0.034, 0.041, 0.05),
+        (-0.09, 0.041, 0.065, 0.07),
+        (-0.05, 0.04, 0.078, 0.082),
+        (-0.005, 0.036, 0.079, 0.081),
+        (0.036, 0.027, 0.063, 0.065),
+        (0.065, 0.018, 0.035, 0.038),
+        (0.075, 0.015, 0, 0),
+    ], 20, lambda c: "crown" if c[2] > 0.055 else "cheek")
+    for side in (-1, 1):
+        bump(m, (side*0.069, -0.074, 0.054), 0.014, "eye")
+        m.gem((side*0.079, -0.077, 0.058), (0.003, 0.0035, 0.0035), "glint")
+    return m
+
+
+def duck_bill(b, upper):
+    """Sloping culmen, incurved sides then a broad spoon with a rounded nail."""
+    m = b.Mesh()
+    m.loft([
+        (-0.15, -0.029, 0, 0),
+        (-0.144, -0.026, 0.024, 0.011),
+        (-0.126, -0.023, 0.037, 0.014),
+        (-0.093, -0.018, 0.037, 0.015),
+        (-0.055, -0.011, 0.034, 0.022),
+        (-0.031, -0.006, 0.038, 0.04),
+        (-0.006, 0, 0.044, 0.049),
+        (0.012, 0, 0, 0),
+    ], 16, "beak")
+    # Keep the two halves flush along the gape.
+    verts = []
+    for x, y, z in m.verts:
+        seam = 0.195 * min(y, 0)
+        height = z - seam
+        if upper:
+            verts.append((x, y, seam + max(-0.001, height)))
+        else:
+            verts.append((0.94*x, 0.965*y, seam - max(0, height * 0.56)))
+    if not upper:
+        m.faces = [face[::-1] for face in m.faces]
+    m.verts = verts
+    if upper:
+        for side in (-1, 1):
+            m.gem((side*0.022, -0.057, 0.005), (0.006, 0.011, 0.004), "eye")
+    return m
 
 
 def duck_tail(b):
-    """Short and flat, with a darker end; the scene turns it up."""
-
-    def region(c):
-        return "tailtip" if c[1] > 0.09 else "tail"
-
     m = b.Mesh()
-    m.loft(
-        [
-            (-0.04, 0.0, 0, 0),
-            (-0.02, 0.0, 0.06, 0.03),
-            (0.08, 0.0, 0.07, 0.02),
-            (0.15, 0.0, 0.04, 0.012),
-            (0.17, 0.0, 0, 0),
-        ],
-        8,
-        region,
-    )
+    for i in range(-4, 5):
+        vane = b.Mesh()
+        vane.loft([(-0.04, 0, 0, 0), (0, 0, 0.022, 0.016),
+                   (0.085, 0, 0.018, 0.009), (0.159, 0, 0, 0)], 6,
+                  lambda c: "tailtip" if c[1] > 0.10 else "tail")
+        vane.verts = [(x + i*(0.012 + 0.07*y), y*(1 - abs(i)*0.064), z - abs(i)*0.002)
+                      for x, y, z in vane.verts]
+        joined(m, vane)
     return m
+
+
+def duck_curl(b):
+    """The drake's two small recurved feathers, hidden on all other ducks."""
+    m = b.Mesh()
+    for x, scale in [(-0.008, 1), (0.008, 0.84)]:
+        last = (x, 0, 0)
+        for y, z, r in [(0.03, 0.024, 0.007), (0.04, 0.044, 0.007), (0.037, 0.055, 0.006),
+                        (0.027, 0.06, 0.005), (0.014, 0.059, 0.004), (0, 0.049, 0.001)]:
+            point = (x, y*scale, z*scale)
+            m.spindle(last, point, r+0.001, r, "eye")
+            last = point
+    return m
+
+
+def duck_uv(b, obj):
+    """Wrap the body and neck. Map the head in profile, bill and tail from above.
+    Rows count from the top of mallard.py's 512px painting."""
+    mesh = obj.data
+    if obj.name == "body":
+        # Preserve the spacing of the markings right up to the spine.
+        rings = {round(y, 6): (z, rx, rz) for y, z, rx, rz in b.refine(KINDS["duck"]["body"], b.LENGTH_STEPS)}
+    if obj.name in ("head", "neck"):
+        # Adjacent loft faces need shared normals for the drake's sheen.
+        import bmesh
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-6)
+        bm.to_mesh(mesh)
+        bm.free()
+        for face in mesh.polygons:
+            face.use_smooth = True
+    uv = mesh.uv_layers.active
+    for loop in mesh.loops:
+        x, y, z = mesh.vertices[loop.vertex_index].co
+        if obj.name == "body":
+            middle, width, depth = rings[round(y, 6)]
+            angle = math.atan2(abs(x)*depth, (z-middle)*width) if width else math.pi/2
+            u, v = 6 + 378*(y+0.32)/0.707, 6 + 185*angle/math.pi
+        elif obj.name == "head":
+            u, v = 392 + 114*(y+0.14)/0.215, 6 + 114*(0.122-z)/0.167
+        elif obj.name == "neck":
+            u = 392 + 114*_round_neck(KINDS["duck"], x, z, -y)/math.pi
+            if z > 0.064:
+                v = max(128, 201 - 630*(z-0.09))
+            else:
+                v = min(238, 217 - 240*(z-0.064))
+        elif obj.name == "tail":
+            u, v = 110 + 122*(y+0.04)/0.199, 220 + 190*x
+        elif obj.name.startswith("beak"):
+            u, v = 6 + 94*(y+0.15)/0.162, 220 + 424*x
+        else:
+            u, v = 216, 150  # feathered thighs
+        uv.data[loop.index].uv = (u/512, 1-v/512)
+
+
+# Leading and trailing edges in body space. The wrist (u=251) lies low
+# against the flank until the duck unfolds the ten long outer primaries.
+# Each row is u, folded front/back, spread front/back.
+DUCK_WING = [
+    (11, (0.04, -0.08, 0.112), (0.021, 0.24, 0.128), (0.063, -0.095, 0.08), (0.087, 0.165, 0.07)),
+    (71, (0.108, -0.121, 0.102), (0.092, 0.26, 0.101), (0.16, -0.11, 0.099), (0.167, 0.165, 0.084)),
+    (171, (0.159, -0.107, 0.052), (0.133, 0.228, 0.063), (0.29, -0.141, 0.11), (0.297, 0.148, 0.092)),
+    (251, (0.158, -0.067, 0.025), (0.145, 0.19, 0.021), (0.405, -0.152, 0.1), (0.427, 0.132, 0.07)),
+    (326, (0.165, 0.042, 0.019), (0.139, 0.246, 0.071), (0.488, -0.141, 0.085), (0.55, 0.11, 0.06)),
+    (401, (0.154, 0.168, 0.042), (0.109, 0.289, 0.096), (0.57, -0.119, 0.063), (0.674, 0.065, 0.04)),
+    (476, (0.093, 0.295, 0.078), (0.052, 0.35, 0.093), (0.68, -0.065, 0.047), (0.752, 0.006, 0.027)),
+    (501, (0.069, 0.34, 0.081), (0.027, 0.381, 0.086), (0.732, -0.029, 0.032), (0.756, -0.019, 0.028)),
+]
+
+
+def duck_wing(b, body, pivot, mats, side):
+    """One closed shell with a scalloped trailing edge. The upper and
+    lower surfaces have separate paint, held fixed through the spread."""
+    m = b.Mesh()
+    opened, coords = [], []
+    px, py, pz = pivot
+    # Boundaries and centres of twelve secondaries and ten primaries.
+    columns = [11 + 10*i for i in range(24)] + [251 + 12.5*i for i in range(21)]
+    rows = (0, 0.08, 0.26, 0.45, 0.58, 0.83, 0.94, 1)
+    for i, u in enumerate(columns):
+        a, c = next((a, c) for a, c in zip(DUCK_WING, DUCK_WING[1:]) if a[0] <= u <= c[0])
+        front, rear, lead, trail = [b._mix(p, q, (u-a[0])/(c[0]-a[0])) for p, q in zip(a[1:], c[1:])]
+        for v in rows:
+            # A crease between the tips. Taper both the relief and the
+            # section thickness away from the shoulder.
+            t = v - (0.026*v**16 if i % 2 == 0 else 0)
+            arch = math.sin(t*math.pi) * (1 - 0.94*(u/501)**2)
+            # The coverts overlap most of the secondaries at rest,
+            # leaving a narrow speculum showing along the rear edge.
+            tuck = min(1, (501-u)/110)
+            folded = t + (1-t - (1-t)**3.8)*tuck
+            x, y, z = b._mix(front, rear, folded)
+            sx, sy, sz = b._mix(lead, trail, t)
+            for face in (1, -1):
+                w = (0.026*arch + 0.001) * face
+                m.verts.append((side*(x - px + w + 0.011*arch), y - py, z - pz + 0.8*w + 0.009*arch))
+                opened.append((side*(sx-px), sy-py, sz-pz + w + 0.01*arch))
+                coords.append((u, 250 + 256*v) if face == 1 else (245 + (u-11)*133/490, 201 + 38*v))
+
+    def quad(ids, material):
+        m.faces.append(ids if side == 1 else ids[::-1])
+        m.mats.append(material)
+
+    stride = 2*len(rows)
+    for i, u in enumerate(columns[:-1]):
+        for j, v in enumerate(rows[:-1]):
+            a = i*stride + j*2
+            c = a + stride
+            mat = "wing" if v < 0.45 else "wingedge" if v >= 0.94 and u < 251 else "wingtip"
+            quad((a, c, c+2, a+2), mat)
+            quad((a+1, a+3, c+3, c+1), mat)
+            if not j:
+                quad((a, a+1, c+1, c), mat)
+            if j == len(rows)-2:
+                quad((a+2, c+2, c+3, a+3), mat)
+            if not i:
+                quad((a, a+2, a+3, a+1), mat)
+            if i == len(columns)-2:
+                quad((c, c+1, c+3, c+2), mat)
+    name = "wing_L" if side == 1 else "wing_R"
+    wing = b.make_object(name+"_1", m, (side*px, py, pz), body, mats)
+    b.make_object(name+"_2", None, (0, 0, 0), wing, mats)
+    uv = wing.data.uv_layers.active
+    for poly in wing.data.polygons:
+        # Side walls take the upper colour along the edge, never a slice
+        # across the atlas between the two surfaces.
+        underside = all(i % 2 for i in poly.vertices)
+        poly.use_smooth = True
+        for index in poly.loop_indices:
+            point = wing.data.loops[index].vertex_index
+            u, v = coords[point if underside else point - point % 2]
+            uv.data[index].uv = (u/512, 1-v/512)
+    wing.shape_key_add(name="Basis")
+    spread = wing.shape_key_add(name="Spread")
+    for point, xyz in zip(spread.data, opened):
+        point.co = xyz
 
 
 def wing_mesh(b, k):
@@ -706,10 +883,18 @@ def leg_mesh(b, k, kind):
             m.spindle(tip, (x, y, -length+0.002), 0.009, 0.002, "beak", 5)
         return m
     if kind == "duck":
-        m.box((-0.013, -0.013, -length), (0.013, 0.013, -0.12 * s), "leg")
+        hock = (0, 0.018, -0.045)
+        foot = (0, -0.024, -length + 0.013)
+        m.spindle((0, 0, 0), hock, 0.021, 0.017, "leg", 8)
+        m.spindle(hock, foot, 0.016, 0.012, "leg", 8)
+        bump(m, hock, 0.018, "leg")
+        # The membrane dips between the three long, splayed toes.
         web = b.Mesh()
-        web.plate([(0.0, 0.03), (-0.06, -0.10), (-0.02, -0.115), (0.02, -0.115), (0.06, -0.10)], 0.016, "leg")
-        return joined(m, moved(web, 0, 0, -length + 0.008))
+        web.plate([(0, -0.012), (-0.039, -0.12), (-0.015, -0.119), (0.014, -0.134),
+                   (0.038, -0.116), (0.069, -0.112)], 0.01, "leg")
+        for x, y in [(-0.039, -0.12), (0.014, -0.134), (0.069, -0.112), (0, 0.022)]:
+            m.spindle(foot, (x, y, -length+0.007), 0.011, 0.006, "leg")
+        return joined(m, moved(web, 0, 0, -length+0.007))
     t = 0.02 * s
     m.box((-t, -t, -length), (t, t, -0.12 * s), "leg")
     foot = b.Mesh()
@@ -745,7 +930,8 @@ def build(kind):
     body = obj("body", body_mesh(b, k), (0, 0, k["stand"]), root, mats)
 
     neck = obj("neck", neck_mesh(b, k, kind), k["neck_at"], body, mats)
-    head = obj("head", head_mesh(b, kind, k), k["head_at"], neck, mats)
+    skull = duck_head(b) if kind == "duck" else head_mesh(b, kind, k)
+    head = obj("head", skull, k["head_at"], neck, mats)
     s = k["head"]
     gape = (0, (HEAD_Y - 0.10) * s, (HEAD_Z - 0.008) * s)
     if kind == "turkey":
@@ -754,8 +940,10 @@ def build(kind):
             bill.verts = [(x*0.58, y, z - 0.012*(min(y, 0)/length)**2) for x,y,z in bill.verts]
             obj(name, bill, gape, head, mats)
     elif kind == "duck":
-        obj("beak_upper", bill_mesh(b, 0.12, 0.024, 0.04), gape, head, mats)
-        obj("beak_lower", bill_mesh(b, 0.105, -0.012, 0.035), gape, head, mats)
+        root["paint"] = "duck"
+        gape = (0, -0.092, 0.001)
+        obj("beak_upper", duck_bill(b, True), gape, head, mats)
+        obj("beak_lower", duck_bill(b, False), gape, head, mats)
     else:
         obj("beak_upper", beak_mesh(b, 0.085 * s, 0.03 * s, 0.027 * s), gape, head, mats)
         obj("beak_lower", beak_mesh(b, 0.07 * s, -0.018 * s, 0.024 * s), gape, head, mats)
@@ -776,16 +964,21 @@ def build(kind):
             for point, xyz in zip(key.data, target.verts):
                 point.co = xyz
     elif kind == "duck":
-        obj("tail", duck_tail(b), k["tail_at"], body, mats)
+        tail = obj("tail", duck_tail(b), k["tail_at"], body, mats)
+        obj("curl", duck_curl(b), (0, 0.069, 0.01), tail, mats)
     else:
         obj("tail", pheasant_tail(b), k["tail_at"], body, mats)
 
-    wing = turkey_wing(b) if kind == "turkey" else wing_mesh(b, k)
-    x, y, z = k["wing_at"]
-    wing_l = obj("wing_L_1", wing, (x, y, z), body, mats)
-    obj("wing_L_2", None, (0, 0, 0), wing_l, mats)
-    wing_r = obj("wing_R_1", wing.mirrored(), (-x, y, z), body, mats)
-    obj("wing_R_2", None, (0, 0, 0), wing_r, mats)
+    if kind == "duck":
+        duck_wing(b, body, k["wing_at"], mats, 1)
+        duck_wing(b, body, k["wing_at"], mats, -1)
+    else:
+        wing = turkey_wing(b) if kind == "turkey" else wing_mesh(b, k)
+        x, y, z = k["wing_at"]
+        wing_l = obj("wing_L_1", wing, (x, y, z), body, mats)
+        obj("wing_L_2", None, (0, 0, 0), wing_l, mats)
+        wing_r = obj("wing_R_1", wing.mirrored(), (-x, y, z), body, mats)
+        obj("wing_R_2", None, (0, 0, 0), wing_r, mats)
 
     leg = leg_mesh(b, k, kind)
     hx, hy, hz = k["hip"]
@@ -794,6 +987,10 @@ def build(kind):
     if kind == "turkey":
         for part in (body, head, neck, wing_l, wing_r, bpy.data.objects["leg_L"], bpy.data.objects["leg_R"]):
             turkey_uv(part)
+    elif kind == "duck":
+        for part in (body, head, neck, tail, bpy.data.objects["beak_upper"], bpy.data.objects["beak_lower"],
+                     bpy.data.objects["leg_L"], bpy.data.objects["leg_R"]):
+            duck_uv(b, part)
     return b
 
 
@@ -804,7 +1001,8 @@ def main():
     parser.add_argument("--out", required=True, help="where to write the .glb")
     args = parser.parse_args(argv)
     b = build(args.kind)
-    b.export(args.out, normals=args.kind != "turkey", texcoords=args.kind == "turkey")
+    b.export(args.out, normals=args.kind != "turkey", texcoords=args.kind != "pheasant",
+             extras=args.kind == "duck")
     print(f"wrote {args.out}")
 
 

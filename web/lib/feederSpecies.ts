@@ -472,7 +472,7 @@ export const FLY_SHAPES: readonly FlyShape[] = ["hawk", "falcon", "owl", "goose"
 export const PAINTED_SHAPES: readonly FlyShape[] = ["accipiter"];
 
 /** Whether a species' painting is laid out for the songbird. One made for a
- * model of its own (a painted flier) fits no other model, so a scene that
+ * model of its own (a duck or a painted flier) fits no other model, so a scene that
  * draws every species on the songbird leaves it in its flat colours. */
 export function paintFitsSongbird(species_sci: string): boolean {
   return !groundKind(species_sci) && !flyKind(species_sci);
