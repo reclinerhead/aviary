@@ -3273,15 +3273,20 @@ export class FeederStage {
   private floorPx = 0;
   private topPx = 0;
   private fogOffset = 0;
-  private leftShare = 0;
+  private centered = false;
+
+  /** My scenes holds the feeder post in the middle, even with just one
+   * occupied perch. Card close-ups and the viewer's zoom still take over. */
+  centerPost(centered: boolean): void {
+    this.centered = centered;
+  }
 
   /** How much of the screen, from its bottom, the buttons and the gap over
    * them take (components/FeederScene.tsx measures it): the camera keeps
    * what it frames above that line. */
-  setFloor(px: number, top = 0, leftShare = 0): void {
+  setFloor(px: number, top = 0): void {
     this.floorPx = Math.max(0, px);
     this.topPx = top;
-    this.leftShare = leftShare;
   }
 
   /** How much of the screen's width a bird's card covers when it stands at
@@ -3364,9 +3369,12 @@ export class FeederStage {
       y0 = Math.min(y0, y - 0.5);
       y1 = Math.max(y1, y + 1.3);
     }
-    want.cx = (x0 + x1) / 2;
+    // Keep enough room on each side of the post for the farther bird.
+    const centered = this.centered && !close;
+    const halfW = centered ? Math.max(-x0, x1) : (x1 - x0) / 2;
+    want.cx = centered ? 0 : (x0 + x1) / 2;
     want.cy = (y0 + y1) / 2;
-    want.halfH = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / aspect);
+    want.halfH = Math.max((y1 - y0) / 2, halfW / aspect);
     want.halfW = want.halfH * aspect;
     // The visitor's wheel (#831), on top of all that: out toward the whole
     // feeder, or in on the same middle. Quick while the wheel is turning,
@@ -3379,9 +3387,6 @@ export class FeederStage {
       Object.assign(whole, overFloor(whole, bottom + top, this.aspect));
       want.cy += 2 * top * want.halfH;
       whole.cy += 2 * top * whole.halfH;
-      // Centre the feeder in the space beside the desktop controls.
-      want.cx -= this.leftShare * want.halfW;
-      whole.cx -= this.leftShare * whole.halfW;
     }
     this.easeZoom(dt);
     this.zoomMax = lookZoomMax(want, whole);

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 import { WebGLRenderer } from "three";
-import type { SceneBird } from "@/lib/feederDirector";
 import { BirdStage } from "./birdStage";
 
 // Reuse a single offscreen canvas across the whole picker. Only render
@@ -35,7 +34,7 @@ async function snapshot(sci: string) {
   }
 }
 
-export default function SceneThumbnail({ bird: { sci } }: { bird: SceneBird }) {
+export default function SceneThumbnail({ sci }: { sci: string }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const img = ref.current;

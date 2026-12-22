@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   pickBirds, surpriseScene, type SavedScene, type Scene, type SceneBird,
   type ScenePools, type SceneTime, type SceneWeather,
 } from "@/lib/feederDirector";
 import { SEASON_NAMES, type SeasonName } from "@/lib/feederYard";
+import { birdsForSeason, sceneChoices } from "@/lib/sceneChoices";
+import BirdPicker from "./SceneBirdPicker";
+import { panel, secondary, primary, title, caption, back, seed, Progress } from "./scenePanelParts";
 import SceneIcon from "./SceneIcon";
 import SceneThumbnail from "./SceneThumbnail";
 
@@ -20,14 +23,7 @@ type Props = {
 };
 type View = "open" | "season" | "weather" | "birds" | "playing" | "change" | "save";
 const endpoint = "/aviary/feeder/scenes";
-const panel = "pointer-events-auto max-h-full overflow-y-auto rounded-lg bg-[rgba(20,30,44,.88)] shadow-[0_6px_18px_rgba(0,0,0,.35)] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent]";
-const button = "min-h-12 cursor-pointer rounded-lg px-3 leading-tight disabled:cursor-default disabled:opacity-50";
-const secondary = button + " bg-white/15 enabled:hover:bg-white/25";
-const primary = button + " bg-[#226e4e] font-bold enabled:hover:brightness-115";
-const title = "font-display text-2xl leading-tight font-semibold sm:text-4xl";
-const caption = "text-sm tracking-wider text-slate-200 uppercase";
 const tile = "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] px-2 py-3 ring-2 ring-white/50 ring-inset enabled:hover:ring-white disabled:cursor-default disabled:opacity-50 sm:gap-2.5 sm:py-5";
-const back = <><span aria-hidden>‹ </span>Back</>;
 const tips = {
   winter: "Snow and bare trees", spring: "Blossom and petals", summer: "Fireflies at dusk", fall: "Leaves coming down",
   outside: "Follow the real sky", clear: "Sun and blue sky", cloudy: "Soft grey light", rain: "A steady shower", snow: "Falling flakes",
@@ -39,10 +35,6 @@ function isSeason(value: SeasonName | SceneWeather): value is SeasonName {
 function label(value: string) {
   return value === "outside" ? "As outside" : value.charAt(0).toUpperCase() + value.slice(1);
 }
-function seed() {
-  return crypto.getRandomValues(new Uint32Array(1))[0];
-}
-
 // For the demo on a machine without a station record. Never offered for saving.
 function exampleFlock(season: SeasonName): SceneBird[] {
   const names = [
@@ -59,72 +51,6 @@ function exampleFlock(season: SeasonName): SceneBird[] {
   if (season === "summer") names.push(["Passerina cyanea", "Indigo Bunting"]);
   if (season === "winter") names.push(["Sitta canadensis", "Red-breasted Nuthatch"]);
   return names.map(([sci, common]) => ({ sci, common, clips: [] }));
-}
-
-function Progress({ step }: { step: number }) {
-  return (
-    <p className={caption + " mb-3 flex items-center gap-1.5"}>
-      <span className="mr-1.5">Step {step} of 3</span>
-      {[1, 2, 3].map(n => <span key={n} className={"h-2 w-8 rounded-full " + (step >= n ? "bg-white" : "bg-white/30")} />)}
-    </p>
-  );
-}
-
-function BirdPicker({ scene, pool, editing, cancel, play }: {
-  scene: Scene; pool: SceneBird[]; editing: boolean; cancel: () => void; play: (scene: Scene) => void;
-}) {
-  const [chosen, setChosen] = useState(scene.birds);
-  const [limit, setLimit] = useState(12);
-  // Keep the order stable under the pointer while tapping birds on and off.
-  const [ordered, setOrdered] = useState(() => chosenFirst(scene.birds));
-  function chosenFirst(birds: string[]) {
-    return pool.slice().sort((a, b) => Number(birds.includes(b.sci)) - Number(birds.includes(a.sci)));
-  }
-  function pickForMe() {
-    const birds = pickBirds(pool, seed());
-    setChosen(birds);
-    setOrdered(chosenFirst(birds));
-    grid.current?.scrollTo(0, 0);
-  }
-  const grid = useRef<HTMLDivElement>(null);
-  return (
-    <section className={panel + " flex w-full max-w-[960px] flex-col p-3 sm:px-6 sm:py-[18px]"}>
-      {!editing && <Progress step={3} />}
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-2">
-        <h2 className={title + " text-balance max-[365px]:text-xl sm:text-[34px]"}>Which birds would you like to see?</h2>
-        <span className="text-slate-200">Birds around in {scene.season}</span>
-      </div>
-      <div ref={grid} className="grid min-h-28 grid-cols-2 gap-2.5 overflow-y-auto p-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.35)_transparent] min-[28.75rem]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
-        {ordered.slice(0, limit).map(bird => {
-          const picked = chosen.includes(bird.sci);
-          return (
-            <button key={bird.sci} type="button" aria-pressed={picked}
-              className={"relative flex cursor-pointer flex-col rounded-[10px] p-1.5 text-sm leading-tight hover:brightness-110 " +
-                (picked ? "bg-[#226e4e] ring-3 ring-white ring-inset" : "bg-white/15 hover:bg-white/25")}
-              onClick={() => setChosen(picked ? chosen.filter(s => s !== bird.sci) : [...chosen, bird.sci])}>
-              <span className="relative aspect-[11/7] w-full overflow-hidden rounded-md bg-[#c9dcea]">
-                <SceneThumbnail bird={bird} />
-              </span>
-              {picked && <span aria-hidden className="absolute top-2 right-2 grid size-6 place-items-center rounded-full bg-white text-base text-[#226e4e]">✓</span>}
-              <span className="grid min-h-10 flex-1 place-items-center self-stretch pt-1">{bird.common}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 max-sm:[&>button]:px-2 max-[365px]:[&>button]:text-sm sm:gap-3 sm:text-lg">
-        <button className={secondary + " mr-auto sm:px-5"} onClick={cancel}>{back}</button>
-        {limit < ordered.length && <button className={secondary} aria-label="Show more birds" onClick={() => setLimit(limit + 12)}>
-          <span className="max-sm:hidden">Show more birds</span><span className="sm:hidden">More</span>
-        </button>}
-        <button className={secondary} onClick={pickForMe}>Pick for me</button>
-        <div className="flex items-center gap-3 max-md:ml-auto">
-          <span role="status">{chosen.length} chosen</span>
-          <button className={primary + " min-w-24 sm:min-h-[54px] sm:min-w-[130px] sm:text-xl"}
-            disabled={!chosen.length} onClick={() => play({ ...scene, birds: chosen })}>Go</button>
-        </div>
-      </div>
-    </section>
-  );
 }
 
 function SaveScene({ scene, cancel, saved }: {
@@ -179,6 +105,17 @@ function Options<T extends string>({ heading, values, current, choose, disabled 
   );
 }
 
+// Keep this in step with the lg: layout. A phone has its own bottom sheet.
+const desktopQuery = "(min-width: 64rem)";
+function desktopLayout() {
+  return window.matchMedia(desktopQuery).matches;
+}
+function watchLayout(update: () => void) {
+  const query = window.matchMedia(desktopQuery);
+  query.addEventListener("change", update);
+  return () => query.removeEventListener("change", update);
+}
+
 export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPreview }: Props) {
   const [station, setStation] = useState<Station>();
   const [failed, setFailed] = useState(false);
@@ -186,8 +123,33 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
   const [view, setView] = useState<View>("open");
   const [scene, setScene] = useState<Scene>({ season: "winter", weather: "clear", time: "morning", birds: [], seed: 0 });
   const [expanded, setExpanded] = useState(false);
+  const desktop = useSyncExternalStore(watchLayout, desktopLayout, () => false);
+  const [sidebar, setSidebar] = useState<"intro" | "open" | "closed">("intro");
+  const [hovered, setHovered] = useState(false);
+  const closed = desktop && sidebar === "closed";
+  const gear = useRef<HTMLButtonElement>(null);
+  const hide = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
   const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
+
+  // Only the initial preview closes itself. Using any control or opening
+  // the gear keeps the panel in place for the rest of this scene.
+  useEffect(() => {
+    if (!desktop || hidden || view !== "playing" || sidebar !== "intro" || hovered) return;
+    const timer = setTimeout(() => setSidebar("closed"), 5000);
+    return () => clearTimeout(timer);
+  }, [desktop, hidden, view, sidebar, hovered]);
+
+  function toggleSidebar() {
+    moveFocus.current = true;
+    setSidebar(closed ? "open" : "closed");
+  }
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    (closed ? gear : hide).current?.focus({ preventScroll: true });
+  }, [closed]);
 
   function play(next: Scene, data = station) {
     if (!data) return;
@@ -254,7 +216,7 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
   function chooseSeason(season: SeasonName) {
     if (!station) return;
     const candidates = station.pools[season];
-    const birds = scene.birds.filter(sci => candidates.some(b => b.sci === sci));
+    const birds = birdsForSeason(pool, scene.birds, candidates);
     const next = { ...scene, season, birds };
     if (season !== "winter" && next.weather === "snow") next.weather = "clear";
     if (view === "season") preview(next, "weather");
@@ -269,9 +231,13 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
     if (view === "weather") preview(scene, "season");
     if (view === "birds") preview(scene, "weather");
     if (view === "change" || view === "save") setView("playing");
-    if (view === "playing") setExpanded(false);
+    if (view === "playing") {
+      if (desktop && !closed) toggleSidebar();
+      else setExpanded(false);
+    }
   }
   const playing = view === "playing";
+  const choices = playing ? sceneChoices(pool, scene.birds) : [];
   const align = playing ? "inset-x-0 bottom-0 items-end lg:inset-x-4 lg:bottom-4 lg:items-start lg:justify-start"
     : "inset-x-3 bottom-20 " + (view === "season" || view === "weather" ? "items-end" : view === "open" ? "items-start pt-[3vh]" : "items-center");
   const dim = view === "open" ? "bg-[#0a101a]/38" : view === "save" ? "bg-[#0a101a]/42" : view === "season" ? "bg-[#0a101a]/12" : "bg-[#0a101a]/8";
@@ -352,24 +318,46 @@ export function ScenePanel({ demo, autoPlay, hidden, controlsRef, onPlay, onPrev
           <button className={secondary + " pointer-events-auto absolute bottom-20 bg-[#141e2c]/90! shadow-lg lg:hidden " + (expanded ? "hidden" : "")}
             onClick={() => setExpanded(true)}>Scene controls</button>
           {!expanded && notice && <p role="status" className="absolute bottom-36 rounded-lg bg-[#141e2c]/95 p-2 text-center lg:hidden">{notice}</p>}
-          <section ref={controlsRef} className={panel + " w-full max-w-[560px] max-lg:max-h-[min(55dvh,100%)] space-y-2 p-3 text-[15px] leading-tight max-lg:z-10 max-lg:rounded-t-2xl max-lg:rounded-b-none max-lg:bg-[#192332] max-lg:pb-[max(.75rem,env(safe-area-inset-bottom))] lg:w-[264px] lg:p-[14px] " + (expanded ? "" : "max-lg:hidden")}>
+          {closed && (
+            <button ref={gear} type="button" aria-label="Scene controls" title="Scene controls"
+              aria-controls="scene-controls" aria-expanded={false} onClick={toggleSidebar}
+              className={panel + " absolute top-0 left-0 z-10 grid size-13 cursor-pointer place-items-center hover:bg-[#2b5a8a]"}>
+              <svg aria-hidden width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10 2h4l.5 2.5 1.1.5 2.2-1.4 2.6 2.6L19 8.4l.5 1.1L22 10v4l-2.5.5-.5 1.1 1.4 2.2-2.6 2.6-2.2-1.4-1.1.5L14 22h-4l-.5-2.5-1.1-.5-2.2 1.4-2.6-2.6L5 15.6l-.5-1.1L2 14v-4l2.5-.5L5 8.4 3.6 6.2l2.6-2.6L8.4 5l1.1-.5z" />
+                <circle cx="12" cy="12" r="3.6" />
+              </svg>
+            </button>
+          )}
+          <section ref={controlsRef} id="scene-controls" inert={closed}
+            onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
+            onFocus={() => setSidebar("open")} onPointerDown={() => setSidebar("open")}
+            className={panel + " origin-top-left lg:motion-safe:duration-400 lg:motion-safe:ease-out " +
+              // On reopen, visibility must be immediate for keyboard focus.
+              (closed ? "lg:motion-safe:transition-[translate,scale,opacity,visibility] pointer-events-none! invisible -translate-x-4 scale-[.12] opacity-0 "
+                : "lg:motion-safe:transition-[translate,scale,opacity] ") +
+              "w-full max-w-[560px] max-lg:max-h-[min(55dvh,100%)] space-y-2 p-3 text-[15px] leading-tight max-lg:z-10 max-lg:rounded-t-2xl max-lg:rounded-b-none max-lg:bg-[#192332] max-lg:pb-[max(.75rem,env(safe-area-inset-bottom))] lg:w-[264px] lg:p-[14px] " + (expanded ? "" : "max-lg:hidden")}>
             <div aria-hidden className="mx-auto h-1 w-11 rounded-full bg-white/40 lg:hidden" />
             <div className="flex items-center justify-between max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-[#192332]">
               <h2 className="font-display text-[26px] font-semibold">This scene</h2>
               <button className={secondary + " lg:hidden"} onClick={() => setExpanded(false)}>Done</button>
+              <button ref={hide} type="button" className={secondary + " hidden items-center gap-1 lg:flex"}
+                aria-label="Hide controls" title="Hide controls" aria-controls="scene-controls"
+                aria-expanded={true} onClick={toggleSidebar}>
+                <span aria-hidden className="text-xl">‹</span> Hide
+              </button>
             </div>
             <Options heading="Time of year" values={SEASON_NAMES} current={scene.season} choose={chooseSeason} disabled={empty} />
             <Options heading="Time of day" values={times} current={scene.time} choose={time => play({ ...scene, time })} />
             <Options heading="Weather" values={[...weather, "outside"]} current={scene.weather} choose={weather => play({ ...scene, weather })} />
             <div>
-              <h3 className={caption + " mb-1"}>Birds · {scene.birds.length} chosen</h3>
+              <h3 className={caption + " mb-1"}>Birds · {choices.length} chosen</h3>
               <div className="flex items-center gap-1.5">
-                {scene.birds.slice(0, 4).map((sci, index) => {
-                  const bird = pool.find(b => b.sci === sci);
-                  return bird && <span key={sci} title={bird.common} className={"relative aspect-[5/4] w-10 overflow-hidden rounded-md bg-[#c9dcea] min-[375px]:max-lg:w-14 " + (index === 3 ? "hidden min-[375px]:max-lg:block" : "")}>
-                    <SceneThumbnail bird={bird} />
-                  </span>;
-                })}
+                {choices.slice(0, 4).map((bird, index) => (
+                  <span key={bird.icon} title={bird.common} className={"relative aspect-[5/4] w-10 overflow-hidden rounded-md bg-[#c9dcea] min-[375px]:max-lg:w-14 " + (index === 3 ? "hidden min-[375px]:max-lg:block" : "")}>
+                    <SceneThumbnail sci={bird.icon} />
+                  </span>
+                ))}
                 <button className={secondary + " flex-1"} aria-label="Change birds" onClick={() => setView("change")}>Change</button>
               </div>
             </div>
