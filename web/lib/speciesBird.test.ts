@@ -8,15 +8,23 @@ import {
   PREEN_S,
   QUIET,
   SETTLE_AFTER_S,
-  TILT_MAX,
-  TILT_MIN,
+  POLE,
+  RESTING_TILT,
+  DRAW_BUDGET_PX,
+  canEnlarge,
+  drawRatio,
+  enlargedSize,
+  tiltLimits,
   TURN_PER_WIDTH,
   ENTRANCE_S,
   dragTurn,
   entranceAt,
   entrancePlan,
+  BEAT_ROOM,
   entranceSide,
   fitBox,
+  fitTipped,
+  tippedBox,
   flutterBeats,
   nextCall,
   pinchZoom,
@@ -185,19 +193,148 @@ describe("birdShow", () => {
 });
 
 describe("dragTurn", () => {
+  const perch = tiltLimits("perch");
+
   it("turns by the drag's share of the stage's width", () => {
-    const t = dragTurn({ yaw: 0, tilt: 0 }, 200, 0, 400);
+    const t = dragTurn({ yaw: 0, tilt: 0 }, 200, 0, 400, perch);
     expect(t.yaw).toBeCloseTo(TURN_PER_WIDTH / 2);
     expect(t.tilt).toBe(0);
   });
 
   it("holds the tilt between its limits", () => {
-    expect(dragTurn({ yaw: 0, tilt: 0 }, 0, 10_000, 300).tilt).toBe(TILT_MAX);
-    expect(dragTurn({ yaw: 0, tilt: 0 }, 0, -10_000, 300).tilt).toBe(TILT_MIN);
+    expect(dragTurn({ yaw: 0, tilt: 0 }, 0, 10_000, 300, perch).tilt).toBe(perch.max);
+    expect(dragTurn({ yaw: 0, tilt: 0 }, 0, -10_000, 300, perch).tilt).toBe(perch.min);
   });
 
   it("does not divide by a stage with no width", () => {
-    expect(Number.isFinite(dragTurn({ yaw: 0, tilt: 0 }, 5, 5, 0).yaw)).toBe(true);
+    expect(Number.isFinite(dragTurn({ yaw: 0, tilt: 0 }, 5, 5, 0, perch).yaw)).toBe(true);
+  });
+});
+
+describe("tiltLimits (#917)", () => {
+  const kinds = ["perch", "ground", "flier"] as const;
+
+  it("reaches straight above for every kind, and stops short of the pole", () => {
+    for (const kind of kinds) {
+      const above = RESTING_TILT[kind] + tiltLimits(kind).max;
+      expect(above).toBeCloseTo(POLE);
+      expect(above).toBeLessThan(Math.PI / 2);
+      expect(above).toBeGreaterThan((88 * Math.PI) / 180);
+    }
+  });
+
+  it("reaches straight below a perched bird and a flier, never past it", () => {
+    for (const kind of ["perch", "flier"] as const) {
+      const below = RESTING_TILT[kind] + tiltLimits(kind).min;
+      expect(below).toBeCloseTo(-POLE);
+      expect(below).toBeGreaterThan(-Math.PI / 2);
+    }
+  });
+
+  it("stops a ground bird level with its ground", () => {
+    expect(RESTING_TILT.ground + tiltLimits("ground").min).toBeCloseTo(0);
+  });
+
+  it("leaves the resting view inside the limits", () => {
+    for (const kind of kinds) {
+      expect(tiltLimits(kind).min).toBeLessThan(0);
+      expect(tiltLimits(kind).max).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("fitTipped (#917)", () => {
+  // A hawk in the air: wide, flat, and deep with its wings.
+  const hawk = { w: 0.9, h: 0.25, d: 0.8 };
+
+  it("leaves the resting picture as fitBox frames it", () => {
+    for (const aspect of [0.74, 1.9]) {
+      expect(fitTipped(hawk, 24, aspect, RESTING_TILT.flier, RESTING_TILT.flier)).toBe(fitBox(hawk, 24, aspect));
+    }
+  });
+
+  it("steps back in a wide picture so the wings stay whole from below", () => {
+    const below = -POLE;
+    expect(tippedBox(hawk, below).h).toBeGreaterThan(0.79);
+    expect(fitTipped(hawk, 24, 1.9, RESTING_TILT.flier, below)).toBeGreaterThan(fitBox(hawk, 24, 1.9) * 1.2);
+  });
+
+  it("never comes closer than the resting picture", () => {
+    const tall = { w: 0.3, h: 0.9, d: 0.3 };
+    expect(fitTipped(tall, 24, 1.9, RESTING_TILT.perch, POLE)).toBe(fitBox(tall, 24, 1.9));
+  });
+
+  it("stays put in a tall picture, where the width is what holds the bird", () => {
+    expect(fitTipped(hawk, 24, 0.5, RESTING_TILT.flier, -POLE)).toBeCloseTo(fitBox(hawk, 24, 0.5), 1);
+  });
+
+  it("counts the footprint as round from overhead, where a turn spins the bird in the picture", () => {
+    const long = { w: 0.3, h: 0.2, d: 0.9 };
+    const above = tippedBox(long, POLE);
+    expect(above.w).toBeGreaterThan(0.89);
+    expect(above.h).toBeGreaterThan(0.89);
+    // Level, it is the box itself.
+    expect(tippedBox(long, 0)).toEqual(long);
+    // A box that stands off the upright it turns about sweeps wider still.
+    expect(tippedBox(long, POLE, 0.2).h).toBeGreaterThan(above.h + 0.19);
+  });
+
+  it("keeps a wingbeat inside a short, wide picture and leaves a tall one alone", () => {
+    const beat = hawk.w * BEAT_ROOM;
+    const rest = RESTING_TILT.flier;
+    // The rail: the width holds the bird, with the beat's room to spare.
+    expect(fitTipped(hawk, 24, 0.74, rest, rest, beat)).toBe(fitBox(hawk, 24, 0.74));
+    // A short window's big panel: the beat would pass the top and bottom.
+    const wide = fitTipped(hawk, 24, 2.8, rest, rest, beat);
+    expect(wide).toBeGreaterThan(fitBox(hawk, 24, 2.8));
+    const tanV = Math.tan((24 * Math.PI) / 360);
+    expect((wide - hawk.d) * tanV).toBeGreaterThan((hawk.h + beat) * Math.cos(rest));
+    // From overhead the beat is toward the camera and asks for nothing.
+    expect(fitTipped(hawk, 24, 2.8, rest, POLE, beat)).toBe(fitTipped(hawk, 24, 2.8, rest, POLE));
+  });
+});
+
+describe("the enlarged panel (#917)", () => {
+  it("takes most of a small window and is capped on a large one", () => {
+    expect(enlargedSize(1024, 768)).toEqual({ w: 942, h: 645 });
+    expect(enlargedSize(1440, 900)).toEqual({ w: 1180, h: 756 });
+    expect(enlargedSize(2560, 1440)).toEqual({ w: 1180, h: 860 });
+  });
+
+  it("is offered on a desktop and a tablet either way up", () => {
+    expect(canEnlarge({ w: 382, h: 517 }, 1440, 900)).toBe(true);
+    expect(canEnlarge({ w: 320, h: 480 }, 1024, 768)).toBe(true);
+    expect(canEnlarge({ w: 718, h: 400 }, 768, 1024)).toBe(true);
+  });
+
+  it("is not offered on a phone, upright or on its side", () => {
+    expect(canEnlarge({ w: 356, h: 340 }, 390, 844)).toBe(false);
+    expect(canEnlarge({ w: 800, h: 400 }, 844, 390)).toBe(false);
+  });
+
+  it("is not offered before the stage has a size", () => {
+    expect(canEnlarge({ w: 0, h: 0 }, 1440, 900)).toBe(false);
+  });
+});
+
+describe("drawRatio (#917)", () => {
+  it("is the screen's own ratio, never more than 2x", () => {
+    expect(drawRatio(382, 517, 1)).toBe(1);
+    expect(drawRatio(382, 517, 2)).toBe(2);
+    expect(drawRatio(382, 517, 3)).toBe(2);
+    expect(drawRatio(216, 144, 2)).toBe(2);
+  });
+
+  it("comes down until the picture fits the budget", () => {
+    const ratio = drawRatio(1178, 754, 2);
+    expect(ratio).toBeLessThan(2);
+    expect(1178 * 754 * ratio * ratio).toBeCloseTo(DRAW_BUDGET_PX, -1);
+    expect(drawRatio(1178, 754, 1)).toBe(1);
+  });
+
+  it("survives a picture with no size or a screen with no ratio", () => {
+    expect(drawRatio(0, 0, 2)).toBe(2);
+    expect(drawRatio(300, 300, 0)).toBe(1);
   });
 });
 

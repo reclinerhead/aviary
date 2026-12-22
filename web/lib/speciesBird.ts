@@ -87,27 +87,43 @@ export function wingExtension(current: number, out: boolean, dt: number): number
 
 /** A drag across the whole stage turns the bird this far, radians. */
 export const TURN_PER_WIDTH = Math.PI * 1.6;
-/** How far the view can be tipped above (positive) or below the bird. */
-export const TILT_MIN = -0.25;
-export const TILT_MAX = 0.85;
+/** Where the view rests before a hand tips it, radians above level: a
+ * little above a bird on its branch or its patch, well above one in the
+ * air, so its back and wings show. The hand's tilt is added to this. */
+export const RESTING_TILT: Record<EntranceKind, number> = { perch: 0.12, ground: 0.12, flier: 0.45 };
+/** Straight above and straight below, held a little short (under 2
+ * degrees): the camera looks at the bird with the world's up, which has no
+ * answer at the pole itself, and past it the bird would be upside down. */
+export const POLE = Math.PI / 2 - 0.03;
+
+/** How far the hand may tip the view either way from where it rests
+ * (#917): for every kind the same real reach, to straight above (`max`)
+ * and straight below (`min`). A ground bird stops level with its ground,
+ * which is drawn on one side only and would vanish from underneath. */
+export function tiltLimits(kind: EntranceKind): { min: number; max: number } {
+  const rest = RESTING_TILT[kind];
+  return { min: (kind === "ground" ? 0 : -POLE) - rest, max: POLE - rest };
+}
+
 /** After this long untouched, the bird turns back to its own pose. */
 export const SETTLE_AFTER_S = 2.5;
 /** How quickly it turns back, per second (an exponential ease). */
 export const SETTLE_RATE = 2.2;
 
 /** A turn by hand: the drag's sideways pixels make a turn about the bird's
- * own upright axis, and its up-and-down pixels tip the view, held between
- * a little below the bird and well above it. */
+ * own upright axis, and its up-and-down pixels tip the view (down the
+ * screen looks from higher up), held within `limits`. */
 export function dragTurn(
   turn: { yaw: number; tilt: number },
   dx: number,
   dy: number,
   width: number,
+  limits: { min: number; max: number },
 ): { yaw: number; tilt: number } {
   const per = TURN_PER_WIDTH / Math.max(1, width);
   return {
     yaw: turn.yaw + dx * per,
-    tilt: Math.min(TILT_MAX, Math.max(TILT_MIN, turn.tilt + dy * per)),
+    tilt: Math.min(limits.max, Math.max(limits.min, turn.tilt + dy * per)),
   };
 }
 
@@ -219,6 +235,95 @@ export function fitBox(
   const tanV = Math.tan((fovDeg * Math.PI) / 360);
   const tanH = tanV * aspect;
   return Math.max(half.h / tanV, half.w / tanH) + half.d;
+}
+
+/** The bird's box as a camera tipped `tilt` radians above (or below) level
+ * sees it. From overhead the bird's own turn spins it in the picture, so
+ * toward the pole its footprint counts as wide as it is long both across
+ * and up the picture: a hawk turned by hand keeps its wingtips. `off` is
+ * how far the box's middle stands from the upright it turns about (a
+ * goose's neck reaches further forward than its tail does back). */
+export function tippedBox(
+  half: { w: number; h: number; d: number },
+  tilt: number,
+  off = 0,
+): { w: number; h: number; d: number } {
+  const c = Math.abs(Math.cos(tilt));
+  const s = Math.abs(Math.sin(tilt));
+  const reach = Math.max(half.w, half.d) + off;
+  return { w: half.w + (reach - half.w) * s, h: half.h * c + reach * s, d: half.h * s + half.d * c };
+}
+
+/** A flier's wingtips rise and fall with its beat by up to this share of
+ * its half span: room kept clear above and below it. */
+export const BEAT_ROOM = 0.5;
+
+/** How far back to stand with the view tipped to `tilt` (#917): where
+ * `fitBox` puts it while the view rests, so the resting picture is as it
+ * always was, moving by even shares of the way to the pole out to where
+ * the tipped bird is held whole, so a hawk seen from straight below keeps
+ * its wingtips. Never closer than the resting picture. A bird that beats
+ * its wings (`beat`, the rise of a wingtip) is also never so close that a
+ * short, wide picture cuts the beat off; a tall picture, the rail's, is
+ * held by the bird's width and stays as it was. */
+export function fitTipped(
+  half: { w: number; h: number; d: number },
+  fovDeg: number,
+  aspect: number,
+  restTilt: number,
+  tilt: number,
+  beat = 0,
+  off = 0,
+): number {
+  const base = fitBox(half, fovDeg, aspect);
+  const whole = fitBox(tippedBox(half, tilt, off), fovDeg, aspect);
+  const way = tilt >= restTilt ? (tilt - restTilt) / (POLE - restTilt) : (restTilt - tilt) / (POLE + restTilt);
+  const tipped = base + Math.max(0, whole - base) * Math.min(1, Math.max(0, way));
+  if (beat <= 0) return tipped;
+  // The beat is up and down the bird, so it shows most from level and not
+  // at all from overhead.
+  const c = Math.abs(Math.cos(tilt));
+  const s = Math.abs(Math.sin(tilt));
+  const tall = (half.h + beat) * c + half.d * s;
+  return Math.max(tipped, tall / Math.tan((fovDeg * Math.PI) / 360) + half.h * s + half.d * c);
+}
+
+// --- Enlarged (#917) ----------------------------------------------------------------
+
+/** The enlarged panel: most of the window, never all of it, so the page
+ * shows round it. CSS pixels. */
+export function enlargedSize(viewW: number, viewH: number): { w: number; h: number } {
+  return { w: Math.round(Math.min(viewW * 0.92, 1180)), h: Math.round(Math.min(viewH * 0.84, 860)) };
+}
+
+/** Enlarging must draw the bird clearly bigger: the big panel's shorter
+ * side this many times the stage's shorter side, or it is not offered. */
+export const ENLARGE_GAIN = 1.3;
+
+/** Whether to offer Enlarge for a stage of this size in a window of this
+ * size. A desktop and a tablet either way up pass; a phone does not,
+ * upright (the panel would be no wider) or on its side (no taller). */
+export function canEnlarge(stage: { w: number; h: number }, viewW: number, viewH: number): boolean {
+  const big = enlargedSize(viewW, viewH);
+  const small = Math.min(stage.w, stage.h);
+  return small > 0 && Math.min(big.w, big.h) >= small * ENLARGE_GAIN;
+}
+
+/** An enlarged panel shorter than this folds its instructions behind a
+ * "How to use" button, so they never take the room from the bird. */
+export const HELP_FOLD_H = 600;
+
+/** The most the stage draws, in device pixels: about 3 megapixels, so a
+ * very large window or an old iPad is not surprised by the big panel. */
+export const DRAW_BUDGET_PX = 3_000_000;
+
+/** The pixel ratio to draw a `width` x `height` (CSS pixels) picture at:
+ * the screen's own, never more than 2x (old iPads have a fine screen and
+ * a slow GPU), and lowered until the picture fits the budget. */
+export function drawRatio(width: number, height: number, deviceRatio: number, budget = DRAW_BUDGET_PX): number {
+  const ratio = Math.min(deviceRatio > 0 ? deviceRatio : 1, 2);
+  const area = width * height;
+  return area > 0 ? Math.min(ratio, Math.sqrt(budget / area)) : ratio;
 }
 
 // --- Coming in (#874) --------------------------------------------------------------
